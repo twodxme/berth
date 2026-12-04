@@ -1,0 +1,155 @@
+#pragma once
+
+#include <functional>
+
+#include <QHash>
+#include <QJsonObject>
+#include <QList>
+#include <QMap>
+#include <QObject>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QVariantMap>
+
+class Driver;
+
+// The set being edited. Indices: 0-17 are screens (the key at that position of
+// the first page), 100+i is the control PadLayout::Controls[i]. A missing key
+// or control is "empty". Only the first page is edited; every other page and
+// every field this class does not model round-trips untouched on save.
+class DeckModel : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString folder READ folder NOTIFY changed)
+    Q_PROPERTY(QString name READ name NOTIFY changed)
+    Q_PROPERTY(bool dirty READ dirty NOTIFY changed)
+    // How many items (keys, strips, controls) differ from what is saved.
+    Q_PROPERTY(int unsavedCount READ unsavedCount NOTIFY changed)
+    Q_PROPERTY(int selected READ selected WRITE setSelected NOTIFY changed)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
+    // Where the open set lives on disk, for importing pictures into it.
+    Q_PROPERTY(QString folderPath READ folderPath NOTIFY changed)
+    // The pad's shape, from PadLayout, so the QML never repeats it.
+    Q_PROPERTY(int gridColumns READ gridColumns CONSTANT)
+    Q_PROPERTY(int gridCount READ gridCount CONSTANT)
+    Q_PROPERTY(int stripCount READ stripCount CONSTANT)
+    Q_PROPERTY(int controlCount READ controlCount CONSTANT)
+    Q_PROPERTY(int controlBase READ controlBase CONSTANT)
+
+public:
+    explicit DeckModel(Driver *driver, QObject *parent = nullptr);
+
+    // The streamdock root (the folder holding sets/); empty means
+    // ~/.config/streamdock, the CLI's own default.
+    void setSetsRoot(const QString &root);
+
+    QString folder() const { return m_folder; }
+    QString name() const;
+    bool dirty() const { return m_set != m_saved; }
+    int unsavedCount() const;
+    int selected() const { return m_selected; }
+    void setSelected(int index);
+    bool canUndo() const { return !m_undo.isEmpty(); }
+    bool canRedo() const { return !m_redo.isEmpty(); }
+    QString folderPath() const;
+    int gridColumns() const;
+    int gridCount() const;
+    int stripCount() const;
+    int controlCount() const;
+    int controlBase() const;
+
+    Q_INVOKABLE void load(const QString &folder);
+    // A save while one is running queues one more, run when it lands.
+    Q_INVOKABLE void save();
+    // Save the edits into another (just created) set folder under `name` and
+    // keep editing that one: "Save as" without losing what is not saved yet.
+    // Refused (false) while another save is still running. Before every
+    // write, any picture the set names that is missing from the target
+    // folder's images/ is put back from what this model has seen.
+    Q_INVOKABLE bool saveTo(const QString &folder, const QString &name);
+    // Back to what is saved, as one undo step.
+    Q_INVOKABLE void revert();
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void redo();
+
+    Q_INVOKABLE QVariantMap item(int index) const;
+    Q_INVOKABLE bool isEdited(int index) const;
+    Q_INVOKABLE void setFace(int index, const QString &icon, const QString &label, const QString &color);
+    Q_INVOKABLE void setImage(int index, const QString &relativePath);
+    Q_INVOKABLE void setAction(int index, const QString &kind, const QString &value);
+    // One undo step: give `index` the library entry's action ({title, icon,
+    // color, kind, value}) and, where there is a screen (a key, or the strip
+    // beside a round button or knob), its face too, unless it shows a picture.
+    // A strip index means its paired control.
+    Q_INVOKABLE void applyAction(int index, const QVariantMap &entry);
+    // One undo step: empty a key or strip, or clear a control's action and
+    // the strip it labels (the knob's three controls go together).
+    Q_INVOKABLE void clearItem(int index);
+    // The index selecting `index` stores: see PadLayout::pairOf.
+    Q_INVOKABLE int pairOf(int index) const;
+    // The translated name of a control index (100+i), as the hand knows it.
+    Q_INVOKABLE QString controlLabel(int index) const;
+
+signals:
+    void changed();
+    void itemChanged(int index);
+    void previewReady(int index);
+    // A save reached the disk.
+    void saved();
+    // A driver call failed; `op` is the Driver's op name. Edits are kept.
+    void failed(const QString &op, const QString &message);
+    // Before the set is swapped for another on its own (the live set changed
+    // on the pad): whoever holds typed text not applied yet applies it now,
+    // in the handler, so dirty() counts it.
+    void commitRequested();
+
+private:
+    void edit(int index, const std::function<void(QJsonObject &)> &change);
+    // Several items, one undo step.
+    void editMany(const QList<int> &indices, const std::function<void(int, QJsonObject &)> &change);
+    void step(QList<QJsonObject> &from, QList<QJsonObject> &to);
+    void announce(const QJsonObject &before);
+    void schedulePreview(int index);
+    void renderPreview(int index);
+    void startRenders();
+    void startSave();
+    // Remember the bytes of every picture `set` names that exists in `dir`.
+    void keepImages(const QJsonObject &set, const QString &dir);
+    // Put back, into `dir`/images, any picture `set` names that is missing there.
+    void restoreImages(const QJsonObject &set, const QString &dir);
+    void onFinished(const QString &op, const QJsonValue &result);
+    void onFailed(const QString &op, const QString &message);
+
+    Driver *m_driver;
+    QString m_folder, m_setsRoot;
+    QJsonObject m_set, m_saved;
+    QList<QJsonObject> m_undo, m_redo;
+    int m_selected = -1;
+
+    int m_showsInFlight = 0;
+    QString m_loadingFolder;
+    bool m_saving = false;
+    // save() during a save: one more save once this one lands.
+    bool m_saveQueued = false;
+    QJsonObject m_savingSnapshot;
+    // Key pictures seen in any set folder (128 px PNGs, small), by their
+    // set-relative path, so a save can put back what the service pruned.
+    QHash<QString, QByteArray> m_images;
+
+    QTemporaryDir m_tmp;
+    int m_renderCounter = 0;
+    QMap<int, QTimer *> m_timers;
+    QMap<QString, int> m_pendingRenders;  // out path -> index
+    QMap<int, QString> m_latestPath;      // index -> path of the newest request
+    QMap<int, QString> m_previewUrl;      // index -> newest finished render
+    // Renders waiting for a free slot (out path, index); at most
+    // MaxRenders run at once.
+    struct RenderRequest {
+        QString path;
+        int index;
+        QJsonObject key;
+        QString folder;
+    };
+    QList<RenderRequest> m_renderQueue;
+    int m_rendersRunning = 0;
+};

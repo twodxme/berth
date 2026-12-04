@@ -1,0 +1,40 @@
+QT += core gui qml quick quickcontrols2 dbus
+
+CONFIG += c++17 release
+TARGET = berth
+TEMPLATE = app
+
+HEADERS += \
+    src/actionlibrary.h \
+    src/cli.h \
+    src/deckmodel.h \
+    src/driver.h \
+    src/filepicker.h \
+    src/iconcatalog.h \
+    src/imageimport.h \
+    src/liveview.h \
+    src/setlist.h \
+    src/status.h \
+    src/padlayout.h \
+    src/portalfilepicker.h \
+    src/theme.h \
+    src/translator.h \
+    src/wiring.h
+
+SOURCES += \
+    src/actionlibrary.cpp \
+    src/cli.cpp \
+    src/deckmodel.cpp \
+    src/driver.cpp \
+    src/iconcatalog.cpp \
+    src/liveview.cpp \
+    src/setlist.cpp \
+    src/status.cpp \
+    src/main.cpp \
+    src/imageimport.cpp \
+    src/padlayout.cpp \
+    src/portalfilepicker.cpp \
+    src/theme.cpp \
+    src/translator.cpp
+
+RESOURCES += src/resources.qrc

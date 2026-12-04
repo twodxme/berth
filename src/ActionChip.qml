@@ -1,0 +1,297 @@
+import QtQuick
+import QtQuick.Controls
+
+// What an item does, as one chip: the action's icon and title (the library
+// entry it matches, else "Command"), and Change…, which goes to the library.
+// A library entry dropped on the chip becomes the item's action. The raw
+// command stays editable: under a "Command" disclosure, or (compact, for the
+// control rows) in place of the title. Typed text applies when the field is
+// left, or through commit().
+FocusScope {
+    id: chip
+
+    property int unit: 8
+    // The item whose action this is: a key (0-14) or a control (100-104).
+    property int index: -1
+    // One line: the command field takes the title's place.
+    property bool compact: false
+    // The command field is shown.
+    property bool commandOpen: false
+    // Drawn as the row the library's Enter fills.
+    property bool target: false
+
+    signal changeRequested()
+
+    readonly property bool editable: deck.folder !== ""
+    property var info: deck.item(index)
+    readonly property var match: info.action === "command" ? library.entryFor("command", info.command)
+                               : info.action === "set" ? library.entryFor("set", info.target) : ({})
+    readonly property string title: {
+        if (info.action === "none")
+            return qsTr("No action")
+        if (info.action === "other")
+            return qsTr("Other: %1 (kept)").arg(info.other)
+        if (match.title)
+            return match.title
+        return info.action === "set" ? qsTr("Switch to %1").arg(info.target) : qsTr("Command")
+    }
+
+    // Text typed in the command field that is not applied yet.
+    readonly property bool uncommitted: editable && commandField.activeFocus
+                                        && commandField.text.trim() !== info.command
+
+    // What the field last loaded: the action as a whole.
+    property string loaded: ""
+    function actionKey(item) {
+        return [item.action, item.command, item.target, item.other].join("\n")
+    }
+    // Text being typed stays when the item changes some other way (a face
+    // edit, a finished preview). An action applied meanwhile (a drop, the
+    // library) wins: the field shows it, so leaving the field writes nothing
+    // stale over it. `force` (revert, another item) always reloads.
+    function reload(force) {
+        info = deck.item(index)
+        const key = actionKey(info)
+        if (force || !commandField.activeFocus || key !== loaded)
+            commandField.text = info.command
+        loaded = key
+    }
+    function commit() {
+        if (commandField.activeFocus)
+            applyCommand()
+    }
+    // Leaving the field unchanged changes nothing (an action Berth does
+    // not edit stays as it is); a typed command becomes the action.
+    function applyCommand() {
+        const command = commandField.text.trim()
+        if (!editable || command === info.command)
+            return
+        deck.setAction(index, "command", command)
+    }
+    function focusCommand() {
+        commandOpen = true
+        commandField.forceActiveFocus()
+        commandField.selectAll()
+    }
+
+    onIndexChanged: {
+        commandOpen = false
+        reload(true)
+    }
+    Component.onCompleted: reload(true)
+    Connections {
+        target: deck
+        function onItemChanged(changed) {
+            if (changed === chip.index)
+                chip.reload()
+        }
+    }
+    // Set names arrive later than the set: match titles again then.
+    Connections {
+        target: library
+        function onModelReset() { chip.info = deck.item(chip.index) }
+    }
+
+    objectName: "actionChip-" + index
+    implicitWidth: unit * 28
+    implicitHeight: compact ? face.height : face.height + unit / 2 + disclosure.height
+                                            + (commandOpen ? unit / 2 + commandField.height : 0)
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Button
+    Accessible.name: title
+
+    // Return on the chip goes to the library; in the command field it only
+    // applies the command (the field lets the key through afterwards).
+    Keys.onReturnPressed: (event) => returnPressed(event)
+    Keys.onEnterPressed: (event) => returnPressed(event)
+    function returnPressed(event) {
+        event.accepted = true
+        if (!commandField.activeFocus)
+            changeRequested()
+    }
+
+    Rectangle {
+        id: face
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: chip.compact ? chip.unit * 3.5 : chip.unit * 4
+        radius: Math.min(4, theme.radius)
+        color: drop.containsDrag ? Qt.alpha(theme.accent, 0.16) : Qt.rgba(1, 1, 1, mouse.containsMouse ? 0.08 : 0.06)
+        border.width: 1
+        border.color: drop.containsDrag || chip.activeFocus && !commandField.activeFocus ? theme.accent
+                    : chip.target ? Qt.alpha(theme.accent, 0.45) : Qt.rgba(1, 1, 1, 0.06)
+        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+
+        MouseArea {
+            id: mouse
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: chip.forceActiveFocus()
+            ToolTip.visible: containsMouse && chip.info.action === "none"
+            ToolTip.delay: 600
+            ToolTip.text: qsTr("Drop an action here")
+        }
+
+        ActionRow.ActionIcon {
+            id: icon
+            x: chip.unit
+            anchors.verticalCenter: parent.verticalCenter
+            size: chip.unit * 2.5
+            visible: !!chip.match.icon && !(chip.compact && chip.commandOpen)
+            entry: chip.match
+        }
+
+        // The title; a command no library entry knows shows itself too.
+        Item {
+            anchors.left: icon.visible ? icon.right : parent.left
+            anchors.leftMargin: chip.unit
+            anchors.right: compactToggle.left
+            anchors.rightMargin: chip.unit
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            visible: !(chip.compact && chip.commandOpen)
+
+            Text {
+                id: titleText
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, parent.width)
+                text: chip.title
+                color: chip.info.action === "none" ? "#8e8e93" : "#ececf0"
+                font.pixelSize: 13
+                font.weight: chip.info.action === "none" ? Font.Normal : Font.Medium
+                elide: Text.ElideRight
+            }
+            Text {
+                anchors.left: titleText.right
+                anchors.leftMargin: chip.unit
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                visible: chip.info.action === "command" && !chip.match.title
+                text: chip.info.command
+                color: "#8e8e93"
+                font.pixelSize: 11
+                font.family: "monospace"
+                elide: Text.ElideRight
+            }
+        }
+
+        // Compact: the command, edited in place of the title.
+        Item {
+            id: inlineSlot
+            anchors.left: parent.left
+            anchors.right: compactToggle.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.margins: 2
+            anchors.rightMargin: chip.unit / 2
+        }
+
+        // Compact: shows and hides the command field.
+        InspectorButton {
+            id: compactToggle
+            unit: chip.unit
+            visible: chip.compact
+            width: visible ? implicitWidth : 0
+            anchors.right: change.left
+            anchors.rightMargin: 2
+            anchors.verticalCenter: parent.verticalCenter
+            flat: true
+            leftPadding: chip.unit
+            rightPadding: chip.unit
+            objectName: "commandToggle"
+            text: chip.commandOpen ? qsTr("Done") : ">_"
+            monospace: !chip.commandOpen
+            Accessible.name: chip.commandOpen ? qsTr("Done") : qsTr("Edit the command")
+            ToolTip.visible: hovered && !chip.commandOpen
+            ToolTip.delay: 600
+            ToolTip.text: qsTr("Edit the command")
+            enabled: chip.editable
+            onClicked: chip.commandOpen ? chip.forceActiveFocus() : chip.focusCommand()
+        }
+
+        InspectorButton {
+            id: change
+            objectName: "actionChange"
+            unit: chip.unit
+            anchors.right: parent.right
+            anchors.rightMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            flat: true
+            leftPadding: chip.unit
+            rightPadding: chip.unit
+            text: qsTr("Change…")
+            enabled: chip.editable
+            onClicked: {
+                chip.forceActiveFocus()
+                chip.changeRequested()
+            }
+        }
+
+        DropArea {
+            id: drop
+            anchors.fill: parent
+            keys: ["berth/action"]
+            onEntered: (drag) => drag.accepted = chip.editable && !!drag.source && drag.source.entry !== undefined
+            onDropped: (event) => {
+                event.accept(Qt.CopyAction)
+                deck.applyAction(chip.index, event.source.entry)
+                chip.forceActiveFocus()
+            }
+        }
+    }
+
+    // Not compact: "Command", a disclosure under the chip.
+    AbstractButton {
+        id: disclosure
+        visible: !chip.compact
+        anchors.top: face.bottom
+        anchors.topMargin: chip.unit / 2
+        x: 0
+        height: chip.unit * 2.5
+        focusPolicy: Qt.TabFocus
+        Accessible.name: qsTr("Command")
+        enabled: chip.editable
+        onClicked: chip.commandOpen ? (chip.commandOpen = false) : chip.focusCommand()
+        contentItem: Row {
+            spacing: chip.unit / 2
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "›"
+                color: "#8e8e93"
+                font.pixelSize: 15
+                rotation: chip.commandOpen ? 90 : 0
+                Behavior on rotation { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Command")
+                color: disclosure.hovered || disclosure.visualFocus ? "#ececf0" : "#8e8e93"
+                font.pixelSize: 11
+                font.weight: Font.Medium
+                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            }
+        }
+        background: Item {}
+    }
+
+    InspectorField {
+        id: commandField
+        objectName: "commandField-" + chip.index
+        unit: chip.unit
+        monospace: true
+        visible: chip.commandOpen
+        enabled: chip.editable
+        placeholderText: chip.info.action === "other" ? qsTr("A command replaces “%1”").arg(chip.info.other)
+                                                     : qsTr("Command")
+        // In the chip when compact, else under the disclosure.
+        parent: chip.compact ? inlineSlot : chip
+        x: 0
+        y: chip.compact ? (inlineSlot.height - height) / 2 : disclosure.y + disclosure.height + chip.unit / 2
+        width: parent.width
+        height: chip.compact ? inlineSlot.height : chip.unit * 3
+        onEditingFinished: chip.applyCommand()
+        // Compact: leaving the field gives the title its place back.
+        onActiveFocusChanged: if (!activeFocus && chip.compact) chip.commandOpen = false
+    }
+}

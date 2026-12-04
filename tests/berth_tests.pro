@@ -1,0 +1,10 @@
+QT += core gui quick quickcontrols2 testlib dbus
+CONFIG += c++17 testcase
+TARGET = berth_tests
+TEMPLATE = app
+
+INCLUDEPATH += ../src
+
+HEADERS += ../src/actionlibrary.h ../src/cli.h ../src/deckmodel.h ../src/driver.h ../src/iconcatalog.h ../src/imageimport.h ../src/liveview.h ../src/setlist.h ../src/status.h ../src/padlayout.h ../src/theme.h ../src/translator.h ../src/wiring.h
+SOURCES += berth_tests.cpp ../src/actionlibrary.cpp ../src/cli.cpp ../src/deckmodel.cpp ../src/driver.cpp ../src/iconcatalog.cpp ../src/imageimport.cpp ../src/liveview.cpp ../src/setlist.cpp ../src/status.cpp ../src/padlayout.cpp ../src/theme.cpp ../src/translator.cpp
+RESOURCES += ../src/resources.qrc

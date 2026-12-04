@@ -1,0 +1,71 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Every shortcut, shown with `?`.
+DialogCard {
+    id: overlay
+
+    title: qsTr("Shortcuts")
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    padding: unit * 3
+
+    ColumnLayout {
+        spacing: overlay.unit * 2
+
+        ColumnLayout {
+            spacing: overlay.unit
+
+            Repeater {
+                model: [
+                    { keys: "← ↑ → ↓", what: qsTr("Move between keys and controls") },
+                    { keys: qsTr("Enter"), what: qsTr("Edit the selected item in the inspector") },
+                    { keys: qsTr("Space"), what: qsTr("Make the open set live") },
+                    { keys: "/", what: qsTr("Search the actions") },
+                    { keys: qsTr("Ctrl+O"), what: qsTr("Choose an image for the selected screen") },
+                    { keys: qsTr("Delete"), what: qsTr("Clear the selected key or control") },
+                    { keys: qsTr("Ctrl+S"), what: qsTr("Save the set") },
+                    { keys: qsTr("Ctrl+Z"), what: qsTr("Undo (also after Revert)") },
+                    { keys: qsTr("Ctrl+Shift+Z"), what: qsTr("Redo") },
+                    { keys: qsTr("Esc"), what: qsTr("Leave a field (keeps what you typed), close a menu, or clear the selection") },
+                    { keys: "?", what: qsTr("Show or hide this list") },
+                    { keys: "Q", what: qsTr("Quit (asks first with unsaved edits)") }
+                ]
+                delegate: RowLayout {
+                    required property var modelData
+                    spacing: overlay.unit * 2
+
+                    Item {
+                        Layout.preferredWidth: overlay.unit * 18
+                        implicitHeight: keyLabel.implicitHeight + overlay.unit
+                        Rectangle {
+                            anchors.right: parent.right
+                            width: keyLabel.implicitWidth + overlay.unit * 2
+                            height: parent.height
+                            radius: Math.min(theme.radius, 4)
+                            color: "#24242a"
+                            border.width: 1
+                            border.color: "#34343c"
+                            Label {
+                                id: keyLabel
+                                anchors.centerIn: parent
+                                text: modelData.keys
+                                font.family: "monospace"
+                            }
+                        }
+                    }
+                    Label {
+                        text: modelData.what
+                    }
+                }
+            }
+        }
+
+        Label {
+            Layout.maximumWidth: overlay.unit * 60
+            wrapMode: Text.Wrap
+            color: "#8a8a92"
+            text: qsTr("Drop a picture file on a screen to use it there.")
+        }
+    }
+}

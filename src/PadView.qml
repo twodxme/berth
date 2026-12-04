@@ -1,0 +1,250 @@
+import QtQuick
+import QtQuick.Controls
+
+// The N1 drawn front-on, as it sits on the desk: two round buttons and the
+// knob on top, each over one of the strip's three small screens, then the
+// 3 x 5 keys. It fills its parent and scales to fit, keeping the pad's
+// proportions. Every key, strip cell, round button and the knob takes a
+// dropped library action (or, on a screen, a dropped picture file).
+FocusScope {
+    id: pad
+
+    property int unit: 8
+    // The set on the pad right now.
+    property string liveFolder: ""
+
+    // A double click on a key, strip cell or control.
+    signal activated(int index)
+    signal pictureDropped(int index, string path)
+
+    readonly property int columns: deck.gridColumns
+    readonly property int rows: Math.ceil(deck.gridCount / deck.gridColumns)
+    readonly property int stripStart: deck.gridCount
+    readonly property int controlStart: deck.controlBase
+
+    // The open set is not the one on the pad: its own previews, never the
+    // live pictures (which belong to another set).
+    readonly property bool previewsOnly: deck.folder !== "" && deck.folder !== liveFolder
+    // What the live pictures can be trusted for.
+    readonly property bool blank: !live.serviceRunning
+    readonly property bool dimmed: live.serviceRunning && (!live.connected || live.asleep)
+
+    // What a drop may carry: a library action, or picture files from outside.
+    readonly property var dropKeys: ["berth/action", "text/uri-list"]
+
+    function isAction(drag) {
+        return drag.keys.indexOf("berth/action") >= 0 && !!drag.source && drag.source.entry !== undefined
+    }
+    function picturePath(drag) {
+        return drag.hasUrls && drag.urls.length > 0 ? images.localPicturePath(drag.urls[0]) : ""
+    }
+    function accepts(drag, index) {
+        if (!deck.folder)
+            return false
+        if (isAction(drag))
+            return true
+        // Only a screen shows a picture.
+        return index < controlStart && picturePath(drag) !== ""
+    }
+    // Takes a drop on `index`; true when it changed something.
+    function take(drop, index) {
+        if (!accepts(drop, index))
+            return false
+        if (isAction(drop)) {
+            drop.accept(Qt.CopyAction)
+            deck.applyAction(index, drop.source.entry)
+            pad.forceActiveFocus()
+            deck.selected = index
+            return true
+        }
+        drop.accept(Qt.CopyAction)
+        pad.pictureDropped(index, picturePath(drop))
+        return false
+    }
+
+    // Feedback for the controls pressed and turned on the pad. The hand's
+    // "Turn right" arrives as knob_ccw (the ids are crossed on this unit).
+    Connections {
+        target: live
+        function onInput(id) {
+            if (id === "circle_1" || id === "circle_2") {
+                const button = id === "circle_1" ? button1 : button2
+                button.press()
+                stripRepeater.itemAt(button.control - pad.controlStart).glow()
+            } else if (id === "knob_ccw" || id === "knob_cw" || id === "knob_press") {
+                if (id !== "knob_press")
+                    knob.turn(id === "knob_ccw" ? 1 : -1)
+                stripRepeater.itemAt(2).glow()
+            }
+        }
+    }
+
+    // Arrows move over the grid; up from the top row goes to the pair
+    // (control and strip cell) above that column, and down comes back.
+    function moveSelection(dx, dy) {
+        const s = deck.selected
+        if (s < 0) {
+            deck.selected = 0
+            return
+        }
+        const pairs = deck.stripCount
+        if (s >= controlStart) {
+            const col = Math.min(s - controlStart, pairs - 1)
+            if (dx !== 0)
+                deck.selected = controlStart + Math.max(0, Math.min(pairs - 1, col + dx))
+            else if (dy > 0)
+                deck.selected = Math.min(col, columns - 1)
+            return
+        }
+        const col = Math.max(0, Math.min(columns - 1, s % columns + dx))
+        const row = Math.floor(s / columns) + dy
+        if (row < 0)
+            deck.selected = deck.pairOf(stripStart + Math.min(col, pairs - 1))
+        else
+            deck.selected = Math.min(row, rows - 1) * columns + col
+    }
+
+    // The pad's proportions, as fractions of the body's width, measured from
+    // the real unit front-on.
+    readonly property real aspect: 2.06
+    readonly property real keyFrac: 0.21
+    readonly property real gapFrac: 0.048
+    readonly property real gridTopFrac: 0.558
+    readonly property real stripTopFrac: 0.354
+    readonly property real stripHeightFrac: 0.147
+    readonly property real cellFrac: 0.126
+    readonly property real buttonFrac: 0.137
+    readonly property real buttonYFrac: 0.192
+    readonly property real knobXFrac: 0.867
+    readonly property real knobYFrac: 0.126
+    readonly property real knobFrac: 0.298
+
+    // The body's width: as large as fits, with room for the knob's overhang
+    // and the shadow.
+    readonly property real bodyWidth: {
+        const byWidth = (width - unit * 6) / 1.04
+        const byHeight = (height - unit * 6) / (aspect + 0.08)
+        return Math.max(unit * 16, Math.floor(Math.min(byWidth, byHeight)))
+    }
+
+    MouseArea {
+        // A click on empty space gives the pad the keyboard back.
+        anchors.fill: parent
+        onClicked: pad.forceActiveFocus()
+    }
+
+    Item {
+        id: drawing
+        readonly property real w: pad.bodyWidth
+        width: w
+        height: Math.round(w * pad.aspect)
+        x: Math.round((pad.width - width) / 2)
+        // A touch above centre, leaving room for the shadow below.
+        y: Math.round((pad.height - height) / 2 + w * 0.01)
+
+        readonly property real keySize: Math.round(w * pad.keyFrac)
+        readonly property real gap: Math.round(w * pad.gapFrac)
+        readonly property real gridWidth: keySize * pad.columns + gap * (pad.columns - 1)
+        readonly property real gridLeft: Math.round((w - gridWidth) / 2)
+        function columnCentre(col) { return gridLeft + col * (keySize + gap) + keySize / 2 }
+
+        PadBody {
+            anchors.fill: parent
+            radius: drawing.w * 0.095
+            notchX: drawing.w * pad.knobXFrac
+            notchY: drawing.w * pad.knobYFrac
+            notchRadius: drawing.w * pad.knobFrac / 2 * 1.09
+        }
+
+        // The black strip, as wide as the grid.
+        Rectangle {
+            id: strip
+            x: drawing.gridLeft
+            y: Math.round(drawing.w * pad.stripTopFrac)
+            width: drawing.gridWidth
+            height: Math.round(drawing.w * pad.stripHeightFrac)
+            radius: Math.max(1, drawing.w * 0.008)
+            color: "#050506"
+            border.width: 1
+            border.color: "#000000"
+
+            // Its lower lip catches a line of light.
+            Rectangle {
+                anchors.top: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: parent.radius
+                anchors.rightMargin: parent.radius
+                height: 1
+                color: Qt.rgba(1, 1, 1, 0.07)
+            }
+        }
+
+        Repeater {
+            id: stripRepeater
+            model: deck.stripCount
+            PadStripCell {
+                required property int index
+                position: pad.stripStart + index
+                view: pad
+                width: Math.round(drawing.w * pad.cellFrac)
+                height: width
+                x: Math.round(drawing.columnCentre(index) - width / 2)
+                y: Math.round(strip.y + (strip.height - height) / 2)
+            }
+        }
+
+        Repeater {
+            id: gridRepeater
+            model: deck.gridCount
+            PadKey {
+                required property int index
+                position: index
+                view: pad
+                width: drawing.keySize
+                height: width
+                x: drawing.gridLeft + (index % pad.columns) * (drawing.keySize + drawing.gap)
+                y: Math.round(drawing.w * pad.gridTopFrac)
+                   + Math.floor(index / pad.columns) * (drawing.keySize + drawing.gap)
+            }
+        }
+
+        PadRoundButton {
+            id: button1
+            control: pad.controlStart
+            view: pad
+            width: Math.round(drawing.w * pad.buttonFrac)
+            height: width
+            x: Math.round(drawing.columnCentre(0) - width / 2)
+            y: Math.round(drawing.w * pad.buttonYFrac - height / 2)
+            // The button's whole column of the slab.
+            captionWidth: drawing.keySize + drawing.gap
+            // Midway between the button and the strip.
+            captionOffset: (strip.y - (y + height)) / 2
+            captionSize: drawing.w >= 300 ? 13 : 11
+        }
+
+        PadRoundButton {
+            id: button2
+            control: pad.controlStart + 1
+            view: pad
+            width: button1.width
+            height: width
+            x: Math.round(drawing.columnCentre(1) - width / 2)
+            y: button1.y
+            captionWidth: button1.captionWidth
+            captionOffset: button1.captionOffset
+            captionSize: button1.captionSize
+        }
+
+        PadKnob {
+            id: knob
+            control: pad.controlStart + 2
+            view: pad
+            width: Math.round(drawing.w * pad.knobFrac)
+            height: width
+            x: Math.round(drawing.w * pad.knobXFrac - width / 2)
+            y: Math.round(drawing.w * pad.knobYFrac - height / 2)
+        }
+    }
+}

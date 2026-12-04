@@ -1,0 +1,24 @@
+pkgname=berth
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Edit what your Stream Dock shows'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland')
+optdepends=('xdg-desktop-portal: choose a picture with Ctrl+O')
+makedepends=('gcc' 'make')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/.."
+  ./bin/build
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 build/berth "$pkgdir/usr/bin/berth"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$startdir/berth.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/berth.svg"
+  install -Dm644 "$startdir/berth.desktop" "$pkgdir/usr/share/applications/berth.desktop"
+}

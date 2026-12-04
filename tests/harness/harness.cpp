@@ -1,0 +1,1696 @@
+#include <cstdarg>
+#include <functional>
+// Offscreen harness for the Berth window: drives the real Main.qml against
+// tests/fake-streamdock and a scratch live folder, and saves screenshots.
+// Usage: harness <scenario> <outdir>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QGuiApplication>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPainter>
+#include <QPainterPath>
+#include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTest>
+#include <QTimer>
+
+#include "actionlibrary.h"
+#include "deckmodel.h"
+#include "driver.h"
+#include "filepicker.h"
+#include "iconcatalog.h"
+#include "imageimport.h"
+#include "liveview.h"
+#include "setlist.h"
+#include "status.h"
+#include "theme.h"
+#include "translator.h"
+#include "wiring.h"
+
+static int g_warnings = 0;
+
+static void handler(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
+{
+    const char *kind = type == QtDebugMsg ? "debug" : type == QtInfoMsg ? "info" : type == QtWarningMsg ? "WARNING"
+                     : type == QtCriticalMsg ? "CRITICAL" : "FATAL";
+    if (type == QtWarningMsg || type == QtCriticalMsg || type == QtFatalMsg)
+        ++g_warnings;
+    fprintf(stderr, "[%s] %s: %s\n", kind, ctx.category ? ctx.category : "", qPrintable(msg));
+}
+
+class FakePicker : public FilePicker {
+public:
+    QString path;
+    void openImage() override
+    {
+        QTimer::singleShot(50, this, [this] { emit picked(path); });
+    }
+};
+
+static const char *Names[] = {"Term", "Web", "Files", "Prev", "Play", "Next", "Night", "Bell", "Rec",
+                              "Cut", "Shot", "Lock", "Mail", "Chat", "Code", "Vol", "Clock", "CPU"};
+
+static void keyImage(const QString &path, int i, QColor bg = {}, bool plain = false)
+{
+    QImage img(128, 128, QImage::Format_ARGB32);
+    img.fill(QColor("#101014"));
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QColor colors[] = {"#4cc9f0", "#f72585", "#7209b7", "#3a86ff", "#06d6a0", "#ffbe0b", "#fb5607", "#8338ec"};
+    QColor c = bg.isValid() ? bg : colors[i % 8];
+    if (plain) {
+        img.fill(c);
+    } else {
+        p.setBrush(c);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QRectF(34, 18, 60, 60));
+        p.setPen(Qt::white);
+        QFont f;
+        f.setPixelSize(20);
+        f.setBold(true);
+        p.setFont(f);
+        p.drawText(QRectF(0, 84, 128, 30), Qt::AlignCenter, Names[i % 18]);
+    }
+    p.end();
+    img.save(path, "PNG");
+}
+
+// A stand-in for the service's icon preview: a white glyph on the slate
+// style's near-black face, as `streamdock render-key` draws one.
+static QImage iconPicture(const QString &name)
+{
+    QImage img(128, 128, QImage::Format_ARGB32);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor("#0b0b0d"));
+    p.drawRoundedRect(QRectF(0, 0, 128, 128), 20, 20);
+    QPen pen(Qt::white, 9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+    auto tri = [&](qreal x, qreal w) {
+        p.setBrush(Qt::white);
+        p.drawPolygon(QPolygonF{{x, 40}, {x + w, 64}, {x, 88}});
+        p.setBrush(Qt::NoBrush);
+    };
+    if (name == "terminal") {
+        p.drawPolyline(QPolygonF{{34, 44}, {56, 64}, {34, 84}});
+        p.drawLine(QPointF(64, 86), QPointF(94, 86));
+    } else if (name == "globe") {
+        p.drawEllipse(QPointF(64, 64), 32, 32);
+        p.drawEllipse(QPointF(64, 64), 13, 32);
+        p.drawLine(QPointF(32, 64), QPointF(96, 64));
+    } else if (name == "folder") {
+        p.drawPolygon(QPolygonF{{30, 42}, {54, 42}, {62, 50}, {98, 50}, {98, 88}, {30, 88}});
+    } else if (name == "play") {
+        tri(48, 38);
+    } else if (name == "next") {
+        tri(38, 34);
+        p.drawLine(QPointF(86, 42), QPointF(86, 86));
+    } else if (name == "prev") {
+        p.setBrush(Qt::white);
+        p.drawPolygon(QPolygonF{{90, 40}, {56, 64}, {90, 88}});
+        p.drawLine(QPointF(42, 42), QPointF(42, 86));
+    } else if (name == "plus" || name == "minus") {
+        p.drawLine(QPointF(40, 64), QPointF(88, 64));
+        if (name == "plus")
+            p.drawLine(QPointF(64, 40), QPointF(64, 88));
+    } else if (name == "mute") {
+        p.setBrush(Qt::white);
+        p.drawPolygon(QPolygonF{{32, 54}, {46, 54}, {62, 40}, {62, 88}, {46, 74}, {32, 74}});
+        p.drawLine(QPointF(76, 52), QPointF(96, 76));
+        p.drawLine(QPointF(96, 52), QPointF(76, 76));
+    } else if (name == "bell") {
+        p.drawArc(QRectF(42, 36, 44, 44), 0, 180 * 16);
+        p.drawPolyline(QPolygonF{{42, 58}, {40, 80}, {88, 80}, {86, 58}});
+        p.drawPoint(QPointF(64, 92));
+    } else if (name == "moon") {
+        QPainterPath moon;
+        moon.addEllipse(QPointF(64, 64), 30, 30);
+        QPainterPath bite;
+        bite.addEllipse(QPointF(80, 52), 26, 26);
+        p.setPen(Qt::NoPen);
+        p.setBrush(Qt::white);
+        p.drawPath(moon.subtracted(bite));
+    } else if (name == "lock") {
+        p.drawArc(QRectF(46, 32, 36, 40), 0, 180 * 16);
+        p.drawLine(QPointF(46, 52), QPointF(46, 58));
+        p.drawLine(QPointF(82, 52), QPointF(82, 58));
+        p.setBrush(Qt::white);
+        p.drawRoundedRect(QRectF(38, 58, 52, 36), 6, 6);
+    } else if (name == "record") {
+        p.drawEllipse(QPointF(64, 64), 30, 30);
+        p.setBrush(Qt::white);
+        p.drawEllipse(QPointF(64, 64), 15, 15);
+    } else if (name == "crop") {
+        p.drawPolyline(QPolygonF{{44, 30}, {44, 84}, {98, 84}});
+        p.drawPolyline(QPolygonF{{30, 44}, {84, 44}, {84, 98}});
+    } else if (name == "menu") {
+        for (int y : {46, 64, 82})
+            p.drawLine(QPointF(38, y), QPointF(90, y));
+    } else if (name == "cycle") {
+        p.drawArc(QRectF(36, 36, 56, 56), 30 * 16, 280 * 16);
+        p.setBrush(Qt::white);
+        p.drawPolygon(QPolygonF{{96, 40}, {98, 60}, {78, 56}});
+    } else {
+        p.setBrush(Qt::white);
+        p.drawEllipse(QPointF(64, 64), 14, 14);
+    }
+    p.end();
+    return img;
+}
+
+static void iconImage(const QString &path, const QString &name)
+{
+    iconPicture(name).save(path, "PNG");
+}
+
+// A key face as the service draws one for an icon and a label: the glyph in
+// the palette colour over the label, on the slate style's near-black face.
+static void faceImage(const QString &path, const QString &icon, const QString &label, const QColor &color)
+{
+    // The glyph alone: the icon picture's white strokes, recoloured.
+    const QImage glyph = iconPicture(icon);
+    QImage tinted(128, 128, QImage::Format_ARGB32);
+    tinted.fill(Qt::transparent);
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 128; ++x) {
+            const QColor c = glyph.pixelColor(x, y);
+            const int alpha = qBound(0, (c.lightness() - 20) * 255 / 235, 255) * c.alpha() / 255;
+            QColor t = color;
+            t.setAlpha(alpha);
+            tinted.setPixelColor(x, y, t);
+        }
+    QImage img(128, 128, QImage::Format_ARGB32);
+    img.fill(QColor("#0b0b0d"));
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawImage(QRectF(16, 0, 96, 96), tinted);
+    p.setPen(QColor("#e6e2d6"));
+    QFont f;
+    f.setPixelSize(label.size() > 6 ? 21 : 24);
+    f.setBold(true);
+    p.setFont(f);
+    p.drawText(QRectF(2, 86, 124, 34), Qt::AlignCenter, label);
+    p.end();
+    img.save(path, "PNG");
+}
+
+static QQuickItem *findItem(QQuickItem *item, const QString &name)
+{
+    if (item->objectName() == name)
+        return item;
+    for (QQuickItem *child : item->childItems())
+        if (QQuickItem *found = findItem(child, name))
+            return found;
+    return nullptr;
+}
+
+static QQuickItem *findText(QQuickItem *item, const QString &text)
+{
+    if (item->isVisible() && item->property("text").toString() == text && item->inherits("QQuickAbstractButton"))
+        return item;
+    for (QQuickItem *child : item->childItems())
+        if (QQuickItem *found = findText(child, text))
+            return found;
+    return nullptr;
+}
+
+static void writeFile(const QString &path, const QByteArray &data)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return;
+    f.write(data);
+}
+
+static void writeState(const QString &dir, bool connected, bool asleep, const QString &warning = {},
+                       const QString &error = {}, const QJsonObject &input = {})
+{
+    QJsonObject o{{"connected", connected}, {"asleep", asleep}, {"set", "daily"}, {"set_name", "Daily"}};
+    if (!input.isEmpty())
+        o["input"] = input;
+    if (!warning.isEmpty())
+        o["warning"] = warning;
+    if (!error.isEmpty())
+        o["error"] = error;
+    writeFile(dir + "/state.json.tmp", QJsonDocument(o).toJson());
+    QFile::remove(dir + "/state.json");
+    QFile::rename(dir + "/state.json.tmp", dir + "/state.json");
+}
+
+// Scenario output. A line that says FAILED fails the run.
+static int g_failed = 0;
+
+static void report(const char *format, ...) __attribute__((format(printf, 1, 2)));
+static void report(const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const QString line = QString::vasprintf(format, args);
+    va_end(args);
+    if (line.contains("FAILED"))
+        ++g_failed;
+    fputs(qPrintable(line), stderr);
+}
+
+int main(int argc, char *argv[])
+{
+    qInstallMessageHandler(handler);
+    QGuiApplication app(argc, argv);
+    const QString scenario = argc > 1 ? argv[1] : "a";
+    const QString out = argc > 2 ? argv[2] : ".";
+    QDir().mkpath(out);
+
+    // Scratch folders sit beside the binary, out of the source tree.
+    const QString base = QCoreApplication::applicationDirPath() + "/run-" + scenario;
+    const QString root = QDir::cleanPath(base);
+    QDir(root).removeRecursively();
+    const QString liveDir = root + "/live", setsRoot = root + "/streamdock", showDir = root + "/show";
+    for (const QString &d : {liveDir, setsRoot + "/sets/daily", setsRoot + "/sets/work", showDir, root + "/theme",
+                             root + "/lang"})
+        QDir().mkpath(d);
+
+    for (int i = 0; i < 18; ++i)
+        keyImage(QString("%1/slot-%2.png").arg(liveDir).arg(i + 1, 2, 10, QChar('0')), i);
+    const bool connected = !(scenario == "f" || scenario == "status-unplugged"),
+               asleep = scenario == "g" || scenario == "status-asleep";
+    writeState(liveDir, connected, asleep, scenario == "g" ? "" : QString(),
+               scenario == "h" || scenario == "error-banner" ? "set.yaml line 4: unknown colour 'teal'" : QString());
+
+    // toolbar-long-name: Work has a 30-character name.
+    const QString workName = scenario == "toolbar-long-name" ? "Evening edit and streaming kit" : "Work";
+    // The set the fake CLI shows.
+    QJsonArray keys;
+    for (int i = 0; i < 15; ++i) {
+        QJsonObject k{{"position", i}, {"label", Names[i]}, {"icon", "dot"}, {"color", "muted"}};
+        if (i % 3 == 0)
+            k["command"] = QString("omarchy-launch-%1").arg(QString(Names[i]).toLower());
+        keys.append(k);
+    }
+    for (int i = 15; i < 18; ++i)
+        keys.append(QJsonObject{{"position", i}, {"label", Names[i]}});
+    QJsonArray controls{QJsonObject{{"name", "circle_1"}, {"command", "omarchy-cmd-screenshot"}},
+                        QJsonObject{{"name", "circle_2"}, {"action", "set:work"}},
+                        QJsonObject{{"name", "knob_press"}, {"command", "pamixer -t"}},
+                        QJsonObject{{"name", "knob_ccw"}, {"command", "pamixer -i 5"}},
+                        QJsonObject{{"name", "knob_cw"}, {"command", "pamixer -d 5"}}};
+    if (scenario == "screenshot") {
+        // The README picture: a made-up everyday set built from the library,
+        // every screen drawn as the service draws an icon and a label.
+        struct Face { const char *icon, *label, *color, *command; };
+        static const Face faces[] = {
+            {"terminal", "Terminal", "green", "omarchy-launch-terminal"},
+            {"globe", "Browser", "green", "omarchy-launch-browser"},
+            {"folder", "Files", "green", "nautilus"},
+            {"prev", "Previous", "magenta", "omarchy-shell media previous"},
+            {"play", "Play", "magenta", "omarchy-shell media playPause"},
+            {"next", "Next", "magenta", "omarchy-shell media next"},
+            {"minus", "Quieter", "cyan", "omarchy-audio-output-volume lower"},
+            {"mute", "Mute", "cyan", "omarchy-audio-output-volume mute-toggle"},
+            {"plus", "Louder", "cyan", "omarchy-audio-output-volume raise"},
+            {"crop", "Capture", "yellow", "omarchy-capture-region"},
+            {"record", "Record", "yellow", "omarchy capture screenrecording"},
+            {"moon", "Night", "yellow", "omarchy toggle nightlight"},
+            {"bell", "Quiet", "yellow", "omarchy toggle notification silencing"},
+            {"lock", "Lock", "red", "omarchy system lock"},
+            {"menu", "Menu", "yellow", "omarchy-menu toggle"},
+            // The strip: each control's label.
+            {"crop", "Shot", "yellow", nullptr},
+            {"cycle", "Work", "blue", nullptr},
+            {"plus", "Volume", "cyan", nullptr},
+        };
+        // The window's swatch samples (src/palette.js) for these names.
+        const QHash<QString, QString> samples{{"red", "#e67e80"}, {"yellow", "#dbbc7f"}, {"green", "#a7c080"},
+                                              {"cyan", "#83c092"}, {"blue", "#7fbbb3"}, {"magenta", "#d699b6"}};
+        keys = QJsonArray();
+        for (int i = 0; i < 18; ++i) {
+            const Face &f = faces[i];
+            QJsonObject k{{"position", i}, {"label", f.label}, {"icon", f.icon}, {"color", f.color}};
+            if (f.command)
+                k["command"] = f.command;
+            keys.append(k);
+            faceImage(QString("%1/slot-%2.png").arg(liveDir).arg(i + 1, 2, 10, QChar('0')), f.icon, f.label,
+                      QColor(samples.value(f.color)));
+        }
+        controls = QJsonArray{QJsonObject{{"name", "circle_1"}, {"command", "omarchy-capture-region"}},
+                              QJsonObject{{"name", "circle_2"}, {"action", "set:work"}},
+                              QJsonObject{{"name", "knob_press"}, {"command", "omarchy-audio-output-volume mute-toggle"}},
+                              QJsonObject{{"name", "knob_ccw"}, {"command", "omarchy-audio-output-volume raise"}},
+                              QJsonObject{{"name", "knob_cw"}, {"command", "omarchy-audio-output-volume lower"}}};
+    }
+    QJsonObject set{{"settings", QJsonObject{{"name", "Daily"}}},
+                    {"controls", controls},
+                    {"pages", QJsonArray{QJsonObject{{"name", "main"}, {"keys", keys}}}}};
+    writeFile(showDir + "/daily.json", QJsonDocument(set).toJson(QJsonDocument::Compact));
+    // Work: a few keys, one with an action Berth does not edit.
+    {
+        QJsonArray wkeys;
+        for (int i = 0; i < 9; ++i) {
+            QJsonObject k{{"position", i}, {"label", Names[i + 6]}, {"icon", "dot"}};
+            if (i == 4)
+                k["action"] = "sleep";
+            else
+                k["command"] = QString("work-%1").arg(i);
+            wkeys.append(k);
+        }
+        QJsonObject work{{"settings", QJsonObject{{"name", workName}}},
+                         {"controls", QJsonArray{QJsonObject{{"name", "knob_press"}, {"action", "page:next"}}}},
+                         {"pages", QJsonArray{QJsonObject{{"name", "main"}, {"keys", wkeys}}}}};
+        writeFile(showDir + "/work.json", QJsonDocument(work).toJson(QJsonDocument::Compact));
+    }
+
+    const QString preview = root + "/preview.png";
+    keyImage(preview, 0, QColor("#ff7a00"));
+    const QString photo = root + "/photo.png";
+    {
+        QImage img(640, 400, QImage::Format_RGB32);
+        QPainter p(&img);
+        QLinearGradient g(0, 0, 640, 400);
+        g.setColorAt(0, QColor("#1d3557"));
+        g.setColorAt(1, QColor("#e76f51"));
+        p.fillRect(img.rect(), g);
+        p.setBrush(QColor("#f1faee"));
+        p.drawEllipse(QPointF(320, 200), 90, 90);
+        p.end();
+        img.save(photo);
+    }
+
+    qputenv("FAKE_SETS", QString(R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"%1","live":false},{"folder":"travel","name":"Travel","live":false}])").arg(workName).toUtf8());
+    qputenv("FAKE_SHOW_DIR", showDir.toUtf8());
+    qputenv("FAKE_RENDER_IMAGE", preview.toUtf8());
+    if (scenario == "h")
+        qputenv("FAKE_WRITE_FAIL", "1");
+    // A streamdock that predates `sets`: every call fails as too old.
+    if (scenario == "status-tooold")
+        qputenv("FAKE_OLD", "1");
+    // pill-startup: every CLI answer takes 3 s, so the open set arrives late.
+    if (scenario == "pill-startup")
+        qputenv("FAKE_SLEEP", "3");
+    // pill-noset: the pad names no set and no set is live, so none opens.
+    if (scenario == "pill-noset") {
+        qputenv("FAKE_SETS", R"([{"folder":"work","name":"Work","live":false}])");
+        writeFile(liveDir + "/state.json", R"({"connected":true,"asleep":false})");
+    }
+    qputenv("FAKE_LOG", (root + "/cli.log").toUtf8());
+    // Every icon the library uses, already rendered: the window lists the
+    // icons at startup and has nothing left to render, so no render is still
+    // running when a short scenario ends.
+    {
+        const QStringList iconNames{"bell", "crop", "cycle", "folder", "globe", "lock", "menu", "minus", "moon",
+                                    "mute", "next", "play", "plus", "prev", "record", "terminal"};
+        QDir().mkpath(root + "/icons");
+        for (const QString &name : iconNames)
+            iconImage(root + "/icons/" + name + ".png", name);
+        qputenv("FAKE_ICONS", iconNames.join('\n').toUtf8());
+    }
+    qputenv("FAKE_OUT", (root + "/written.json").toUtf8());
+    if (scenario == "m" || scenario == "set-menu-open")
+        qputenv("FAKE_FOLDER", "evening");
+    if (scenario == "n")
+        qputenv("FAKE_DELETE_FAIL", "1");
+
+    QQuickStyle::setStyle("Material");
+    // Language: English unless the scenario starts with "de".
+    writeFile(root + "/lang/language", scenario.startsWith("de") ? "de\n" : "en\n");
+    const QString catalogs = QString(HARNESS_DIR) + "/i18n";
+    Translator translator(root + "/lang/language", catalogs);
+    app.installTranslator(&translator);
+    Theme theme(root + "/theme");
+
+    // k: the CLI is missing, as before the service cut-over.
+    const QString program = scenario == "k" ? root + "/no-such-streamdock"
+                                            : QString(HARNESS_DIR) + "/../fake-streamdock";
+    // l: the service is down and its live folder is gone.
+    if (scenario == "l")
+        QDir(liveDir).removeRecursively();
+    Driver deckDriver(program, setsRoot), setsDriver(program, setsRoot), iconDriver(program, setsRoot);
+    DeckModel deck(&deckDriver);
+    deck.setSetsRoot(setsRoot);
+    SetList sets(&setsDriver);
+    ActionLibrary library(&sets);
+    IconCatalog icons(&iconDriver, root + "/icons");
+    StatusHelper statusHelper;
+    LiveView::Commands commands;
+    commands.isActive = QStringList{scenario == "c" || scenario == "l" || scenario == "status-stopped" ? "false" : "true"};
+    // v: the first service check takes 3 s and then says "not running".
+    if (scenario == "v")
+        commands.isActive = QStringList{"/bin/sh", "-c", "sleep 3; exit 3"};
+    commands.start = QStringList{"true"};
+    LiveView live(liveDir, commands, 200);
+    ImageImport images;
+    FakePicker picker;
+    picker.path = photo;
+    wireBerth(live, deck, sets);
+
+    QQmlApplicationEngine engine;
+    QObject::connect(&translator, &Translator::changed, &library, &ActionLibrary::retranslate);
+    QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+    QQmlContext *context = engine.rootContext();
+    context->setContextProperty("translator", &translator);
+    context->setContextProperty("theme", &theme);
+    context->setContextProperty("statusHelper", &statusHelper);
+    context->setContextProperty("library", &library);
+    context->setContextProperty("icons", &icons);
+    context->setContextProperty("live", &live);
+    context->setContextProperty("deck", &deck);
+    context->setContextProperty("sets", &sets);
+    context->setContextProperty("images", &images);
+    context->setContextProperty("picker", &picker);
+    // The README picture is 1280 x 800 from the start: offscreen, a window
+    // that grows after it is shown keeps drawing at its first size.
+    if (scenario == "screenshot")
+        engine.setInitialProperties({{"width", 1280}, {"height", 800}});
+    engine.load(QUrl("qrc:/Main.qml"));
+    if (engine.rootObjects().isEmpty())
+        return 1;
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    window->show();
+    QTest::qWait(1500);
+
+    // A grab can come back blank (white) while a popup is still animating in
+    // on the GL backend; wait, check, and grab again rather than save it.
+    auto blank = [](const QImage &img) {
+        int white = 0, total = 0;
+        for (int y = 0; y < img.height(); y += 16)
+            for (int x = 0; x < img.width(); x += 16, ++total)
+                if (img.pixelColor(x, y).lightness() > 240)
+                    ++white;
+        return total == 0 || white * 2 > total;
+    };
+    auto grab = [&](const QString &name) {
+        QImage img;
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            QTest::qWait(attempt == 0 ? 600 : 300);
+            img = window->grabWindow();
+            if (!blank(img))
+                break;
+            report("grab %s blank, retrying\n", qPrintable(name));
+        }
+        if (blank(img))
+            report("GRAB FAILED %s: still blank\n", qPrintable(name));
+        img.save(out + "/" + name + ".png");
+        report("saved %s\n", qPrintable(name));
+    };
+    auto key = [&](Qt::Key k, Qt::KeyboardModifiers m = Qt::NoModifier) {
+        QTest::keyClick(window, k, m);
+        QTest::qWait(60);
+    };
+    auto centerPixel = [&](const QString &objectName) {
+        auto *item = findItem(window->contentItem(), objectName);
+        if (!item) {
+            report("no item %s\n", qPrintable(objectName));
+            return QColor();
+        }
+        const QPointF c = item->mapToScene(QPointF(item->width() / 2, item->height() / 4));
+        QImage img = window->grabWindow();
+        return img.pixelColor(int(c.x() * img.devicePixelRatio()), int(c.y() * img.devicePixelRatio()));
+    };
+
+    std::function<bool(QQuickItem *, const QString &)> showsText = [&](QQuickItem *it, const QString &text) {
+        if (!it->isVisible())
+            return false;
+        if (it->property("text").toString() == text)
+            return true;
+        for (QQuickItem *c : it->childItems())
+            if (showsText(c, text))
+                return true;
+        return false;
+    };
+    auto focusName = [&] {
+        QQuickItem *f = window->activeFocusItem();
+        return f ? QString("%1 '%2'").arg(f->metaObject()->className(), f->property("text").toString())
+                 : QString("none");
+    };
+    auto written = [&] {
+        QFile f(root + "/written.json");
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    auto cliLog = [&] {
+        QFile f(root + "/cli.log");
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    };
+    auto clickItem = [&](QQuickItem *item) {
+        const QPointF c = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, c.toPoint());
+    };
+    auto openSetList = [&] {
+        QQuickItem *button = findItem(window->contentItem(), "setMenuButton");
+        if (!button)
+            return false;
+        clickItem(button);
+        QTest::qWait(500);
+        return true;
+    };
+    // The status pill's words, or "" while it is hidden.
+    auto statusText = [&] {
+        auto *pill = findItem(window->contentItem(), "statusPill");
+        auto *text = findItem(window->contentItem(), "statusText");
+        return pill && text && pill->isVisible() && pill->opacity() > 0.99 ? text->property("text").toString()
+                                                                           : QString();
+    };
+    auto statusAction = [&] {
+        auto *action = findItem(window->contentItem(), "statusAction");
+        return action && action->isVisible() ? action->property("text").toString() : QString();
+    };
+
+    if (scenario == "q") {
+        // A set that is not live: its previews on every screen, and the pill says so.
+        deck.load("work");
+        QTest::qWait(1500);
+        report("q: status='%s' %s\n", qPrintable(statusText()),
+               statusText() == "Not live, just editing" ? "OK" : "FAILED");
+        int previews = 0, live = 0, empty = 0;
+        for (int i = 0; i < 18; ++i) {
+            auto *sc = findItem(window->contentItem(), QString("screen%1").arg(i));
+            const QString src = sc ? sc->property("source").toString() : QString();
+            if (src.isEmpty())
+                ++empty;
+            else if (src.contains("preview-"))
+                ++previews;
+            else
+                ++live;
+        }
+        report("q: previews=%d live=%d empty=%d %s\n", previews, live, empty,
+                previews == 9 && live == 0 && empty == 9 ? "OK" : "FAILED");
+        // Key 5 sleeps: shown as Other, kept.
+        deck.setSelected(4);
+        QTest::qWait(300);
+        report("q: other shown=%d\n", showsText(window->contentItem(), "Other: sleep (kept)"));
+        grab("q-not-live");
+        // The live set again: live pictures, and the pill says live.
+        deck.load("daily");
+        QTest::qWait(1200);
+        auto *sc0 = findItem(window->contentItem(), "screen0");
+        report("q: back on live: status='%s' screen0=%s %s\n", qPrintable(statusText()),
+               sc0 ? qPrintable(sc0->property("source").toString().section('/', -1)) : "?",
+               statusText() == "Live on your pad" ? "OK" : "FAILED");
+    } else if (scenario == "r") {
+        // Typed, not applied, then Ctrl+S: the save has it.
+        key(Qt::Key_Down);   // key 1
+        key(Qt::Key_Up);     // the pair above it: circle_1, which runs a command
+        report("r: selected=%d\n", deck.selected());
+        auto *chip = findItem(window->contentItem(), "actionChip-100");
+        if (chip)
+            QMetaObject::invokeMethod(chip, "focusCommand");
+        QTest::qWait(100);
+        auto *field = findItem(window->contentItem(), "commandField-100");
+        if (!field) {
+            report("r: no command field FAILED\n");
+        } else {
+            QMetaObject::invokeMethod(field, "forceActiveFocus");
+            QTest::qWait(100);
+            QTest::keyClick(window, Qt::Key_End);
+            for (QChar ch : QString(" --typed"))
+                QTest::keyClick(window, ch.toLatin1());
+            QTest::qWait(100);
+            report("r: dirty=%d unsaved=%d saveEnabled=%d focus=%s\n", deck.dirty(),
+                    window->property("unsaved").toBool(), findText(window->contentItem(), "Save to pad")
+                        ? findText(window->contentItem(), "Save to pad")->isEnabled() : -1, qPrintable(focusName()));
+            key(Qt::Key_S, Qt::ControlModifier);
+            QTest::qWait(800);
+            report("r: after Ctrl+S dirty=%d written has it=%d %s\n", deck.dirty(),
+                    written().contains("omarchy-cmd-screenshot --typed"),
+                    written().contains("omarchy-cmd-screenshot --typed") ? "OK" : "FAILED");
+            // Typed again, then the window is closed: it asks first.
+            for (QChar ch : QString(" again"))
+                QTest::keyClick(window, ch.toLatin1());
+            QTest::qWait(100);
+            window->close();
+            QTest::qWait(300);
+            report("r: after close: visible=%d dialogOpen=%d dirty=%d %s\n", window->isVisible(),
+                    window->property("dialogOpen").toBool(), deck.dirty(),
+                    window->isVisible() && window->property("dialogOpen").toBool() ? "OK" : "FAILED");
+            grab("r-close-confirm");
+            key(Qt::Key_Escape);
+        }
+    } else if (scenario == "s") {
+        // Another set from the list with unsaved edits: the question keeps
+        // the keyboard, and Return saves, then opens the set.
+        deck.setFace(2, "x", "Edit", "");
+        QTest::qWait(400);
+        if (!openSetList()) {
+            report("s: no set menu FAILED\n");
+        } else {
+            key(Qt::Key_Down);   // Daily
+            key(Qt::Key_Down);   // Work
+            key(Qt::Key_Return);
+            QTest::qWait(1000);
+            report("s: dialogOpen=%d focus=%s\n", window->property("dialogOpen").toBool(),
+                    qPrintable(focusName()));
+            grab("s-switch-confirm");
+            key(Qt::Key_Return);
+            QTest::qWait(1500);
+            const QString log = cliLog();
+            report("s: folder=%s dirty=%d wrote daily=%d %s\n", qPrintable(deck.folder()), deck.dirty(),
+                    log.contains("sets write daily"),
+                    deck.folder() == "work" && log.contains("sets write daily") ? "OK" : "FAILED");
+        }
+    } else if (scenario == "t") {
+        QStringList redo;
+        for (const QKeySequence &k : QKeySequence::keyBindings(QKeySequence::Redo))
+            redo << k.toString();
+        report("t: Redo keys=%s\n", qPrintable(redo.join(", ")));
+        deck.setFace(2, "x", "Edit", "");
+        QTest::qWait(200);
+        key(Qt::Key_Z, Qt::ControlModifier);
+        report("t: after Ctrl+Z dirty=%d %s\n", deck.dirty(), !deck.dirty() ? "OK" : "FAILED");
+        key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        report("t: after Ctrl+Shift+Z dirty=%d %s\n", deck.dirty(), deck.dirty() ? "OK" : "FAILED");
+        // Let the preview the redo asked for finish before the window closes.
+        QTest::qWait(500);
+    } else if (scenario == "v") {
+        // 1.5 s in, the check has not answered: nothing about the service.
+        report("v: before check: checked=%d status='%s' %s\n", live.checked(), qPrintable(statusText()),
+                statusText().isEmpty() ? "OK" : "FAILED");
+        grab("v-before-check");
+        QTest::qWait(2500);
+        report("v: after check: status='%s' %s\n", qPrintable(statusText()),
+                statusText() == "Pad service stopped" ? "OK" : "FAILED");
+    } else if (scenario == "a") {
+        grab("a-live");
+        // Cache busting: replace slot-01 with solid green and see the screen follow.
+        const QColor before = centerPixel("screen0");
+        keyImage(liveDir + "/slot-01.png.tmp", 0, QColor("#00ff00"), true);
+        QFile::remove(liveDir + "/slot-01.png");
+        QFile::rename(liveDir + "/slot-01.png.tmp", liveDir + "/slot-01.png");
+        QTest::qWait(1200);
+        const QColor after = centerPixel("screen0");
+        report("rev=%d url=%s\n", live.revision(), qPrintable(live.slotUrl(0).toString()));
+        if (auto *sc = findItem(window->contentItem(), "screen0"))
+            report("qml source=%s empty=%d\n", qPrintable(sc->property("source").toString()), sc->property("empty").toBool());
+        report("CACHEBUST before=%s after=%s %s\n", qPrintable(before.name()), qPrintable(after.name()),
+                after == QColor("#00ff00") ? "OK" : "FAILED");
+        // And a same-size rewrite in place (no rename), as a second check.
+        keyImage(liveDir + "/slot-01.png", 0, QColor("#0000ff"), true);
+        QTest::qWait(1200);
+        const QColor again = centerPixel("screen0");
+        report("CACHEBUST2 after=%s %s\n", qPrintable(again.name()),
+                again == QColor("#0000ff") ? "OK" : "FAILED");
+    } else if (scenario == "b" || scenario == "de") {
+        key(Qt::Key_Down);   // selects key 1
+        key(Qt::Key_Right);
+        key(Qt::Key_Right);
+        key(Qt::Key_Down);   // key 6? no: row 1 col 2 = position 5
+        key(Qt::Key_Left);
+        key(Qt::Key_Left);   // position 3 = Key 4
+        report("selected=%d\n", deck.selected());
+        key(Qt::Key_O, Qt::ControlModifier);
+        QTest::qWait(500);
+        grab(scenario == "de" ? "de-crop" : "b-crop");
+        key(Qt::Key_Minus);
+        key(Qt::Key_Left);
+        key(Qt::Key_Return);
+        QTest::qWait(1200);
+        report("edited3=%d image=%s\n", deck.isEdited(3),
+                qPrintable(deck.item(3).value("image").toString()));
+        grab(scenario == "de" ? "de-edited" : "b-edited");
+    } else if (scenario == "c") {
+        deck.setFace(4, "star", "New", "red");
+        QTest::qWait(1000);
+        key(Qt::Key_Down);
+        grab("c-service-down");
+    } else if (scenario == "d" || scenario == "de-d") {
+        key(Qt::Key_Question, Qt::ShiftModifier);
+        grab(scenario == "d" ? "d-shortcuts" : "de-shortcuts");
+        key(Qt::Key_Escape);
+        QTest::qWait(300);
+        report("overlay closed by Esc: grabbing\n");
+        grab(scenario == "d" ? "d-after-esc" : "de-after-esc");
+    } else if (scenario == "e" || scenario == "de-e") {
+        deck.setAction(100, "command", "notify-send hello");
+        deck.setFace(7, "moon", "Sleep", "blue");
+        QTest::qWait(800);
+        key(Qt::Key_Q);
+        grab(scenario == "e" ? "e-quit-confirm" : "de-quit-confirm");
+        key(Qt::Key_Escape);
+        QTest::qWait(300);
+        report("after Esc: dirty=%d window visible=%d\n", deck.dirty(), window->isVisible());
+    } else if (scenario == "m" || scenario == "n") {
+        auto click = [&](const QString &text) {
+            QQuickItem *b = findText(window->contentItem(), text);
+            if (!b) {
+                report("no button %s\n", qPrintable(text));
+                return;
+            }
+            const QPointF c = b->mapToScene(QPointF(b->width() / 2, b->height() / 2));
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, c.toPoint());
+            QTest::qWait(400);
+        };
+        if (scenario == "m") {
+            deck.setFace(5, "x", "Unsaved", "");
+            QTest::qWait(300);
+            openSetList();
+            click("Save as…");
+            grab("m-save-as-prompt");
+            for (QChar ch : QString("Evening"))
+                QTest::keyClick(window, ch.toLatin1());
+            key(Qt::Key_Return);
+            QTest::qWait(1000);
+            report("m: folder=%s dirty=%d name=%s\n", qPrintable(deck.folder()), deck.dirty(), qPrintable(deck.name()));
+        } else {
+            // The live set: only Cancel, and Return cancels.
+            openSetList();
+            click("Delete…");
+            report("n: Delete button shown=%d focus=%s\n",
+                    findText(window->contentItem(), "Delete") && showsText(window->contentItem(), "Cancel")
+                        && findText(window->contentItem(), "Delete") != nullptr,
+                    qPrintable(focusName()));
+            grab("n-delete-confirm");
+            key(Qt::Key_Return);
+            QTest::qWait(800);
+            report("n: after Return: dialogOpen=%d deleted=%d %s\n", window->property("dialogOpen").toBool(),
+                    cliLog().contains("sets delete"),
+                    !cliLog().contains("sets delete") && !window->property("dialogOpen").toBool() ? "OK" : "FAILED");
+        }
+        QFile log(root + "/cli.log");
+        if (log.open(QIODevice::ReadOnly))
+            report("CLI LOG:\n%s", log.readAll().constData());
+    } else if (scenario == "o") {
+        // Space on the live set does nothing; on another set it asks about
+        // edits, then makes it live; typing a space in a field does neither.
+        key(Qt::Key_Space);
+        deck.load("work");
+        QTest::qWait(800);
+        deck.setFace(1, "x", "Edit", "");
+        QTest::qWait(300);
+        key(Qt::Key_Down);
+        key(Qt::Key_Right);    // key 2, now an icon-and-label key
+        key(Qt::Key_Return);   // Enter: into the inspector
+        QTest::qWait(300);
+        report("o: focus after Enter=%s\n", window->activeFocusItem()
+                ? window->activeFocusItem()->metaObject()->className() : "none");
+        key(Qt::Key_Space);    // in a field: must not make live
+        QTest::qWait(300);
+        report("o: dialog after Space in field=%d field text='%s'\n", window->property("dialogOpen").toBool(),
+                window->activeFocusItem() ? qPrintable(window->activeFocusItem()->property("text").toString()) : "");
+        key(Qt::Key_Escape);   // back to the pad
+        key(Qt::Key_Space);
+        QTest::qWait(400);
+        grab("o-space-make-live-confirm");
+        key(Qt::Key_Return);   // Save, then activate
+        QTest::qWait(1200);
+        QFile log(root + "/cli.log");
+        if (log.open(QIODevice::ReadOnly))
+            for (const QByteArray &line : log.readAll().split('\n'))
+                if (line.startsWith("sets activate") || line.startsWith("sets write"))
+                    report("o: %s\n", line.left(24).constData());
+    } else if (scenario == "p") {
+        // An open set list owns the arrow keys; the pad selection stays put.
+        key(Qt::Key_Down);
+        const int before = deck.selected();
+        if (openSetList()) {
+            report("p: dialogOpen=%d\n", window->property("dialogOpen").toBool());
+            key(Qt::Key_Down);
+            key(Qt::Key_Right);
+            report("p: selected before=%d after=%d %s\n", before, deck.selected(),
+                    before == deck.selected() ? "OK" : "FAILED");
+            grab("p-set-list-open");
+            key(Qt::Key_Escape);
+            QTest::qWait(500);
+            report("p: after Esc dialogOpen=%d padKeys=%d focus=%s\n", window->property("dialogOpen").toBool(),
+                    window->property("padKeys").toBool(), window->activeFocusItem()
+                    ? window->activeFocusItem()->metaObject()->className() : "none");
+            key(Qt::Key_Right);
+            report("p: after closing, Right moves: selected=%d %s\n", deck.selected(),
+                    deck.selected() == before + 1 ? "OK" : "FAILED");
+        } else {
+            report("p: no set menu FAILED\n");
+        }
+    } else if (scenario == "k") {
+        key(Qt::Key_Down);
+        key(Qt::Key_O, Qt::ControlModifier);
+        QTest::qWait(300);
+        report("k: folder='%s' crop open=%d\n", qPrintable(deck.folder()), window->property("dialogOpen").toBool());
+        grab("k-cli-missing");
+    } else if (scenario == "l") {
+        grab("l-no-live-dir");
+    } else if (scenario == "de-min") {
+        window->resize(window->minimumSize());
+        QTest::qWait(300);
+        key(Qt::Key_Down);
+        key(Qt::Key_Up);
+        deck.setFace(2, "x", "Edit", "");
+        window->setProperty("problem", "Speichern fehlgeschlagen: bad set: pages (ein recht langer Fehlertext, der umbrechen muss)");
+        grab("de-min-size");
+    } else if (scenario == "f") {
+        grab("f-not-connected");
+    } else if (scenario == "g") {
+        grab("g-asleep");
+    } else if (scenario == "h") {
+        deck.setFace(2, "x", "Edit", "");
+        QTest::qWait(500);
+        key(Qt::Key_S, Qt::ControlModifier);
+        QTest::qWait(800);
+        report("after failed save dirty=%d\n", deck.dirty());
+        grab("h-save-failed");
+    } else if (scenario == "i") {
+        // Up from the grid selects the pair above (control and strip cell);
+        // Down comes back to the grid.
+        key(Qt::Key_Down);
+        key(Qt::Key_Up);
+        key(Qt::Key_Right);
+        report("i: selected=%d %s\n", deck.selected(), deck.selected() == 101 ? "OK" : "FAILED");
+        grab("i-control");
+        key(Qt::Key_Down);
+        report("i: back down selected=%d %s\n", deck.selected(), deck.selected() == 1 ? "OK" : "FAILED");
+        grab("i-grid");
+    } else if (scenario == "j") {
+        // Quit with edits: Save, then the window closes once the save lands.
+        deck.setFace(1, "x", "Edit", "");
+        QTest::qWait(400);
+        key(Qt::Key_Q);
+        QTest::qWait(300);
+        report("dialogOpen=%d focus=%s\n", window->property("dialogOpen").toBool(),
+                window->activeFocusItem() ? window->activeFocusItem()->metaObject()->className() : "none");
+        key(Qt::Key_Return);
+        QTest::qWait(1000);
+        report("after Save+quit: dirty=%d visible=%d\n", deck.dirty(), window->isVisible());
+    } else if (scenario == "pad") {
+        // The default demo set, nothing selected. Then a press on the pad:
+        // key 5 flashes white and comes back, and the drawing notices.
+        grab("pad");
+        auto *key5 = findItem(window->contentItem(), "padKey4");
+        keyImage(liveDir + "/slot-05.png.tmp", 4, QColor("#ffffff"), true);
+        QFile::remove(liveDir + "/slot-05.png");
+        QFile::rename(liveDir + "/slot-05.png.tmp", liveDir + "/slot-05.png");
+        QTest::qWait(700);
+        keyImage(liveDir + "/slot-05.png.tmp", 4);
+        QFile::remove(liveDir + "/slot-05.png");
+        QFile::rename(liveDir + "/slot-05.png.tmp", liveDir + "/slot-05.png");
+        QTest::qWait(700);
+        const int presses = key5 ? key5->property("presses").toInt() : -1;
+        report("pad: key 5 presses=%d %s\n", presses, presses == 1 ? "OK" : "FAILED");
+    } else if (scenario == "pad-key") {
+        deck.setFace(6, "moon", "Sleep", "blue");
+        deck.setSelected(6);
+        QTest::qWait(800);
+        report("pad-key: selected=%d edited=%d %s\n", deck.selected(), deck.isEdited(6),
+                deck.selected() == 6 && deck.isEdited(6) ? "OK" : "FAILED");
+        grab("pad-key");
+    } else if (scenario == "pad-knob") {
+        deck.setSelected(17);   // strip cell 3: selects the knob pair
+        QTest::qWait(300);
+        report("pad-knob: selected=%d %s\n", deck.selected(), deck.selected() == 102 ? "OK" : "FAILED");
+        grab("pad-knob");
+    } else if (scenario == "pad-drop") {
+        // What the library will drag (Task 8), made by hand: hover key 5
+        // (index 4), take a shot, then drop.
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            Item {
+                width: 2; height: 2
+                Drag.keys: ["berth/action"]
+                Drag.hotSpot.x: 1; Drag.hotSpot.y: 1
+                property var entry: ({title: "Terminal", icon: "terminal", color: "green",
+                                      kind: "command", value: "omarchy-launch-terminal"})
+                function start() { Drag.active = true }
+                function finish() { return Drag.drop() }
+            })", QUrl());
+        auto *drag = qobject_cast<QQuickItem *>(component.create(engine.rootContext()));
+        auto *target = findItem(window->contentItem(), "padKey4");
+        if (!drag || !target) {
+            report("pad-drop: no drag item or key FAILED %s\n", qPrintable(component.errorString()));
+        } else {
+            drag->setParentItem(window->contentItem());
+            const QPointF c = target->mapToScene(QPointF(target->width() / 2, target->height() / 2));
+            drag->setPosition(c - QPointF(1, 1) - QPointF(20, 0));
+            QMetaObject::invokeMethod(drag, "start");
+            QTest::qWait(50);
+            drag->setPosition(c - QPointF(1, 1));
+            QTest::qWait(300);
+            report("pad-drop: hovering dragOver=%d\n", target->property("dragOver").toBool());
+            grab("pad-drop");
+            QVariant action;
+            QMetaObject::invokeMethod(drag, "finish", Q_RETURN_ARG(QVariant, action));
+            QTest::qWait(400);
+            const QString command = deck.item(4).value("command").toString();
+            report("pad-drop: drop action=%d item(4).command=%s selected=%d %s\n", action.toInt(),
+                    qPrintable(command), deck.selected(),
+                    command == "omarchy-launch-terminal" && deck.selected() == 4 ? "OK" : "FAILED");
+            grab("pad-drop-settled");
+            delete drag;
+        }
+    } else if (scenario == "knob-burst") {
+        // Ten turns 20 ms apart. LiveView reads the file on change and on its
+        // poll, so writes may merge; each signal seen is one detent.
+        int seen = 0;
+        QObject::connect(&live, &LiveView::input, [&seen](const QString &id) {
+            if (id == "knob_ccw")
+                ++seen;
+        });
+        for (int i = 1; i <= 10; ++i) {
+            writeState(liveDir, true, false, {}, {}, QJsonObject{{"id", "knob_ccw"}, {"at", 1000.0 + i * 0.02}});
+            QTest::qWait(20);
+        }
+        QTest::qWait(150);
+        auto *knob = findItem(window->contentItem(), "padKnob");
+        const double angle = knob ? knob->property("angle").toDouble() : -1;
+        const double shown = knob ? knob->property("shownAngle").toDouble() : -1;
+        const bool turning = knob && knob->property("turning").toBool();
+        window->grabWindow().save(out + "/knob-burst.png");
+        report("saved knob-burst\n");
+        report("knob-burst: signals=%d angle=%g shown=%g turning=%d %s\n", seen, angle, shown, turning,
+                seen > 0 && angle == 15.0 * seen && shown == angle && !turning ? "OK" : "FAILED");
+    } else if (scenario == "pad-small") {
+        window->resize(900, 640);
+        QTest::qWait(300);
+        report("pad-small: window %dx%d\n", window->width(), window->height());
+        deck.setSelected(100);
+        // The round buttons' captions are short and fit their column.
+        for (int c : {100, 101}) {
+            auto *caption = findItem(window->contentItem(), QString("padCaption%1").arg(c));
+            const bool fits = caption && caption->isVisible() && !caption->property("truncated").toBool();
+            report("pad-small: caption %d='%s' fits=%d %s\n", c,
+                   caption ? qPrintable(caption->property("text").toString()) : "?", fits, fits ? "OK" : "FAILED");
+        }
+        grab("pad-small");
+    } else if (scenario == "pill-startup" || scenario == "pill-noset") {
+        // No set open yet (or none at all): the pill says nothing rather than
+        // "Not live" with a Make live that cannot work, and keeps its room.
+        auto *pill = findItem(window->contentItem(), "statusPill");
+        const bool hidden = pill && pill->opacity() == 0 && !pill->isEnabled() && pill->width() > 0;
+        report("%s: folder='%s' checked=%d status='%s' hidden=%d width=%g %s\n", qPrintable(scenario),
+               qPrintable(deck.folder()), live.checked(), qPrintable(statusText()), hidden, pill ? pill->width() : -1,
+               deck.folder().isEmpty() && live.checked() && statusText().isEmpty() && hidden ? "OK" : "FAILED");
+        grab(scenario + "-noset");
+        if (scenario == "pill-startup") {
+            // The open set arrives: the pill shows.
+            for (int i = 0; i < 40 && deck.folder() != "daily"; ++i)
+                QTest::qWait(200);
+            QTest::qWait(400);
+            report("pill-startup: after load folder='%s' status='%s' %s\n", qPrintable(deck.folder()),
+                   qPrintable(statusText()), statusText() == "Live on your pad" ? "OK" : "FAILED");
+            grab("pill-startup-loaded");
+            // Calls from now on answer at once; let the slow ones still
+            // running (renders, the icon list) finish before the window goes.
+            qunsetenv("FAKE_SLEEP");
+            QTest::qWait(7000);
+        }
+    } else if (scenario.startsWith("status-")) {
+        // The pill for each state, with its words and its button.
+        struct Expect { const char *text, *action; };
+        const QHash<QString, Expect> expected{
+            {"status-live", {"Live on your pad", ""}},
+            {"status-notlive", {"Not live, just editing", "Make live"}},
+            {"status-stopped", {"Pad service stopped", "Start"}},
+            {"status-unplugged", {"Pad unplugged", ""}},
+            {"status-asleep", {"Pad asleep", ""}},
+            {"status-tooold", {"Pad service too old", ""}},
+        };
+        if (scenario == "status-notlive") {
+            deck.load("work");
+            QTest::qWait(1200);
+        }
+        if (scenario == "status-live") {
+            // Two edits: the count shows, and Save says where it goes.
+            deck.setFace(2, "x", "Edit", "");
+            deck.setFace(4, "x", "Edit", "");
+            QTest::qWait(400);
+            auto *save = findItem(window->contentItem(), "saveButton");
+            auto *count = findItem(window->contentItem(), "unsavedCount");
+            report("status-live: unsaved=%d count shown=%d save='%s' enabled=%d %s\n", deck.unsavedCount(),
+                   count && count->isVisible(), save ? qPrintable(save->property("text").toString()) : "?",
+                   save && save->isEnabled(),
+                   count && count->isVisible() && save && save->isEnabled()
+                       && save->property("text").toString() == "Save to pad" ? "OK" : "FAILED");
+        }
+        const Expect e = expected.value(scenario, {"?", "?"});
+        report("%s: status='%s' action='%s' %s\n", qPrintable(scenario), qPrintable(statusText()),
+               qPrintable(statusAction()),
+               statusText() == e.text && statusAction() == e.action ? "OK" : "FAILED");
+        // "Save to pad" only while the pad is live with this set.
+        auto *saveButton = findItem(window->contentItem(), "saveButton");
+        const QString saveText = saveButton ? saveButton->property("text").toString() : QString();
+        report("%s: save='%s' %s\n", qPrintable(scenario), qPrintable(saveText),
+               saveText == (scenario == "status-live" ? "Save to pad" : "Save") ? "OK" : "FAILED");
+        grab(scenario);
+    } else if (scenario == "toolbar-long-name") {
+        // A 30-character name at the smallest size, not live and with edits:
+        // the widest the toolbar gets. Nothing may overlap.
+        window->resize(900, 640);
+        deck.load("work");
+        QTest::qWait(1200);
+        deck.setFace(1, "x", "Edit", "");
+        deck.setFace(2, "x", "Edit", "");
+        QTest::qWait(400);
+        QStringList parts{"setMenuButton", "statusPill", "unsavedCount", "saveButton", "shortcutsButton"};
+        double right = 0;
+        bool ok = deck.name().size() == 30;
+        for (const QString &name : parts) {
+            auto *it = findItem(window->contentItem(), name);
+            if (!it || !it->isVisible()) {
+                report("toolbar-long-name: %s missing FAILED\n", qPrintable(name));
+                ok = false;
+                continue;
+            }
+            const QRectF r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height()));
+            report("toolbar-long-name: %s x=%g..%g\n", qPrintable(name), r.left(), r.right());
+            if (r.left() < right || r.right() > window->width())
+                ok = false;
+            right = r.right();
+        }
+        auto *label = findItem(window->contentItem(), "setName");
+        const bool elided = label && label->property("truncated").toBool();
+        report("toolbar-long-name: window=%dx%d name='%s' elided=%d %s\n", window->width(), window->height(),
+               qPrintable(deck.name()), elided, ok ? "OK" : "FAILED");
+        grab("toolbar-long-name");
+    } else if (scenario == "set-menu-open") {
+        openSetList();
+        // The menu's rows sit in the popup layer.
+        QQuickItem *entry = findItem(window->contentItem(), "setEntry-work");
+        if (entry && !entry->isVisible())
+            entry = nullptr;
+        report("set-menu-open: dialogOpen=%d work entry shown=%d 'Make live' shown=%d %s\n",
+               window->property("dialogOpen").toBool(), entry != nullptr, findText(window->contentItem(), "Make live") != nullptr,
+               window->property("dialogOpen").toBool() && entry && !findText(window->contentItem(), "Make live")
+                   ? "OK" : "FAILED");
+        grab("set-menu-open");
+        key(Qt::Key_Escape);
+        QTest::qWait(400);
+        report("set-menu-open: after Esc dialogOpen=%d %s\n", window->property("dialogOpen").toBool(),
+               !window->property("dialogOpen").toBool() ? "OK" : "FAILED");
+        // New set: an empty set is created and opened.
+        openSetList();
+        if (QQuickItem *item = findText(window->contentItem(), "New set…"))
+            clickItem(item);
+        QTest::qWait(400);
+        for (QChar ch : QString("Evening"))
+            QTest::keyClick(window, ch.toLatin1());
+        key(Qt::Key_Return);
+        QTest::qWait(1000);
+        const QString log = cliLog();
+        const bool created = log.contains("sets create Evening --root") && !log.contains("--from");
+        report("set-menu-open: new set created=%d opened=%d %s\n", created, log.contains("sets show evening"),
+               created && log.contains("sets show evening") ? "OK" : "FAILED");
+    } else if (scenario == "error-banner") {
+        // The service's error slides in under the toolbar; closing it hides it.
+        auto *banner = findItem(window->contentItem(), "serviceErrorBanner");
+        report("error-banner: shown=%d height=%g %s\n", banner && banner->property("shown").toBool(),
+               banner ? banner->height() : -1, banner && banner->property("shown").toBool() && banner->height() > 0
+                   ? "OK" : "FAILED");
+        window->setProperty("problem", "Could not save: the set folder is read-only");
+        grab("error-banner");
+        auto *close = banner ? findItem(banner, "bannerClose") : nullptr;
+        if (close)
+            clickItem(close);
+        QTest::qWait(400);
+        report("error-banner: after close shown=%d height=%g %s\n", banner && banner->property("shown").toBool(),
+               banner ? banner->height() : -1, banner && !banner->property("shown").toBool() && banner->height() == 0
+                   ? "OK" : "FAILED");
+        grab("error-banner-closed");
+    } else if (scenario.startsWith("library")) {
+        auto *panel = findItem(window->contentItem(), "actionLibrary");
+        auto *list = findItem(window->contentItem(), "libraryList");
+        if (!panel || !list) {
+            report("%s: no library panel FAILED\n", qPrintable(scenario));
+        } else {
+            auto typeText = [&](const QString &text) {
+                for (QChar ch : text)
+                    QTest::keyClick(window, ch.toLatin1());
+                QTest::qWait(200);
+            };
+            auto titles = [&] {
+                QStringList out;
+                for (int i = 0; i < library.rowCount(); ++i)
+                    out << library.entry(i).value("title").toString();
+                return out;
+            };
+            if (scenario == "library") {
+                const QStringList all = titles();
+                const bool ok = all.contains("Terminal") && all.contains("Run a command") && all.contains("Switch to Work");
+                report("library: rows=%d shown=%d first='%s' %s\n", library.rowCount(),
+                       int(list->property("count").toInt()), all.value(0).toUtf8().constData(),
+                       ok && list->property("count").toInt() == library.rowCount() ? "OK" : "FAILED");
+                grab("library");
+            } else if (scenario == "library-search") {
+                QMetaObject::invokeMethod(panel, "focusSearch");
+                QTest::qWait(100);
+                typeText("vol");
+                const QStringList shown = titles();
+                bool ok = library.query() == "vol" && !shown.isEmpty();
+                for (int i = 0; i < library.rowCount(); ++i) {
+                    const QVariantMap e = library.entry(i);
+                    if (!e.value("title").toString().contains("vol", Qt::CaseInsensitive)
+                        && !e.value("category").toString().contains("vol", Qt::CaseInsensitive))
+                        ok = false;
+                }
+                report("library-search: query='%s' rows=%s %s\n", qPrintable(library.query()),
+                       qPrintable(shown.join(", ")), ok ? "OK" : "FAILED");
+                grab("library-search");
+                typeText("zzz");
+                report("library-search: no match rows=%d %s\n", library.rowCount(), library.rowCount() == 0 ? "OK" : "FAILED");
+                grab("library-search-empty");
+                if (auto *clear = findItem(window->contentItem(), "librarySearchClear"))
+                    clickItem(clear);
+                QTest::qWait(300);
+                auto *field = findItem(window->contentItem(), "librarySearch");
+                const QString fieldText = field ? field->property("text").toString() : "?";
+                report("library-search: after clear query='%s' field='%s' rows=%d %s\n", qPrintable(library.query()),
+                       qPrintable(fieldText), library.rowCount(),
+                       library.query().isEmpty() && fieldText.isEmpty() && library.rowCount() > 3 ? "OK" : "FAILED");
+            } else if (scenario == "library-drag-drop") {
+                auto *row = findItem(window->contentItem(), "actionRow-Terminal");
+                auto *target = findItem(window->contentItem(), "padKey4");
+                if (!row || !target) {
+                    report("library-drag-drop: no row or key FAILED\n");
+                } else {
+                    const QPointF from = row->mapToScene(QPointF(row->width() / 2, row->height() / 2));
+                    const QPointF to = target->mapToScene(QPointF(target->width() / 2, target->height() / 2));
+                    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from.toPoint());
+                    for (int step = 1; step <= 20; ++step) {
+                        QTest::mouseMove(window, (from + (to - from) * step / 20.0).toPoint());
+                        QTest::qWait(16);
+                    }
+                    QTest::qWait(300);
+                    report("library-drag-drop: hovering dragOver=%d %s\n", target->property("dragOver").toBool(),
+                           target->property("dragOver").toBool() ? "OK" : "FAILED");
+                    grab("library-drag");
+                    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to.toPoint());
+                    QTest::qWait(400);
+                    const QString command = deck.item(4).value("command").toString();
+                    report("library-drag-drop: item(4).command=%s label=%s selected=%d %s\n", qPrintable(command),
+                           qPrintable(deck.item(4).value("label").toString()), deck.selected(),
+                           command == "omarchy-launch-terminal" && deck.selected() == 4 ? "OK" : "FAILED");
+                    // The pad has the keyboard straight after the drop: an arrow moves on.
+                    const bool padKeys = window->property("padKeys").toBool();
+                    key(Qt::Key_Right);
+                    report("library-drag-drop: after drop padKeys=%d, Right -> selected=%d %s\n", padKeys,
+                           deck.selected(), padKeys && deck.selected() == 5 ? "OK" : "FAILED");
+                    key(Qt::Key_Left);
+                    grab("library-drag-drop");
+                }
+            } else if (scenario == "library-enter") {
+                // Nothing selected: Enter says to select a key.
+                deck.setSelected(-1);
+                QMetaObject::invokeMethod(panel, "focusSearch");
+                QTest::qWait(100);
+                typeText("next");
+                key(Qt::Key_Return);
+                QTest::qWait(300);
+                const QString problem = window->property("problem").toString();
+                report("library-enter: nothing selected problem='%s' %s\n", qPrintable(problem),
+                       problem == "Select a key first" ? "OK" : "FAILED");
+                grab("library-enter-unselected");
+                window->setProperty("problem", "");
+                // Key 4 selected: Up and Down move the highlight; Enter applies it.
+                deck.setSelected(4);
+                QMetaObject::invokeMethod(panel, "focusSearch");
+                QTest::qWait(100);
+                key(Qt::Key_Down);
+                key(Qt::Key_Up);
+                const int current = list->property("currentIndex").toInt();
+                grab("library-enter");
+                key(Qt::Key_Return);
+                QTest::qWait(400);
+                const QString command = deck.item(4).value("command").toString();
+                report("library-enter: current=%d selected=%d item(4).command=%s %s\n", current, deck.selected(),
+                       qPrintable(command),
+                       current == 0 && deck.selected() == 4 && command == "omarchy-shell media next" ? "OK" : "FAILED");
+                // Up and Down stayed in the library: the pad's selection did not move.
+                grab("library-enter-applied");
+            }
+        }
+    } else if (scenario.startsWith("inspector")) {
+        // The bottom inspector: nothing, a key, a key's picture, the knob,
+        // a round button, and a library row dropped on a knob row.
+        auto shown = [&](const QString &name) {
+            QQuickItem *it = findItem(window->contentItem(), name);
+            for (QQuickItem *p = it; p; p = p->parentItem())
+                if (!p->isVisible() || p->opacity() < 0.99)
+                    return false;
+            return it != nullptr;
+        };
+        auto clickName = [&](const QString &name) {
+            QQuickItem *it = findItem(window->contentItem(), name);
+            if (!it) {
+                report("%s: no %s FAILED\n", qPrintable(scenario), qPrintable(name));
+                return;
+            }
+            clickItem(it);
+            QTest::qWait(300);
+        };
+        auto typeText = [&](const QString &text) {
+            for (QChar ch : text)
+                QTest::keyClick(window, ch.toLatin1());
+            QTest::qWait(100);
+        };
+        if (scenario == "inspector-empty") {
+            deck.setSelected(-1);
+            QTest::qWait(400);
+            auto *line = findItem(window->contentItem(), "inspectorEmpty");
+            const QString text = line ? line->property("text").toString() : QString();
+            report("inspector-empty: line shown=%d key=%d control=%d %s\n", shown("inspectorEmpty"),
+                   shown("keyInspector"), shown("controlInspector"),
+                   shown("inspectorEmpty") && !shown("keyInspector") && !shown("controlInspector")
+                       && text == "Click a key or control to edit it. Drag an action from the right onto any key."
+                       ? "OK" : "FAILED");
+            grab("inspector-empty");
+        } else if (scenario == "inspector-key-icon") {
+            // Key 7: pick an icon and a colour, type a title, then Return.
+            deck.setSelected(6);
+            QTest::qWait(400);
+            report("inspector-key-icon: key editor shown=%d chip='%s' %s\n", shown("keyInspector"),
+                   qPrintable(findItem(window->contentItem(), "actionChip-6")
+                                  ? findItem(window->contentItem(), "actionChip-6")->property("title").toString() : "?"),
+                   shown("keyInspector") && shown("titleField") && shown("swatch-blue") ? "OK" : "FAILED");
+            clickName("icon-moon");
+            clickName("swatch-blue");
+            clickName("titleField");
+            QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+            typeText("Sleep");
+            report("inspector-key-icon: typed, uncommitted=%d\n", window->property("unsaved").toBool());
+            key(Qt::Key_Return);
+            QTest::qWait(400);
+            const QVariantMap item = deck.item(6);
+            report("inspector-key-icon: icon=%s color=%s label=%s %s\n", qPrintable(item.value("icon").toString()),
+                   qPrintable(item.value("color").toString()), qPrintable(item.value("label").toString()),
+                   item.value("icon") == "moon" && item.value("color") == "blue" && item.value("label") == "Sleep"
+                       ? "OK" : "FAILED");
+            // A command typed, then a swatch clicked: the swatch takes no
+            // focus, yet the command is applied, not wiped.
+            if (auto *chip = findItem(window->contentItem(), "actionChip-6"))
+                QMetaObject::invokeMethod(chip, "focusCommand");
+            QTest::qWait(100);
+            typeText("echo typed");
+            clickName("swatch-red");
+            QTest::qWait(500);
+            auto *commandField = findItem(window->contentItem(), "commandField-6");
+            report("inspector-key-icon: command then swatch: command=%s color=%s field='%s' %s\n",
+                   qPrintable(deck.item(6).value("command").toString()), qPrintable(deck.item(6).value("color").toString()),
+                   commandField ? qPrintable(commandField->property("text").toString()) : "?",
+                   deck.item(6).value("command") == "echo typed" && deck.item(6).value("color") == "red"
+                       && commandField && commandField->property("text") == "echo typed" ? "OK" : "FAILED");
+            // A title typed while a preview renders: the finished render
+            // announces the key, and the typing stays.
+            clickName("titleField");
+            QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+            typeText("Sl");
+            clickName("swatch-green");
+            typeText("eep");
+            QTest::qWait(1000);
+            // However the render's timing falls, announce the key once more, as a
+            // finished preview does.
+            QMetaObject::invokeMethod(&deck, "itemChanged", Q_ARG(int, 6));
+            QTest::qWait(100);
+            auto *titleField = findItem(window->contentItem(), "titleField");
+            const QString titleText = titleField ? titleField->property("text").toString() : QString();
+            key(Qt::Key_Return);
+            QTest::qWait(300);
+            report("inspector-key-icon: title during render field='%s' label=%s color=%s %s\n", qPrintable(titleText),
+                   qPrintable(deck.item(6).value("label").toString()), qPrintable(deck.item(6).value("color").toString()),
+                   titleText == "Sleep" && deck.item(6).value("label") == "Sleep" && deck.item(6).value("color") == "green"
+                       ? "OK" : "FAILED");
+            key(Qt::Key_Escape);
+            grab("inspector-key-icon");
+            // The smallest window: everything still fits.
+            window->resize(900, 640);
+            QTest::qWait(300);
+            grab("inspector-key-small");
+            // "Run a command" from the library: the key's command field takes the keyboard.
+            if (auto *panel = findItem(window->contentItem(), "actionLibrary"))
+                QMetaObject::invokeMethod(panel, "focusSearch");
+            QTest::qWait(100);
+            typeText("Run a command");
+            key(Qt::Key_Return);
+            QTest::qWait(300);
+            QQuickItem *focused = window->activeFocusItem();
+            const QString focusedName = focused ? focused->objectName() : QString();
+            report("inspector-key-icon: after Run a command focus=%s action=%s %s\n", qPrintable(focusedName),
+                   qPrintable(deck.item(6).value("action").toString()),
+                   focusedName == "commandField-6" ? "OK" : "FAILED");
+            library.setQuery("");
+        } else if (scenario == "inspector-icon-keys") {
+            // Key 7 shows the moon. The keyboard picking the moon again keeps
+            // it; only a click on the current icon clears it.
+            deck.setFace(6, "moon", "Night", "");
+            deck.setSelected(6);
+            QTest::qWait(400);
+            auto icon = [&] { return deck.item(6).value("icon").toString(); };
+            clickName("iconSearch");
+            typeText("moon");
+            key(Qt::Key_Return);
+            QTest::qWait(200);
+            const QString afterSearch = icon();
+            key(Qt::Key_Down);
+            key(Qt::Key_Space);
+            QTest::qWait(200);
+            const QString afterSpace = icon();
+            key(Qt::Key_Return);
+            QTest::qWait(200);
+            const QString afterReturn = icon();
+            report("inspector-icon-keys: search Return=%s grid Space=%s grid Return=%s %s\n", qPrintable(afterSearch),
+                   qPrintable(afterSpace), qPrintable(afterReturn),
+                   afterSearch == "moon" && afterSpace == "moon" && afterReturn == "moon" ? "OK" : "FAILED");
+            grab("inspector-icon-keys");
+            clickName("icon-moon");
+            const QString afterClick = icon();
+            clickName("icon-moon");
+            report("inspector-icon-keys: click current=%s click again=%s %s\n", qPrintable(afterClick),
+                   qPrintable(icon()), afterClick.isEmpty() && icon() == "moon" ? "OK" : "FAILED");
+            key(Qt::Key_Escape);
+        } else if (scenario == "inspector-revert") {
+            // Two edits and a title typed, not applied; Revert, then Ctrl+Z
+            // brings all of it back and Ctrl+Shift+Z reverts again.
+            deck.setFace(2, "moon", "Edit", "");
+            deck.setSelected(6);
+            QTest::qWait(400);
+            clickName("titleField");
+            QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+            typeText("Typed");
+            const int before = deck.unsavedCount();
+            if (QQuickItem *revert = findText(window->contentItem(), "Revert"))
+                clickItem(revert);
+            QTest::qWait(400);
+            auto *titleField = findItem(window->contentItem(), "titleField");
+            auto fieldText = [&] { return titleField ? titleField->property("text").toString() : QString(); };
+            const QString revertedField = fieldText();
+            report("inspector-revert: before=%d after revert unsaved=%d dirty=%d field='%s' canUndo=%d %s\n", before,
+                   deck.unsavedCount(), deck.dirty(), qPrintable(revertedField), deck.canUndo(),
+                   before == 1 && deck.unsavedCount() == 0 && !deck.dirty() && revertedField == "Night"
+                       && deck.canUndo() ? "OK" : "FAILED");
+            grab("inspector-revert");
+            key(Qt::Key_Escape);
+            key(Qt::Key_Z, Qt::ControlModifier);
+            QTest::qWait(300);
+            report("inspector-revert: after undo unsaved=%d label(2)=%s label(6)=%s field='%s' %s\n",
+                   deck.unsavedCount(), qPrintable(deck.item(2).value("label").toString()),
+                   qPrintable(deck.item(6).value("label").toString()), qPrintable(fieldText()),
+                   deck.unsavedCount() == 2 && deck.item(2).value("label") == "Edit"
+                       && deck.item(6).value("label") == "Typed" && fieldText() == "Typed" ? "OK" : "FAILED");
+            grab("inspector-revert-undone");
+            key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+            QTest::qWait(300);
+            report("inspector-revert: after redo unsaved=%d dirty=%d %s\n", deck.unsavedCount(), deck.dirty(),
+                   deck.unsavedCount() == 0 && !deck.dirty() ? "OK" : "FAILED");
+        } else if (scenario == "inspector-follow-live") {
+            // A title typed, not applied, when a set: key on the pad makes
+            // Work live: the typing becomes an edit and Daily stays open.
+            deck.setSelected(6);
+            QTest::qWait(400);
+            clickName("titleField");
+            QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+            typeText("Typed");
+            writeFile(liveDir + "/state.json.tmp",
+                      R"({"connected":true,"asleep":false,"set":"work","set_name":"Work"})");
+            QFile::remove(liveDir + "/state.json");
+            QFile::rename(liveDir + "/state.json.tmp", liveDir + "/state.json");
+            QTest::qWait(1500);
+            auto *titleField = findItem(window->contentItem(), "titleField");
+            const QString field = titleField ? titleField->property("text").toString() : QString();
+            report("inspector-follow-live: live=%s folder=%s dirty=%d label=%s field='%s' %s\n",
+                   qPrintable(live.setFolder()), qPrintable(deck.folder()), deck.dirty(),
+                   qPrintable(deck.item(6).value("label").toString()), qPrintable(field),
+                   live.setFolder() == "work" && deck.folder() == "daily" && deck.dirty()
+                       && deck.item(6).value("label") == "Typed" && field == "Typed" ? "OK" : "FAILED");
+            grab("inspector-follow-live");
+        } else if (scenario == "inspector-key-picture") {
+            // Key 4: the Picture tab, Choose…, the crop dialog, Return.
+            deck.setSelected(3);
+            QTest::qWait(400);
+            if (QQuickItem *tab = findText(window->contentItem(), "Picture"))
+                clickItem(tab);
+            QTest::qWait(400);
+            report("inspector-key-picture: drop zone shown=%d %s\n", shown("pictureDropZone"),
+                   shown("pictureDropZone") ? "OK" : "FAILED");
+            grab("inspector-key-picture-empty");
+            clickName("choosePicture");
+            QTest::qWait(500);
+            report("inspector-key-picture: crop open=%d %s\n", window->property("dialogOpen").toBool(),
+                   window->property("dialogOpen").toBool() ? "OK" : "FAILED");
+            key(Qt::Key_Return);
+            QTest::qWait(1200);
+            const QString image = deck.item(3).value("image").toString();
+            report("inspector-key-picture: image=%s still on picture=%d %s\n", qPrintable(image),
+                   shown("pictureDropZone"), image.startsWith("images/") && shown("pictureDropZone") ? "OK" : "FAILED");
+            grab("inspector-key-picture");
+        } else if (scenario == "inspector-knob" || scenario == "inspector-button") {
+            const bool knob = scenario == "inspector-knob";
+            deck.setSelected(knob ? 102 : 100);
+            QTest::qWait(400);
+            const bool rows = knob ? shown("controlRow-103") && shown("controlRow-104") && shown("controlRow-102")
+                                   : shown("controlRow-100") && !findItem(window->contentItem(), "controlRow-103");
+            auto *inspector = findItem(window->contentItem(), "inspectorArea");
+            QQuickItem *editor = findItem(window->contentItem(), "controlInspector");
+            const int target = editor ? editor->property("targetIndex").toInt() : -1;
+            report("%s: rows=%d label row=%d target=%d %s\n", qPrintable(scenario), rows, shown("labelPictureRow"),
+                   target, rows && shown("labelPictureRow") && target == (knob ? 102 : 100) && inspector ? "OK" : "FAILED");
+            grab(scenario);
+            window->resize(900, 640);
+            QTest::qWait(300);
+            grab(scenario + "-small");
+            window->resize(1080, 860);
+            QTest::qWait(300);
+            if (knob) {
+                // Enter in the library fills the row that last had the keyboard.
+                clickName("actionChip-104");
+                if (auto *panel = findItem(window->contentItem(), "actionLibrary"))
+                    QMetaObject::invokeMethod(panel, "focusSearch");
+                QTest::qWait(100);
+                typeText("Volume down");
+                key(Qt::Key_Return);
+                QTest::qWait(400);
+                const QString command = deck.item(104).value("command").toString();
+                report("inspector-knob: Enter filled 104=%s press=%s %s\n", qPrintable(command),
+                       qPrintable(deck.item(102).value("command").toString()),
+                       command == "omarchy-audio-output-volume lower" ? "OK" : "FAILED");
+                library.setQuery("");
+                // The label picture opens the strip cell's editor.
+                clickName("labelPictureRow");
+                QTest::qWait(300);
+                report("inspector-knob: label editor shown=%d %s\n", shown("labelInspector"),
+                       shown("labelInspector") ? "OK" : "FAILED");
+                grab("inspector-knob-label");
+            } else {
+                // A command typed in the row applies when the field is left.
+                clickName("actionChip-100");
+                QQuickItem *chip = findItem(window->contentItem(), "actionChip-100");
+                if (QQuickItem *toggle = chip ? findItem(chip, "commandToggle") : nullptr)
+                    clickItem(toggle);
+                QTest::qWait(300);
+                QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+                typeText("notify-send hi");
+                grab("inspector-button-command");
+                key(Qt::Key_Return);
+                QTest::qWait(300);
+                const QString command = deck.item(100).value("command").toString();
+                report("inspector-button: typed command=%s %s\n", qPrintable(command),
+                       command == "notify-send hi" ? "OK" : "FAILED");
+                // Return stayed in the field: the library search did not take it.
+                QQuickItem *focused = window->activeFocusItem();
+                const QString focusedName = focused ? focused->objectName() : QString();
+                report("inspector-button: focus after Return=%s %s\n", qPrintable(focusedName),
+                       focusedName == "commandField-100" ? "OK" : "FAILED");
+            }
+        } else if (scenario == "inspector-row-drop") {
+            deck.setSelected(102);
+            QTest::qWait(400);
+            auto *row = findItem(window->contentItem(), "actionRow-Volume up");
+            auto *target = findItem(window->contentItem(), "actionChip-103");
+            if (!row || !target) {
+                report("inspector-row-drop: no row or chip FAILED\n");
+            } else {
+                const QPointF from = row->mapToScene(QPointF(row->width() / 2, row->height() / 2));
+                const QPointF to = target->mapToScene(QPointF(target->width() / 3, target->height() / 2));
+                QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from.toPoint());
+                for (int step = 1; step <= 20; ++step) {
+                    QTest::mouseMove(window, (from + (to - from) * step / 20.0).toPoint());
+                    QTest::qWait(16);
+                }
+                QTest::qWait(300);
+                grab("inspector-row-drag");
+                QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to.toPoint());
+                QTest::qWait(400);
+                const QString command = deck.item(103).value("command").toString();
+                report("inspector-row-drop: deck.item(103).command == \"%s\" press=%s selected=%d %s\n",
+                       qPrintable(command), qPrintable(deck.item(102).value("command").toString()), deck.selected(),
+                       command == "omarchy-audio-output-volume raise" && deck.item(102).value("command") == "pamixer -t"
+                           && deck.selected() == 102 ? "OK" : "FAILED");
+                grab("inspector-row-drop");
+                // A drop on a row whose command field has text typed in it: the
+                // drop takes no focus, and when the field is left later the
+                // dropped action stays (the stale text is not written over it).
+                if (auto *chip = findItem(window->contentItem(), "actionChip-104"))
+                    QMetaObject::invokeMethod(chip, "focusCommand");
+                QTest::qWait(100);
+                QTest::keyClick(window, Qt::Key_End);
+                typeText(" stale");
+                QQmlComponent component(&engine);
+                component.setData(R"(
+                    import QtQuick
+                    Item {
+                        width: 2; height: 2
+                        Drag.keys: ["berth/action"]
+                        Drag.hotSpot.x: 1; Drag.hotSpot.y: 1
+                        property var entry: ({title: "Mute", icon: "mute", color: "cyan", kind: "command",
+                                              value: "omarchy-audio-output-volume mute-toggle"})
+                        function start() { Drag.active = true }
+                        function finish() { return Drag.drop() }
+                    })", QUrl());
+                auto *drag = qobject_cast<QQuickItem *>(component.create(engine.rootContext()));
+                auto *row104 = findItem(window->contentItem(), "actionChip-104");
+                if (!drag || !row104) {
+                    report("inspector-row-drop: no drag item or row FAILED %s\n", qPrintable(component.errorString()));
+                } else {
+                    drag->setParentItem(window->contentItem());
+                    const QPointF c = row104->mapToScene(QPointF(row104->width() / 4, row104->height() / 4));
+                    drag->setPosition(c - QPointF(21, 1));
+                    QMetaObject::invokeMethod(drag, "start");
+                    QTest::qWait(50);
+                    drag->setPosition(c - QPointF(1, 1));
+                    QTest::qWait(200);
+                    QVariant action;
+                    QMetaObject::invokeMethod(drag, "finish", Q_RETURN_ARG(QVariant, action));
+                    QTest::qWait(200);
+                    // The keyboard leaves the inspector for the pad.
+                    key(Qt::Key_Escape);
+                    QTest::qWait(300);
+                    const QString after = deck.item(104).value("command").toString();
+                    report("inspector-row-drop: typed then dropped: item(104).command=%s %s\n", qPrintable(after),
+                           after == "omarchy-audio-output-volume mute-toggle" ? "OK" : "FAILED");
+                    delete drag;
+                }
+            }
+        }
+    } else if (scenario == "keys-nav") {
+        // Up from the top row goes to the pair above that column; Down comes back.
+        deck.setSelected(0);
+        QTest::qWait(200);
+        key(Qt::Key_Up);
+        const int up = deck.selected();
+        key(Qt::Key_Down);
+        const int down = deck.selected();
+        report("keys-nav: 0 -> Up -> %d -> Down -> %d %s\n", up, down, up == 100 && down == 0 ? "OK" : "FAILED");
+        deck.setSelected(2);
+        QTest::qWait(100);
+        key(Qt::Key_Up);
+        const int knobUp = deck.selected();
+        key(Qt::Key_Left);
+        const int left = deck.selected();
+        key(Qt::Key_Down);
+        const int back = deck.selected();
+        report("keys-nav: 2 -> Up -> %d -> Left -> %d -> Down -> %d %s\n", knobUp, left, back,
+               knobUp == 102 && left == 101 && back == 1 ? "OK" : "FAILED");
+    } else if (scenario == "keys-delete") {
+        // Key 4 has an action; Delete empties it.
+        deck.setAction(4, "command", "omarchy-launch-terminal");
+        deck.setFace(4, "terminal", "Term", "green");
+        deck.setSelected(4);
+        QTest::qWait(300);
+        const QString before = deck.item(4).value("command").toString();
+        key(Qt::Key_Delete);
+        QTest::qWait(200);
+        const QVariantMap after = deck.item(4);
+        report("keys-delete: before='%s' after command='%s' label='%s' %s\n", qPrintable(before),
+               qPrintable(after.value("command").toString()), qPrintable(after.value("label").toString()),
+               before == "omarchy-launch-terminal" && after.value("command").toString().isEmpty()
+                       && after.value("label").toString().isEmpty() ? "OK" : "FAILED");
+        // Typing in a field: Delete edits the text, never the key.
+        deck.setAction(4, "command", "echo kept");
+        if (auto *panel = findItem(window->contentItem(), "actionLibrary"))
+            QMetaObject::invokeMethod(panel, "focusSearch");
+        QTest::qWait(100);
+        QTest::keyClick(window, 'x');
+        key(Qt::Key_Home);
+        key(Qt::Key_Delete);
+        auto *field = findItem(window->contentItem(), "librarySearch");
+        const QString command = deck.item(4).value("command").toString();
+        report("keys-delete: in search: command='%s' field='%s' %s\n", qPrintable(command),
+               qPrintable(field ? field->property("text").toString() : "?"),
+               command == "echo kept" && field && field->property("text").toString().isEmpty() ? "OK" : "FAILED");
+    } else if (scenario == "keys-esc") {
+        deck.setSelected(4);
+        QTest::qWait(200);
+        // An open overlay takes the first Esc; the selection stays.
+        key(Qt::Key_Question, Qt::ShiftModifier);
+        QTest::qWait(300);
+        key(Qt::Key_Escape);
+        QTest::qWait(400);
+        const bool closed = !window->property("dialogOpen").toBool();
+        report("keys-esc: overlay closed=%d selected=%d %s\n", closed, deck.selected(),
+               closed && deck.selected() == 4 ? "OK" : "FAILED");
+        // `/` goes to the library search; Esc there hands the keyboard back to the pad.
+        key(Qt::Key_Slash);
+        QTest::qWait(100);
+        auto *field = findItem(window->contentItem(), "librarySearch");
+        const bool inSearch = field && field->hasActiveFocus();
+        key(Qt::Key_Escape);
+        QTest::qWait(100);
+        const bool padKeys = window->property("padKeys").toBool();
+        report("keys-esc: / focused search=%d, Esc -> padKeys=%d selected=%d %s\n", inSearch, padKeys,
+               deck.selected(), inSearch && padKeys && deck.selected() == 4 ? "OK" : "FAILED");
+        // On the pad, Esc clears the selection.
+        key(Qt::Key_Escape);
+        report("keys-esc: Esc on the pad selected=%d %s\n", deck.selected(), deck.selected() == -1 ? "OK" : "FAILED");
+        grab("keys-esc");
+    } else if (scenario == "keys-slash") {
+        // "/" typed into a text field is text: the search keeps it, and the
+        // command field keeps it without the search taking the keyboard.
+        auto *search = findItem(window->contentItem(), "librarySearch");
+        if (auto *panel = findItem(window->contentItem(), "actionLibrary"))
+            QMetaObject::invokeMethod(panel, "focusSearch");
+        QTest::qWait(100);
+        for (char ch : QByteArray("a/b"))
+            QTest::keyClick(window, ch);
+        QTest::qWait(200);
+        const QString searchText = search ? search->property("text").toString() : "?";
+        report("keys-slash: search='%s' focused=%d %s\n", qPrintable(searchText), search && search->hasActiveFocus(),
+               searchText == "a/b" && search && search->hasActiveFocus() ? "OK" : "FAILED");
+        key(Qt::Key_Escape);
+        deck.setSelected(0);
+        QTest::qWait(300);
+        if (auto *chip = findItem(window->contentItem(), "actionChip-0"))
+            QMetaObject::invokeMethod(chip, "focusCommand");
+        QTest::qWait(100);
+        for (char ch : QByteArray("ls /tmp"))
+            QTest::keyClick(window, ch);
+        QTest::qWait(200);
+        auto *field = findItem(window->contentItem(), "commandField-0");
+        const QString fieldText = field ? field->property("text").toString() : "?";
+        const bool fieldFocus = field && field->hasActiveFocus();
+        report("keys-slash: command field='%s' focused=%d search='%s' %s\n", qPrintable(fieldText), fieldFocus,
+               qPrintable(search ? search->property("text").toString() : "?"),
+               fieldText == "ls /tmp" && fieldFocus ? "OK" : "FAILED");
+    } else if (scenario == "shortcuts") {
+        key(Qt::Key_Question, Qt::ShiftModifier);
+        QTest::qWait(300);
+        // The overlay lives on the window's popup layer, beside the content.
+        QQuickItem *top = window->contentItem()->parentItem() ? window->contentItem()->parentItem()
+                                                               : window->contentItem();
+        QStringList missing;
+        for (const QString &k : {QString("/"), QString("Delete"), QString("Esc")})
+            if (!showsText(top, k))
+                missing << k;
+        report("shortcuts: missing=[%s] %s\n", qPrintable(missing.join(", ")), missing.isEmpty() ? "OK" : "FAILED");
+        grab("shortcuts");
+    } else if (scenario == "screenshot") {
+        // The README picture: the demo set, the default accent, and the
+        // Play key selected, its face, icon, colour and action agreeing.
+        deck.setSelected(4);
+        QTest::qWait(1200);
+        const QString accent = theme.property("accent").toString();
+        const QVariantMap play = deck.item(4);
+        report("screenshot: size=%dx%d accent=%s selected=%d icon=%s color=%s command='%s' %s\n", window->width(),
+               window->height(), qPrintable(accent), deck.selected(), qPrintable(play.value("icon").toString()),
+               qPrintable(play.value("color").toString()), qPrintable(play.value("command").toString()),
+               window->width() == 1280 && window->height() == 800 && accent.compare("#FFD60A", Qt::CaseInsensitive) == 0
+                       && deck.selected() == 4 && play.value("icon") == "play" && play.value("color") == "magenta"
+                       && play.value("command") == "omarchy-shell media playPause" ? "OK" : "FAILED");
+        grab("screenshot");
+    }
+
+    QTest::qWait(200);
+    report("WARNINGS=%d failures=%d\n", g_warnings, g_failed);
+    return g_failed ? 2 : g_warnings ? 3 : 0;
+}

@@ -1,0 +1,160 @@
+#include "driver.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QProcess>
+#include <QTimer>
+#include <memory>
+
+namespace {
+// What a failed call's stderr says, in one line: the last line with text in
+// it, without the box drawing that typer puts around its errors.
+QString lastLine(const QString &err)
+{
+    const QStringList lines = err.split('\n');
+    for (auto line = lines.crbegin(); line != lines.crend(); ++line) {
+        QString text;
+        for (const QChar ch : *line)
+            if (ch.unicode() < 0x2500 || ch.unicode() > 0x257F)
+                text += ch;
+        text = text.trimmed();
+        if (!text.isEmpty())
+            return text;
+    }
+    return {};
+}
+}  // namespace
+
+Driver::Driver(QString program, QString root, QObject *parent)
+    : QObject(parent), m_program(std::move(program)), m_root(std::move(root))
+{
+}
+
+void Driver::listSets() { setsCall("list", "list", {}); }
+void Driver::showSet(const QString &folder) { setsCall("show", "show", {folder}); }
+void Driver::activate(const QString &folder) { setsCall("activate", "activate", {folder}); }
+void Driver::remove(const QString &folder) { setsCall("remove", "delete", {folder}); }
+void Driver::pad() { setsCall("pad", "pad", {}); }
+
+void Driver::writeSet(const QString &folder, const QJsonObject &set)
+{
+    // The set travels on stdin: it can be large and must not hit argv limits.
+    setsCall("write", "write", {folder}, QJsonDocument(set).toJson(QJsonDocument::Compact));
+}
+
+void Driver::create(const QString &name, const QString &fromFolder)
+{
+    QStringList positional{name};
+    if (!fromFolder.isEmpty())
+        positional << "--from" << fromFolder;
+    setsCall("create", "create", positional);
+}
+
+void Driver::rename(const QString &folder, const QString &name) { setsCall("rename", "rename", {folder, name}); }
+void Driver::duplicate(const QString &folder, const QString &name) { setsCall("duplicate", "duplicate", {folder, name}); }
+
+void Driver::renderKey(const QJsonObject &key, const QString &folder, const QString &outPath)
+{
+    // Here --json carries the key itself rather than switching output mode.
+    QStringList args{"render-key", "--json", QString::fromUtf8(QJsonDocument(key).toJson(QJsonDocument::Compact)),
+                     "--out", outPath};
+    if (!m_root.isEmpty())
+        args << "--sets" << m_root;
+    if (!folder.isEmpty())
+        args << "--set" << folder;
+    run("renderKey", args);
+}
+
+void Driver::setsCall(const QString &op, const QString &cliOp, const QStringList &positional, const QByteArray &input)
+{
+    QStringList args{"sets", cliOp};
+    args << positional;
+    if (!m_root.isEmpty())
+        args << "--root" << m_root;
+    args << "--json";
+    run(op, args, input);
+}
+
+QString Driver::tooOldMessage() { return tr("This streamdock is too old for Berth. Update the pad service."); }
+
+bool Driver::isTooOld(const QString &message) { return message == tooOldMessage(); }
+
+void Driver::fail(const QString &op, const QString &message)
+{
+    if (message != m_lastError) {
+        m_lastError = message;
+        emit lastErrorChanged();
+    }
+    emit failed(op, message);
+}
+
+void Driver::run(const QString &op, QStringList cliArgs, const QByteArray &input)
+{
+    const QString notInstalled = tr("streamdock is not installed or not runnable");
+    const QString tooOld = tooOldMessage();
+    const QString noAnswer = tr("streamdock did not answer");
+    auto *process = new QProcess(this);
+    // A start failure may or may not be followed by finished(); this makes
+    // sure the caller hears exactly once either way.
+    auto done = std::make_shared<bool>(false);
+    const bool isRender = op == "renderKey";
+    const QString outPath = isRender ? cliArgs.value(cliArgs.indexOf("--out") + 1) : QString();
+
+    // A hung call is killed, so the window never waits for ever.
+    auto *timer = new QTimer(process);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, this, [=] {
+        if (*done)
+            return;
+        *done = true;
+        process->disconnect(this);
+        process->kill();
+        // Reaped and deleted once it is really gone.
+        connect(process, &QProcess::finished, process, &QObject::deleteLater);
+        fail(op, noAnswer);
+    });
+    timer->start(m_timeoutMs);
+
+    connect(process, &QProcess::errorOccurred, this, [=](QProcess::ProcessError error) {
+        // Only a failed start is final here; a crash is followed by finished().
+        if (error != QProcess::FailedToStart || *done)
+            return;
+        *done = true;
+        fail(op, notInstalled);
+        process->deleteLater();
+    });
+
+    connect(process, &QProcess::finished, this, [=](int exitCode, QProcess::ExitStatus status) {
+        if (*done)
+            return;
+        *done = true;
+        const QByteArray out = process->readAllStandardOutput();
+        const QString err = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        process->deleteLater();
+
+        QJsonParseError parseError;
+        const QJsonDocument doc = QJsonDocument::fromJson(out, &parseError);
+        const QString cliError = doc.isObject() ? doc.object().value("error").toString() : QString();
+        auto message = [&] {
+            if (!cliError.isEmpty())
+                return cliError;
+            if (err.contains("No such command"))
+                return tooOld;
+            const QString line = lastLine(err);
+            return !line.isEmpty() ? line : notInstalled;
+        };
+
+        if (status != QProcess::NormalExit || exitCode != 0 || !cliError.isEmpty())
+            return fail(op, message());
+        if (isRender) // success prints nothing
+            return emit finished(op, QJsonValue(outPath));
+        if (parseError.error != QJsonParseError::NoError || doc.isNull())
+            return fail(op, message());
+        emit finished(op, doc.isObject() ? QJsonValue(doc.object()) : QJsonValue(doc.array()));
+    });
+
+    process->start(m_program, cliArgs);
+    if (!input.isEmpty())
+        process->write(input);
+    process->closeWriteChannel();
+}

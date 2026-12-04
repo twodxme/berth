@@ -1,0 +1,67 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QObject>
+#include <QStringList>
+
+// The window's only door to the streamdock CLI. Every call starts one
+// QProcess with an argument list (never a shell string) and reports back
+// asynchronously, so the UI never blocks and calls may overlap.
+//
+// `op` in finished/failed is the Driver's own method name: "list", "show",
+// "write", "activate", "create", "rename", "duplicate", "remove", "pad",
+// "renderKey" (so "remove", not the CLI's "delete").
+//
+// Exactly one of finished/failed fires per call. `result` is the CLI's parsed
+// stdout JSON, except for write/activate/remove (`{"ok":true}`, passed
+// through) and renderKey, whose CLI prints nothing on success: its result is
+// the output path as a string.
+//
+// lastError holds the most recent failure message. A success does not clear
+// it: the status line should keep showing what went wrong until the next
+// failure replaces it or the window decides to forget it.
+class Driver : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+
+public:
+    // An empty `root` leaves --root/--sets off so the CLI uses its own default.
+    explicit Driver(QString program = "streamdock", QString root = {}, QObject *parent = nullptr);
+
+    QString lastError() const { return m_lastError; }
+    // The CLI this Driver runs, for callers that need a call Driver does not wrap.
+    QString program() const { return m_program; }
+    // True for the message a streamdock without `sets` produces.
+    static bool isTooOld(const QString &message);
+    // What any call says when the streamdock predates the commands Berth uses.
+    static QString tooOldMessage();
+    // A call that has not answered after this long is killed and fails.
+    void setTimeout(int ms) { m_timeoutMs = ms; }
+
+    void listSets();
+    void showSet(const QString &folder);
+    void writeSet(const QString &folder, const QJsonObject &set);
+    void activate(const QString &folder);
+    void create(const QString &name, const QString &fromFolder = {});
+    void rename(const QString &folder, const QString &name);
+    void duplicate(const QString &folder, const QString &name);
+    void remove(const QString &folder);
+    void pad();
+    void renderKey(const QJsonObject &key, const QString &folder, const QString &outPath);
+
+signals:
+    void finished(const QString &op, const QJsonValue &result);
+    void failed(const QString &op, const QString &message);
+    void lastErrorChanged();
+
+private:
+    // `cliArgs` are the arguments after the program name, root options excluded.
+    void run(const QString &op, QStringList cliArgs, const QByteArray &input = {});
+    void setsCall(const QString &op, const QString &cliOp, const QStringList &positional,
+                  const QByteArray &input = {});
+    void fail(const QString &op, const QString &message);
+
+    QString m_program, m_root, m_lastError;
+    int m_timeoutMs = 30000;
+};

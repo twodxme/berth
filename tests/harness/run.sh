@@ -1,0 +1,32 @@
+#!/bin/sh
+# Builds the offscreen harness and runs scenarios against the real Main.qml.
+# Build output and each scenario's scratch folders live in
+# ~/.cache/claude-builds/berth-harness; screenshots go to tests/harness/shots/.
+# Usage: tests/harness/run.sh [scenario...]   (default: all)
+H="$(cd "$(dirname "$0")" && pwd)"
+B="$HOME/.cache/claude-builds/berth-harness"
+# A failed build stops the run, so a stale binary never runs.
+mkdir -p "$B" && cd "$B" && qmake6 "$H/harness.pro" >/dev/null || exit 1
+if ! make -j"$(nproc)" >"$B/build.log" 2>&1; then
+    grep -E "error|warning:" "$B/build.log" || tail -n 20 "$B/build.log"
+    echo "BUILD FAILED"
+    exit 1
+fi
+grep -E "warning:" "$B/build.log"
+failed=0
+set -- ${@:-a b c d e f g h i j k l m n o p q r s t v de de-d de-e de-min pad pad-key pad-knob pad-drop knob-burst pad-small \
+    status-live status-notlive status-stopped status-unplugged status-asleep status-tooold \
+    toolbar-long-name set-menu-open error-banner library library-search library-drag-drop library-enter \
+    inspector-empty inspector-key-icon inspector-key-picture inspector-knob inspector-button inspector-row-drop \
+    inspector-icon-keys inspector-revert inspector-follow-live pill-startup pill-noset \
+    keys-nav keys-delete keys-esc keys-slash shortcuts screenshot}
+for s in "$@"; do
+    echo "=== $s"
+    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi QSG_RENDER_LOOP=basic QT_FORCE_STDERR_LOGGING=1 \
+        timeout 60 "$B/harness" "$s" "$H/shots" >"$B/$s.log" 2>&1
+    code=$?
+    grep -v "^\[debug\]" "$B/$s.log"
+    echo "exit $code"
+    [ "$code" -eq 0 ] || failed=1
+done
+exit $failed

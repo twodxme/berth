@@ -1,0 +1,163 @@
+#!/bin/sh
+# Stand-in for the streamdock CLI: canned output chosen by "$1 $2", so tests
+# never touch the real tool, the pad or ~/.config/streamdock.
+# FAKE_ARGS (if set) receives the arguments, one per line; FAKE_OUT receives
+# the stdin of `sets write`.
+if [ -n "${FAKE_ARGS:-}" ]; then
+    printf '%s\n' "$@" > "$FAKE_ARGS"
+fi
+
+# FAKE_LOG (if set) gets one line per call, appended, so a test can see every
+# call in order. FAKE_SETS overrides the `sets list` output, FAKE_FOLDER the
+# folder that create/rename/duplicate report, FAKE_DELETE_FAIL=1 refuses delete,
+# FAKE_WRITE_FAIL=1 refuses write, FAKE_ACTIVATE_FAIL=1 refuses activate.
+if [ -n "${FAKE_LOG:-}" ]; then
+    echo "$*" >> "$FAKE_LOG"
+fi
+
+# FAKE_OLD=1 answers every call like a streamdock that predates `sets`
+# (typer's boxed usage error on stderr, exit 2). FAKE_SLEEP delays every
+# answer by that many seconds.
+if [ "${FAKE_OLD:-}" = 1 ]; then
+    cat >&2 <<'ERR'
+Usage: streamdock [OPTIONS] COMMAND [ARGS]...
+Try 'streamdock --help' for help.
+╭─ Error ──────────────────────────────────────╮
+│ No such command 'sets'.                      │
+╰──────────────────────────────────────────────╯
+ERR
+    exit 2
+fi
+if [ -n "${FAKE_SLEEP:-}" ]; then
+    sleep "$FAKE_SLEEP"
+fi
+
+# FAKE_PRUNE=1 makes write and create --from drop images the written set does
+# not name, as the real service does. It needs --root.
+root=
+prev=
+for arg in "$@"; do
+    [ "$prev" = --root ] && root=$arg
+    prev=$arg
+done
+prune() {  # prune <set dir> <json file>
+    for f in "$1"/images/*; do
+        [ -f "$f" ] || continue
+        grep -q "images/$(basename "$f")" "$2" 2>/dev/null || rm -f "$f"
+    done
+}
+
+case "$1 $2" in
+"sets list")
+    if [ -n "${FAKE_SETS:-}" ]; then
+        echo "$FAKE_SETS"
+    else
+        echo '[{"folder":"daily","name":"Daily","live":true}]'
+    fi ;;
+"sets show")
+    if [ "$3" = deck ]; then
+        cat <<'JSON'
+{"settings":{"name":"Deck","brightness":100,"style":"slate"},
+ "controls":[{"name":"knob_press","label":"Mute","command":"omarchy-audio-output-volume mute-toggle"}],
+ "pages":[{"name":"main","keys":[
+   {"position":0,"icon":"home","label":"Home","color":"muted","app":"firefox","level":3,"action":"mystery:1"},
+   {"position":14,"icon":"lock","label":"Lock","color":"muted","command":"omarchy-lock-screen"}]},
+  {"name":"second","extra":true,"keys":[{"position":1,"label":"Other"}]}]}
+JSON
+        exit 0
+    fi
+    # FAKE_SHOW_DIR (if set) holds <folder>.json files to show instead.
+    if [ -n "${FAKE_SHOW_DIR:-}" ] && [ -f "$FAKE_SHOW_DIR/$3.json" ]; then
+        cat "$FAKE_SHOW_DIR/$3.json"
+        exit 0
+    fi
+    echo '{"settings":{"name":"Daily"},"pages":[{"name":"main","keys":[]}]}' ;;
+"sets write")
+    if [ "${FAKE_PRUNE:-}" = 1 ] && [ -n "$root" ]; then
+        tmp=$(mktemp)
+        cat > "$tmp"
+        cp "$tmp" "${FAKE_OUT:-/dev/null}"
+        prune "$root/sets/$3" "$tmp"
+        rm -f "$tmp"
+    else
+        cat > "${FAKE_OUT:-/dev/null}"
+    fi
+    if [ "$3" = broken ] || [ "${FAKE_WRITE_FAIL:-}" = 1 ]; then
+        echo '{"error":"bad set: pages"}'
+        exit 1
+    fi
+    echo '{"ok": true}' ;;
+"sets delete")
+    if [ "${FAKE_DELETE_FAIL:-}" = 1 ]; then
+        echo '{"error":"cannot delete the live set"}'
+        exit 1
+    fi
+    echo '{"ok": true}' ;;
+"sets activate")
+    # FAKE_ACTIVATE_FAIL=1 refuses every activate as an unknown set.
+    if [ "${FAKE_ACTIVATE_FAIL:-}" = 1 ]; then
+        echo "{\"error\":\"no such set: $3\"}"
+        exit 1
+    fi
+    echo '{"ok": true}' ;;
+"sets create" | "sets rename" | "sets duplicate")
+    # create --from copies the source folder, then rewrites the copy from the
+    # source's saved set (FAKE_SHOW_DIR/<from>.json), pruning its images.
+    if [ "${FAKE_PRUNE:-}" = 1 ] && [ "$2" = create ] && [ "$4" = --from ] && [ -n "$root" ]; then
+        cp -r "$root/sets/$5" "$root/sets/${FAKE_FOLDER:-daily}"
+        prune "$root/sets/${FAKE_FOLDER:-daily}" "${FAKE_SHOW_DIR:-/nonexistent}/$5.json"
+    fi
+    echo "{\"folder\":\"${FAKE_FOLDER:-daily}\"}" ;;
+"icons "*)
+    # FAKE_ICONS (names separated by newlines) overrides the default list;
+    # FAKE_ICONS_FAIL=1 refuses with a message on stderr.
+    if [ "${FAKE_ICONS_FAIL:-}" = 1 ]; then
+        echo "icons unavailable" >&2
+        exit 1
+    fi
+    if [ -n "${FAKE_ICONS:-}" ]; then
+        printf '%s\n' "$FAKE_ICONS"
+    else
+        printf '%s\n' play lock terminal
+    fi ;;
+"sets pad")
+    echo '{"brightness":80,"style":"slate","keepalive_seconds":2.0,"clear_on_exit":true}' ;;
+"render-key "*)
+    # Success prints nothing; failure is a message on stderr and exit 1.
+    if [ "${FAKE_RENDER_FAIL:-}" = 1 ]; then
+        echo "cannot render key" >&2
+        exit 1
+    fi
+    # 2: a Python traceback; 3: a boxed usage error.
+    if [ "${FAKE_RENDER_FAIL:-}" = 2 ]; then
+        printf 'Traceback (most recent call last):\n  File "render.py", line 9, in key\nValueError: bad colour teal\n\n' >&2
+        exit 1
+    fi
+    if [ "${FAKE_RENDER_FAIL:-}" = 3 ]; then
+        cat >&2 <<'ERR'
+Usage: streamdock render-key [OPTIONS]
+Try 'streamdock render-key --help' for help.
+╭─ Error ──────────────────────────────────────╮
+│ Missing option '--out'.                      │
+╰──────────────────────────────────────────────╯
+ERR
+        exit 2
+    fi
+    # FAKE_RENDER_COUNT (a folder, if set): each render marks itself running
+    # there, logs how many renders run at once to $FAKE_RENDER_COUNT.log, and
+    # takes 0.3 s.
+    if [ -n "${FAKE_RENDER_COUNT:-}" ]; then
+        touch "$FAKE_RENDER_COUNT/run.$$"
+        ls "$FAKE_RENDER_COUNT" | grep -c '^run\.' >> "$FAKE_RENDER_COUNT.log"
+        sleep 0.3
+        rm -f "$FAKE_RENDER_COUNT/run.$$"
+    fi
+    # FAKE_RENDER_IMAGE (if set) is copied to the --out path, so a window
+    # harness gets a real preview picture.
+    if [ -n "${FAKE_RENDER_IMAGE:-}" ] && [ "$4" = --out ]; then
+        cp "$FAKE_RENDER_IMAGE" "$5"
+    fi ;;
+*)
+    echo "fake-streamdock: unexpected: $*" >&2
+    exit 2 ;;
+esac

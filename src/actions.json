@@ -1,0 +1,139 @@
+[
+  {
+    "category": "Apps",
+    "entries": [
+      {
+        "title": "Terminal",
+        "icon": "terminal",
+        "color": "green",
+        "kind": "command",
+        "value": "omarchy-launch-terminal"
+      },
+      {
+        "title": "Browser",
+        "icon": "globe",
+        "color": "green",
+        "kind": "command",
+        "value": "omarchy-launch-browser"
+      },
+      {
+        "title": "Files",
+        "icon": "folder",
+        "color": "green",
+        "kind": "command",
+        "value": "nautilus"
+      }
+    ]
+  },
+  {
+    "category": "Media",
+    "entries": [
+      {
+        "title": "Play / Pause",
+        "icon": "play",
+        "color": "magenta",
+        "kind": "command",
+        "value": "omarchy-shell media playPause"
+      },
+      {
+        "title": "Next",
+        "icon": "next",
+        "color": "magenta",
+        "kind": "command",
+        "value": "omarchy-shell media next"
+      },
+      {
+        "title": "Previous",
+        "icon": "prev",
+        "color": "magenta",
+        "kind": "command",
+        "value": "omarchy-shell media previous"
+      }
+    ]
+  },
+  {
+    "category": "Volume",
+    "entries": [
+      {
+        "title": "Volume up",
+        "icon": "plus",
+        "color": "cyan",
+        "kind": "command",
+        "value": "omarchy-audio-output-volume raise"
+      },
+      {
+        "title": "Volume down",
+        "icon": "minus",
+        "color": "cyan",
+        "kind": "command",
+        "value": "omarchy-audio-output-volume lower"
+      },
+      {
+        "title": "Mute",
+        "icon": "mute",
+        "color": "cyan",
+        "kind": "command",
+        "value": "omarchy-audio-output-volume mute-toggle"
+      }
+    ]
+  },
+  {
+    "category": "Omarchy",
+    "entries": [
+      {
+        "title": "Screenshot",
+        "icon": "crop",
+        "color": "yellow",
+        "kind": "command",
+        "value": "omarchy-capture-region"
+      },
+      {
+        "title": "Record screen",
+        "icon": "record",
+        "color": "yellow",
+        "kind": "command",
+        "value": "omarchy capture screenrecording"
+      },
+      {
+        "title": "Night light",
+        "icon": "moon",
+        "color": "yellow",
+        "kind": "command",
+        "value": "omarchy toggle nightlight"
+      },
+      {
+        "title": "Do not disturb",
+        "icon": "bell",
+        "color": "yellow",
+        "kind": "command",
+        "value": "omarchy toggle notification silencing"
+      },
+      {
+        "title": "Lock",
+        "icon": "lock",
+        "color": "yellow",
+        "kind": "command",
+        "value": "omarchy system lock"
+      },
+      {
+        "title": "Omarchy menu",
+        "icon": "menu",
+        "color": "yellow",
+        "kind": "command",
+        "value": "omarchy-menu toggle"
+      }
+    ]
+  },
+  {
+    "category": "Deck",
+    "entries": [
+      {
+        "title": "Run a command",
+        "icon": "terminal",
+        "color": "muted",
+        "kind": "command",
+        "value": ""
+      }
+    ]
+  }
+]

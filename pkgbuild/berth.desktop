@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Berth
+Comment=Edit what your Stream Dock shows
+Exec=berth open
+Icon=berth
+Terminal=false
+Categories=Utility;
+StartupWMClass=berth

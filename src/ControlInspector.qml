@@ -1,0 +1,335 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Edits a control and the strip cell under it as one unit: a row per input
+// (the knob's Turn right, Turn left and Press; a round button's Press), each
+// a chip that takes a dropped library action, and a row for the label
+// picture, which opens the cell's face editor in place.
+Item {
+    id: inspector
+
+    property int unit: 8
+    // The control: 100 or 101 (round buttons) or 102 (the knob's press).
+    property int control: -1
+    property bool previewsOnly: false
+
+    signal chooseImage(int index)
+    signal pictureDropped(int index, string path)
+    signal changeRequested()
+
+    readonly property bool knob: control === deck.controlBase + 2
+    readonly property int strip: control >= 0 ? deck.gridCount + control - deck.controlBase : -1
+    // The rows' items, top to bottom; Press is the knob's own index.
+    readonly property var inputs: knob ? [control + 1, control + 2, control] : [control]
+    // The row the library's Enter fills: the one last focused, else Press.
+    property int targetIndex: control
+    // The label picture's editor is open.
+    property bool editingLabel: false
+    // The row names' column: as wide as the longest name, within reason.
+    readonly property real labelWidth: {
+        let widest = metrics.advanceWidth(qsTr("Label picture"))
+        for (const index of inputs)
+            widest = Math.max(widest, metrics.advanceWidth(inputName(index)))
+        return Math.ceil(Math.min(unit * 18, Math.max(unit * 10, widest + 2)))
+    }
+    FontMetrics {
+        id: metrics
+        font.pixelSize: 13
+    }
+
+    readonly property bool uncommitted: label.uncommitted || rowsUncommitted()
+
+    function rowsUncommitted() {
+        for (let i = 0; i < rows.count; ++i)
+            if (rows.itemAt(i) && rows.itemAt(i).chip.uncommitted)
+                return true
+        return false
+    }
+    function commit() {
+        label.commit()
+        for (let i = 0; i < rows.count; ++i)
+            if (rows.itemAt(i))
+                rows.itemAt(i).chip.commit()
+    }
+    function reload(selectionChanged, force) {
+        label.reload(selectionChanged, force)
+        for (let i = 0; i < rows.count; ++i)
+            if (rows.itemAt(i))
+                rows.itemAt(i).chip.reload(selectionChanged || force)
+    }
+    function chipFor(index) {
+        for (let i = 0; i < rows.count; ++i)
+            if (rows.itemAt(i) && rows.itemAt(i).chip.index === index)
+                return rows.itemAt(i).chip
+        return null
+    }
+    function focusFirst() {
+        if (editingLabel) {
+            label.focusFirst()
+            return
+        }
+        const chip = chipFor(targetIndex)
+        if (chip)
+            chip.forceActiveFocus()
+    }
+    function focusCommand() {
+        editingLabel = false
+        const chip = chipFor(targetIndex)
+        if (chip)
+            chip.focusCommand()
+    }
+    function inputName(index) {
+        return index === control ? qsTr("Press") : (translator.language, deck.controlLabel(index))
+    }
+
+    onControlChanged: {
+        targetIndex = control
+        editingLabel = false
+    }
+
+    // The control and its strip cell, drawn small.
+    component MiniDrawing: Column {
+        spacing: inspector.unit
+        Item {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: inspector.unit * 6
+            height: inspector.knob ? width : inspector.unit * 4
+            // The knob: a knurled ring round a spun cap.
+            Rectangle {
+                visible: inspector.knob
+                anchors.centerIn: parent
+                width: parent.width
+                height: width
+                radius: width / 2
+                color: "#18191c"
+                border.width: 3
+                border.color: "#2b2c30"
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    radius: width / 2
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: "#8a8c93" }
+                        GradientStop { position: 0.5; color: "#3a3b40" }
+                        GradientStop { position: 1.0; color: "#6b6d74" }
+                    }
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.15)
+                }
+            }
+            // A round button.
+            Rectangle {
+                visible: !inspector.knob
+                anchors.centerIn: parent
+                width: inspector.unit * 4
+                height: width
+                radius: width / 2
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "#5a5b60" }
+                    GradientStop { position: 1.0; color: "#2c2d31" }
+                }
+                border.width: 1
+                border.color: Qt.rgba(1, 1, 1, 0.08)
+            }
+        }
+        // The strip cell: the label picture.
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: inspector.unit * 5
+            height: width
+            radius: 3
+            color: "#050506"
+            border.width: 1
+            border.color: Qt.rgba(1, 1, 1, 0.08)
+            Image {
+                anchors.fill: parent
+                anchors.margins: 2
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+                sourceSize: Qt.size(64, 64)
+                source: label.info.edited || inspector.previewsOnly ? label.info.previewUrl
+                      : (live.revision, live.serviceRunning ? live.slotUrl(inspector.strip) : "")
+            }
+        }
+    }
+
+    // The inputs and the label picture.
+    Item {
+        id: rowsView
+        anchors.fill: parent
+        opacity: inspector.editingLabel ? 0 : 1
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: inspector.unit * 2
+            spacing: inspector.unit * 2
+            enabled: deck.folder !== ""
+
+            ColumnLayout {
+                Layout.alignment: Qt.AlignTop
+                Layout.preferredWidth: inspector.unit * 9
+                Layout.fillWidth: false
+                spacing: inspector.unit
+                MiniDrawing {
+                    Layout.alignment: Qt.AlignHCenter
+                }
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: inspector.knob ? qsTr("Knob") : (translator.language, deck.controlLabel(inspector.control))
+                    color: "#f2f2f5"
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+            }
+
+            ColumnLayout {
+                Layout.alignment: Qt.AlignTop
+                Layout.fillWidth: true
+                spacing: inspector.unit / 2
+
+                Repeater {
+                    id: rows
+                    model: inspector.inputs
+                    RowLayout {
+                        id: row
+                        required property int modelData
+                        property alias chip: rowChip
+                        objectName: "controlRow-" + modelData
+                        Layout.fillWidth: true
+                        spacing: inspector.unit * 2
+                        Text {
+                            Layout.preferredWidth: inspector.labelWidth
+                            text: inspector.inputName(row.modelData)
+                            color: "#8e8e93"
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                        }
+                        ActionChip {
+                            id: rowChip
+                            unit: inspector.unit
+                            Layout.fillWidth: true
+                            compact: true
+                            index: row.modelData
+                            target: inspector.knob && inspector.targetIndex === row.modelData
+                            onActiveFocusChanged: if (activeFocus) inspector.targetIndex = row.modelData
+                            onChangeRequested: inspector.changeRequested()
+                        }
+                    }
+                }
+
+                // The label picture: what the strip cell shows.
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: inspector.unit * 2
+                    Text {
+                        Layout.preferredWidth: inspector.labelWidth
+                        text: qsTr("Label picture")
+                        color: "#8e8e93"
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
+                    }
+                    AbstractButton {
+                        id: labelRow
+                        objectName: "labelPictureRow"
+                        Layout.fillWidth: true
+                        implicitHeight: inspector.unit * 3.5
+                        focusPolicy: Qt.StrongFocus
+                        Accessible.name: qsTr("Label picture")
+                        onClicked: {
+                            inspector.editingLabel = true
+                            label.focusFirst()
+                        }
+                        Keys.onReturnPressed: clicked()
+                        Keys.onEnterPressed: clicked()
+                        background: Rectangle {
+                            radius: Math.min(4, theme.radius)
+                            color: labelDrop.containsDrag ? Qt.alpha(theme.accent, 0.16)
+                                 : Qt.rgba(1, 1, 1, labelRow.hovered ? 0.08 : 0.06)
+                            border.width: 1
+                            border.color: labelDrop.containsDrag || labelRow.visualFocus ? theme.accent : Qt.rgba(1, 1, 1, 0.06)
+                            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                        }
+                        contentItem: Item {
+                            Text {
+                                x: inspector.unit
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - x - edit.width - inspector.unit
+                                text: label.info.kind === "image" ? qsTr("Picture")
+                                    : label.info.label || label.info.icon || qsTr("Nothing shown")
+                                color: label.info.kind === "empty" ? "#8e8e93" : "#ececf0"
+                                font.pixelSize: 13
+                                font.weight: label.info.kind === "empty" ? Font.Normal : Font.Medium
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                id: edit
+                                anchors.right: parent.right
+                                anchors.rightMargin: inspector.unit * 1.5
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Edit…")
+                                color: "#f2f2f5"
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
+                            }
+                        }
+                        // A picture file dropped here goes on the strip cell.
+                        DropArea {
+                            id: labelDrop
+                            anchors.fill: parent
+                            keys: ["text/uri-list"]
+                            function path(drag) {
+                                return drag.hasUrls && drag.urls.length > 0 ? images.localPicturePath(drag.urls[0]) : ""
+                            }
+                            onEntered: (drag) => drag.accepted = deck.folder !== "" && path(drag) !== ""
+                            onDropped: (drop) => {
+                                const file = path(drop)
+                                if (!file)
+                                    return
+                                drop.accept(Qt.CopyAction)
+                                inspector.pictureDropped(inspector.strip, file)
+                            }
+                        }
+                    }
+                }
+            }
+
+            InspectorButton {
+                objectName: "clearItem"
+                Layout.alignment: Qt.AlignTop
+                unit: inspector.unit
+                flat: true
+                text: qsTr("Clear")
+                onClicked: deck.clearItem(inspector.control)
+            }
+        }
+    }
+
+    // The label picture's editor: the strip cell, edited like a key face.
+    KeyInspector {
+        id: label
+        objectName: "labelInspector"
+        anchors.fill: parent
+        unit: inspector.unit
+        index: inspector.strip
+        showAction: false
+        name: qsTr("Label")
+        previewsOnly: inspector.previewsOnly
+        opacity: inspector.editingLabel ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        onChooseImage: (index) => inspector.chooseImage(index)
+        onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
+        onDone: {
+            inspector.editingLabel = false
+            inspector.focusFirst()
+        }
+    }
+}

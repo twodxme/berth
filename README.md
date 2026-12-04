@@ -1,0 +1,79 @@
+![Berth showing a Stream Dock N1 drawn front-on with its Play key selected, the action library on the right and the inspector along the bottom](docs/screenshot.png)
+
+# Berth
+
+Edit what your Stream Dock N1 shows. Berth draws the pad as it is right now, lets you pick any key or control, and change its picture, label, colour and action. Save, and the pad follows.
+
+## The window
+
+- **Toolbar** (top): the set menu (open, make live, new, save as, rename, duplicate, delete), a status pill that says whether the open set is live on your pad, Revert (Ctrl+Z brings the edits back) and Save, and `?` for the shortcuts.
+- **Pad** (middle): the N1 drawn front-on, as it sits on the desk. The two round buttons and the knob sit on top, each over one of the strip's three small screens; below them are the 3 x 5 keys. Each strip screen is the label of the control above it: the two round buttons carry their names underneath, and picking a button, the knob or its strip screen selects that control and its label together. Keys lift on hover; an empty key shows a faint "+".
+- **Action library** (right): ready-made actions (apps, media, volume, Omarchy, and your other sets), with a search field at the top. Drag one onto a key or control, or highlight it and press Enter to apply it to the selection.
+- **Inspector** (bottom): edits the selection. For a key, its picture or icon, title, colour and action; for a round button, its press and its label picture; for the knob, Turn right, Turn left, Press and its label picture.
+- Problems slide down in a banner under the toolbar; only questions that need an answer (unsaved edits, deleting a set) open a dialog.
+
+## How it fits with the streamdock service
+
+The `streamdock` service is what drives the pad. Berth never talks to the hardware.
+
+- **Editing:** Berth reads and writes sets in `~/.config/streamdock/sets` by calling the `streamdock` command (`streamdock sets ...`, `streamdock render-key`). It never edits those files itself.
+- **Seeing the pad:** the window shows a live mirror of the pad from `$XDG_RUNTIME_DIR/streamdock/live` (`state.json` and one picture per screen), which the service keeps up to date. If the service is not running, the screens are empty and a Start button appears.
+- **Going live:** the set you edit is not on the pad until you make it live (Space, or "Make live").
+
+## Requirements
+
+- Arch Linux with Wayland, Qt 6 (`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-wayland`).
+- A user-local `streamdock` command with the `sets` and `render-key` commands. It is not part of this package. Until that version is installed, the window shows the command's error in its status line and nothing can be edited.
+- `xdg-desktop-portal`: needed for the picture chooser; Omarchy normally ships it.
+
+## Build, test, install
+
+```sh
+bin/build      # build/berth
+bin/test       # unit tests, offscreen, against a fake streamdock
+bin/install    # builds the package with makepkg and installs it (needs sudo)
+```
+
+## Shortcuts
+
+The same list is in the window: press `?`.
+
+| Key | What it does |
+| --- | --- |
+| ← ↑ → ↓ | Move between keys and controls |
+| Enter | Edit the selected item in the inspector |
+| Space | Make the open set live |
+| / | Search the actions |
+| Ctrl+O | Choose an image for the selected screen |
+| Delete | Clear the selected key or control |
+| Ctrl+S | Save the set |
+| Ctrl+Z | Undo (also after Revert) |
+| Ctrl+Shift+Z | Redo |
+| Esc | Leave a field (keeps what you typed), close a menu, or clear the selection |
+| ? | Show or hide this list |
+| Q | Quit (asks first with unsaved edits) |
+
+Drop a picture file on a screen to use it there.
+
+## Command line
+
+These need no display and make it easy to script or to let an agent drive Berth. Errors go to stderr and the exit code is 0 or 1.
+
+```sh
+berth                       # open the window (same as: berth open)
+berth set list              # one line per set; * marks the live one
+berth set list --json       # the same as a compact JSON array
+berth set activate <folder> # make a set live on the pad
+berth help
+```
+
+For trying things without the real service, `BERTH_STREAMDOCK` (the command to run), `BERTH_SETS_ROOT` (the streamdock folder) and `BERTH_LIVE_DIR` (the live mirror folder) override the defaults.
+
+## Open questions about the hardware
+
+- The strip screens show a picture only for now. Whether they can take presses, and how they map to the controls, is still being worked out.
+- The knob's turn directions are reported reversed by this unit, so "Turn right" edits `knob_ccw` and "Turn left" edits `knob_cw`. This is kept in one place (`src/padlayout.h`) in case other units differ.
+
+## License
+
+MIT, see `LICENSE`.

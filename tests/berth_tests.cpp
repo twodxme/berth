@@ -1,0 +1,1900 @@
+#include <QDir>
+#include <QImage>
+#include <QImageReader>
+#include <QImageWriter>
+#include <QScopeGuard>
+#include <QPainter>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QSignalSpy>
+#include <QtTest>
+
+#include "actionlibrary.h"
+#include "cli.h"
+#include "deckmodel.h"
+#include "driver.h"
+#include "iconcatalog.h"
+#include "imageimport.h"
+#include "liveview.h"
+#include "padlayout.h"
+#include "setlist.h"
+#include "status.h"
+#include "theme.h"
+#include "translator.h"
+#include "wiring.h"
+
+namespace {
+static bool imageSizeValid(const QSizeF &s) { return s.isValid(); }
+static void writeAtomic(const QString &path, const QByteArray &data)
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
+        qFatal("cannot write %s", qPrintable(path));
+}
+
+// Sets env vars for one test and removes them again even when a check fails
+// and returns early, so later tests never inherit them.
+struct FakeEnv {
+    QByteArrayList names;
+    void set(const char *name, const QByteArray &value)
+    {
+        qputenv(name, value);
+        names << name;
+    }
+    ~FakeEnv()
+    {
+        for (const QByteArray &n : names)
+            qunsetenv(n.constData());
+    }
+};
+
+static LiveView::Commands activeService() { return {{"/bin/sh", "-c", "echo active"}, {"true"}}; }
+// Active while `marker` exists, so a test can flip the service off.
+static LiveView::Commands serviceWhileMarker(const QString &marker, QStringList start = {"true"})
+{
+    return {{"/bin/sh", "-c", "test -e '" + marker + "' && echo active || { echo inactive; exit 3; }"}, start};
+}
+static LiveView::Commands inactiveService() { return {{"/bin/sh", "-c", "echo inactive; exit 3"}, {"true"}}; }
+}  // namespace
+
+class BerthTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    // The command line talks to the fake through the same env override the
+    // window uses, and runCli is called directly so no process is needed.
+    void cliSetListJson()
+    {
+        FakeEnv env;
+        const QByteArray list = R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false}])";
+        env.set("BERTH_STREAMDOCK", fake().toUtf8());
+        env.set("FAKE_SETS", list);
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(runCli({"set", "list", "--json"}, out, err), 0);
+        out.flush();
+        QCOMPARE(QJsonDocument::fromJson(outText.toUtf8()).array(), QJsonDocument::fromJson(list).array());
+        QVERIFY(!outText.trimmed().contains('\n'));
+        QVERIFY(errText.isEmpty());
+    }
+
+    void cliSetListPlain()
+    {
+        FakeEnv env;
+        env.set("BERTH_STREAMDOCK", fake().toUtf8());
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false}])");
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(runCli({"set", "list"}, out, err), 0);
+        out.flush();
+        QCOMPARE(outText, QString("* Daily (daily)\n  Work (work)\n"));
+        QVERIFY(errText.isEmpty());
+    }
+
+    void cliActivateUnknownFails()
+    {
+        FakeEnv env;
+        env.set("BERTH_STREAMDOCK", fake().toUtf8());
+        env.set("FAKE_ACTIVATE_FAIL", "1");
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(runCli({"set", "activate", "nope"}, out, err), 1);
+        err.flush();
+        QVERIFY2(errText.contains("no such set: nope"), qPrintable(errText));
+        QVERIFY(outText.isEmpty());
+    }
+
+    void cliActivateSucceeds()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("BERTH_STREAMDOCK", fake().toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(runCli({"set", "activate", "work"}, out, err), 0);
+        QVERIFY(errText.isEmpty());
+        QVERIFY(readLines(dir.filePath("log")).join("\n").contains("sets activate work"));
+    }
+
+    void cliUnknownCommandFails()
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(runCli({"frobnicate"}, out, err), 1);
+        QCOMPARE(runCli({"set", "activate"}, out, err), 1);
+        err.flush();
+        QVERIFY(errText.contains("Usage:"));
+        QVERIFY(outText.isEmpty());
+        outText.clear();
+        QCOMPARE(runCli({"help"}, out, err), 0);
+        out.flush();
+        QVERIFY(outText.contains("Usage:"));
+    }
+
+    void libraryLoadsBundledEntries()
+    {
+        FakeEnv env;
+        Driver driver(fake());
+        SetList list(&driver);
+        ActionLibrary lib(&list);
+        QVERIFY(lib.rowCount() >= 16);
+        const QVariantMap first = lib.entry(0);
+        QCOMPARE(first.value("title").toString(), QString("Terminal"));
+        QCOMPARE(first.value("kind").toString(), QString("command"));
+        QCOMPARE(first.value("value").toString(), QString("omarchy-launch-terminal"));
+    }
+
+    void libraryIconsAreServiceIcons()
+    {
+        FakeEnv env;
+        Driver driver(fake());
+        SetList list(&driver);
+        ActionLibrary lib(&list);
+        const QStringList allowed = {"power", "sun", "moon", "bulb", "monitor", "droplet", "meter", "brightness", "contrast", "refresh", "cycle", "plus", "minus", "play", "lock", "gear", "dot", "terminal", "globe", "folder", "next", "prev", "pause", "mute", "volume", "camera", "crop", "menu", "bell", "record"};
+        for (int i = 0; i < lib.rowCount(); ++i)
+            QVERIFY2(allowed.contains(lib.entry(i).value("icon").toString()), qPrintable(lib.entry(i).value("title").toString()));
+    }
+
+    void libraryFiltersByQuery()
+    {
+        FakeEnv env;
+        Driver driver(fake());
+        SetList list(&driver);
+        ActionLibrary lib(&list);
+        const int all = lib.rowCount();
+        lib.setQuery("VOL");
+        QCOMPARE(lib.rowCount(), 3);
+        for (int i = 0; i < lib.rowCount(); ++i) {
+            const QVariantMap e = lib.entry(i);
+            QVERIFY(e.value("title").toString().contains("vol", Qt::CaseInsensitive) || e.value("category").toString().contains("vol", Qt::CaseInsensitive));
+        }
+        lib.setQuery("");
+        QCOMPARE(lib.rowCount(), all);
+    }
+
+    void libraryMatchesActionsWhateverTheQuery()
+    {
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"work","name":"Work","live":false}])");
+        Driver driver(fake());
+        SetList list(&driver);
+        ActionLibrary lib(&list);
+        list.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(list.rowCount(), 1, 5000);
+        lib.setQuery("zzz");  // the search hides every row; matching still sees them
+        QCOMPARE(lib.rowCount(), 0);
+        QCOMPARE(lib.entryFor("command", "omarchy-shell media playPause").value("title").toString(), QString("Play / Pause"));
+        QCOMPARE(lib.entryFor("command", "omarchy-shell media playPause").value("icon").toString(), QString("play"));
+        QCOMPARE(lib.entryFor("set", "work").value("title").toString(), QString("Switch to Work"));
+        QVERIFY(lib.entryFor("command", "my-own-script").isEmpty());
+        // "Run a command" has no value: an empty command matches nothing.
+        QVERIFY(lib.entryFor("command", "").isEmpty());
+    }
+
+    void libraryFollowsLanguageChanges()
+    {
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true}])");
+        Driver driver(fake());
+        SetList list(&driver);
+        ActionLibrary lib(&list);
+        list.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(list.rowCount(), 1, 5000);
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "da\n");
+        write(dir.path() + "/da.json", R"({"Terminal": "Terminalen", "Apps": "Programmer", "Switch to %1": "Skift til %1"})");
+        Translator translator(dir.path() + "/language", dir.path());
+        QCoreApplication::installTranslator(&translator);
+        auto remove = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        lib.retranslate();
+        QCOMPARE(lib.entry(0).value("title").toString(), QString("Terminalen"));
+        QCOMPARE(lib.entry(0).value("category").toString(), QString("Programmer"));
+        lib.setQuery("programmer");  // filters on the translated category
+        QCOMPARE(lib.rowCount(), 3);
+        lib.setQuery("skift");
+        QCOMPARE(lib.rowCount(), 1);
+        QCOMPARE(lib.entry(0).value("value").toString(), QString("daily"));
+        QCOMPARE(lib.entry(0).value("category").toString(), QString("Deck"));
+    }
+
+    void libraryListsSetSwitches()
+    {
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false}])");
+        Driver driver(fake());
+        SetList list(&driver);
+        ActionLibrary lib(&list);
+        list.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(list.rowCount(), 2, 5000);
+        QStringList titles, values;
+        for (int i = 0; i < lib.rowCount(); ++i)
+            if (lib.entry(i).value("kind").toString() == "set") {
+                titles << lib.entry(i).value("title").toString();
+                values << lib.entry(i).value("value").toString();
+            }
+        QCOMPARE(values, QStringList({"daily", "work"}));
+        QCOMPARE(titles, QStringList({"Switch to Daily", "Switch to Work"}));
+    }
+
+    void libraryFollowsSetRenames()
+    {
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false}])");
+        Driver driver(fake());
+        SetList list(&driver);
+        ActionLibrary lib(&list);
+        list.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(list.rowCount(), 2, 5000);
+        env.set("FAKE_SETS", R"([{"folder":"work","name":"Office","live":false}])");
+        list.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(list.rowCount(), 1, 5000);
+        QStringList titles, values;
+        for (int i = 0; i < lib.rowCount(); ++i)
+            if (lib.entry(i).value("kind").toString() == "set") {
+                titles << lib.entry(i).value("title").toString();
+                values << lib.entry(i).value("value").toString();
+            }
+        QCOMPARE(titles, QStringList({"Switch to Office"}));
+        QCOMPARE(values, QStringList({"work"}));
+    }
+
+    void setListShowsLive()
+    {
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false}])");
+        Driver driver(fake());
+        SetList list(&driver);
+        list.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(list.rowCount(), 2, 5000);
+        QCOMPARE(list.count(), 2);
+        QCOMPARE(list.index(0).data(SetList::FolderRole).toString(), QString("daily"));
+        QCOMPARE(list.index(0).data(SetList::NameRole).toString(), QString("Daily"));
+        QCOMPARE(list.index(0).data(SetList::LiveRole).toBool(), true);
+        QCOMPARE(list.index(1).data(SetList::LiveRole).toBool(), false);
+        QCOMPARE(list.nameOf("work"), QString("Work"));
+        QCOMPARE(list.nameOf("nope"), QString());
+    }
+
+    void setListLiveFolderOverridesListFlag()
+    {
+        FakeEnv env;
+        QTemporaryDir dir;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false}])");
+        Driver driver(fake());
+        SetList list(&driver);
+        list.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(list.rowCount(), 2, 5000);
+        list.setLiveFolder("work");  // switched from the pad
+        QTRY_COMPARE_WITH_TIMEOUT(callsLogged(dir.filePath("log")).count("sets list --json"), 2, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(list.index(1).data(SetList::LiveRole).toBool(), 5000);
+        QCOMPARE(list.index(0).data(SetList::LiveRole).toBool(), false);
+        list.setLiveFolder("work");  // unchanged: no extra refresh
+        list.setLiveFolder({});      // unknown: the list's own flag again
+        QTRY_VERIFY_WITH_TIMEOUT(list.index(0).data(SetList::LiveRole).toBool(), 5000);
+        QVERIFY(!list.index(1).data(SetList::LiveRole).toBool());
+        // Three lists in all: the first, and one per changed live folder.
+        QTRY_COMPARE_WITH_TIMEOUT(callsLogged(dir.filePath("log")).count("sets list --json"), 3, 5000);
+    }
+
+    void setListRenameRefreshes()
+    {
+        FakeEnv env;
+        QTemporaryDir dir;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake());
+        SetList list(&driver);
+        list.rename("daily", "Work");
+        QTRY_COMPARE_WITH_TIMEOUT(callsLogged(dir.filePath("log")).count("sets list --json"), 1, 5000);
+        const QStringList calls = callsLogged(dir.filePath("log"));
+        QCOMPARE(calls.value(0), QString("sets rename daily Work --json"));
+    }
+
+    void setListSaveAsReportsNewFolder()
+    {
+        FakeEnv env;
+        env.set("FAKE_FOLDER", "fresh");
+        Driver driver(fake());
+        SetList list(&driver);
+        QSignalSpy created(&list, &SetList::created);
+        list.saveAs("Fresh", "daily");
+        QTRY_COMPARE_WITH_TIMEOUT(created.count(), 1, 5000);
+        QCOMPARE(created.first().first().toString(), QString("fresh"));
+        QTRY_COMPARE_WITH_TIMEOUT(list.rowCount(), 1, 5000);  // refreshed
+    }
+
+    void setListRemoveLiveRefused()
+    {
+        FakeEnv env;
+        Driver driver(fake());
+        SetList list(&driver);
+        list.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(list.rowCount(), 1, 5000);
+        env.set("FAKE_DELETE_FAIL", "1");
+        QSignalSpy error(&list, &SetList::error);
+        list.remove("daily");
+        QTRY_COMPARE_WITH_TIMEOUT(error.count(), 1, 5000);
+        QCOMPARE(error.first().first().toString(), QString("cannot delete the live set"));
+        QCOMPARE(driver.lastError(), QString("cannot delete the live set"));
+        QCOMPARE(list.lastError(), QString("cannot delete the live set"));
+        QCOMPARE(list.rowCount(), 1);
+    }
+
+    void setListReportsRenamedDuplicatedRemoved()
+    {
+        FakeEnv env;
+        env.set("FAKE_FOLDER", "fresh");
+        Driver driver(fake());
+        SetList list(&driver);
+        QSignalSpy renamed(&list, &SetList::renamed), duplicated(&list, &SetList::duplicated),
+            removed(&list, &SetList::removed), created(&list, &SetList::created);
+        list.rename("daily", "Fresh");
+        QTRY_COMPARE_WITH_TIMEOUT(renamed.count(), 1, 5000);
+        QCOMPARE(renamed.first().first().toString(), QString("fresh"));
+        list.duplicate("daily", "Fresh");
+        QTRY_COMPARE_WITH_TIMEOUT(duplicated.count(), 1, 5000);
+        QCOMPARE(duplicated.first().first().toString(), QString("fresh"));
+        list.remove("work");
+        QTRY_COMPARE_WITH_TIMEOUT(removed.count(), 1, 5000);
+        QCOMPARE(removed.first().first().toString(), QString("work"));
+        QCOMPARE(created.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(list.liveFolder(), QString("daily"), 5000);
+    }
+
+    void setListRefusedRemoveIsNotRemoved()
+    {
+        FakeEnv env;
+        env.set("FAKE_DELETE_FAIL", "1");
+        Driver driver(fake());
+        SetList list(&driver);
+        QSignalSpy removed(&list, &SetList::removed), error(&list, &SetList::error);
+        list.remove("daily");
+        QTRY_COMPARE_WITH_TIMEOUT(error.count(), 1, 5000);
+        QCOMPARE(removed.count(), 0);
+    }
+
+    void setListIgnoresOtherComponentsReplies()
+    {
+        Driver driver(fake());
+        SetList list(&driver);
+        QSignalSpy created(&list, &SetList::created);
+        driver.create("Other");  // not issued by the list
+        QTest::qWait(300);
+        QCOMPARE(created.count(), 0);
+        QCOMPARE(list.rowCount(), 0);
+    }
+
+    void padLayoutNumbersTheUnit()
+    {
+        QCOMPARE(PadLayout::GridCount, 15);
+        QCOMPARE(PadLayout::StripCount, 3);
+        QCOMPARE(PadLayout::slotFor(0), 1);
+        QCOMPARE(PadLayout::slotFor(17), 18);
+        QCOMPARE(QString(PadLayout::Controls[3].id), QString("knob_ccw"));
+        QCOMPARE(QString(PadLayout::Controls[3].label), QString("Turn right"));
+    }
+
+    void themeFallsBack()
+    {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QString("black"));
+    }
+
+    void themeReadsAccent()
+    {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("theme");
+        QFile colors(dir.path() + "/theme/colors.toml");
+        QVERIFY(colors.open(QIODevice::WriteOnly));
+        colors.write("accent = \"#112233\"\n");
+        colors.close();
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#112233"));
+        QCOMPARE(theme.accentForeground(), QString("white"));
+    }
+
+    void themeFollowsHyprlandRounding()
+    {
+        QTemporaryDir dir;
+        const QString response = dir.filePath("response.json"), command = dir.filePath("hyprctl");
+        auto write = [](const QString &path, const QByteArray &data) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+        };
+        QVERIFY(write(command, "#!/bin/sh\ncat '" + response.toUtf8() + "'\n"));
+        QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(write(response, "{\"int\":0}"));
+
+        Theme theme(dir.path(), nullptr, command);
+        QCOMPARE(theme.radius(), 0);
+        QVERIFY(write(response, "{\"int\":6}"));
+        QTRY_COMPARE(theme.radius(), 6);
+    }
+
+    void translatorFallsBackToEnglish()
+    {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Save").isNull());
+    }
+
+    void translatorFollowsTheLanguageFile()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "pt-BR\n");
+        write(dir.path() + "/pt.json", R"({"Save": "Guardar", "Open": "Abrir"})");
+        write(dir.path() + "/pt-BR.json", R"({"Save": "Salvar"})");
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("pt-BR"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
+        QCOMPARE(translator.translate("Main", "Open"), QString("Abrir"));
+        QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    void translatorPicksPluralForms()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "ru\n");
+        write(dir.path() + "/en.json", R"({"%n clips": {"one": "%n clip", "other": "%n clips"}})");
+        write(dir.path() + "/ru.json", R"({"%n clips": {"one": "%n клип", "few": "%n клипа", "many": "%n клипов", "other": "%n клипа"}})");
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 21), QString("%n клип"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 22), QString("%n клипа"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 25), QString("%n клипов"));
+        QCOMPARE(Translator::pluralCategory("ar", 11), QString("many"));
+        QCOMPARE(Translator::pluralCategory("ja", 1), QString("other"));
+    }
+
+    void driverListParsesSets()
+    {
+        Driver driver(fake());
+        QSignalSpy finished(&driver, &Driver::finished), failed(&driver, &Driver::failed);
+        driver.listSets();
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(finished.at(0).at(0).toString(), QString("list"));
+        const QJsonArray sets = finished.at(0).at(1).toJsonValue().toArray();
+        QCOMPARE(sets.size(), 1);
+        QCOMPARE(sets[0].toObject().value("folder").toString(), QString("daily"));
+        QCOMPARE(sets[0].toObject().value("name").toString(), QString("Daily"));
+        QVERIFY(sets[0].toObject().value("live").toBool());
+    }
+
+    void driverWritePassesJsonOnStdin()
+    {
+        QTemporaryDir dir;
+        qputenv("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        const QJsonObject set{{"settings", QJsonObject{{"name", "Daily"}}},
+                              {"pages", QJsonArray{QJsonObject{{"name", "main"}, {"keys", QJsonArray()}}}}};
+        Driver driver(fake());
+        QSignalSpy finished(&driver, &Driver::finished);
+        driver.writeSet("daily", set);
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.at(0).at(0).toString(), QString("write"));
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(out.readAll()).object(), set);
+        qunsetenv("FAKE_OUT");
+    }
+
+    void driverReportsCliError()
+    {
+        Driver driver(fake());
+        QSignalSpy failed(&driver, &Driver::failed), finished(&driver, &Driver::finished);
+        QSignalSpy lastError(&driver, &Driver::lastErrorChanged);
+        driver.writeSet("broken", QJsonObject{{"pages", 1}});
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.at(0).at(0).toString(), QString("write"));
+        QCOMPARE(failed.at(0).at(1).toString(), QString("bad set: pages"));
+        QCOMPARE(driver.lastError(), QString("bad set: pages"));
+        QCOMPARE(lastError.count(), 1);
+        QCOMPARE(finished.count(), 0);
+    }
+
+    void driverMissingProgram()
+    {
+        Driver driver("/nonexistent/streamdock");
+        QSignalSpy failed(&driver, &Driver::failed), finished(&driver, &Driver::finished);
+        driver.listSets();
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.at(0).at(0).toString(), QString("list"));
+        QCOMPARE(failed.at(0).at(1).toString(), QString("streamdock is not installed or not runnable"));
+        QTest::qWait(100); // a stray second signal would land here
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(finished.count(), 0);
+    }
+
+    void driverRenderKeySucceedsOnQuietExit()
+    {
+        QTemporaryDir dir;
+        qputenv("FAKE_ARGS", dir.filePath("args").toUtf8());
+        Driver driver(fake(), "/some/root");
+        QSignalSpy finished(&driver, &Driver::finished), failed(&driver, &Driver::failed);
+        driver.renderKey(QJsonObject{{"title", "Hi"}}, "daily", "/tmp/out.png");
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(finished.at(0).at(0).toString(), QString("renderKey"));
+        QCOMPARE(finished.at(0).at(1).toJsonValue().toString(), QString("/tmp/out.png"));
+        QCOMPARE(readLines(dir.filePath("args")),
+                 (QStringList{"render-key", "--json", "{\"title\":\"Hi\"}", "--out", "/tmp/out.png", "--sets",
+                              "/some/root", "--set", "daily"}));
+        qunsetenv("FAKE_ARGS");
+    }
+
+    void driverRenderKeyFailureUsesStderr()
+    {
+        qputenv("FAKE_RENDER_FAIL", "1");
+        Driver driver(fake());
+        QSignalSpy failed(&driver, &Driver::failed);
+        driver.renderKey(QJsonObject(), "daily", "/tmp/out.png");
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.at(0).at(1).toString(), QString("cannot render key"));
+        qunsetenv("FAKE_RENDER_FAIL");
+    }
+
+    void driverOldCliSaysUpdate()
+    {
+        FakeEnv env;
+        env.set("FAKE_OLD", "1");
+        Driver driver(fake());
+        QSignalSpy failed(&driver, &Driver::failed);
+        driver.listSets();
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.at(0).at(1).toString(),
+                 QString("This streamdock is too old for Berth. Update the pad service."));
+    }
+
+    void driverReportsLastStderrLine()
+    {
+        FakeEnv env;
+        env.set("FAKE_RENDER_FAIL", "2");
+        Driver driver(fake());
+        QSignalSpy failed(&driver, &Driver::failed);
+        driver.renderKey(QJsonObject(), "daily", "/tmp/out.png");
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.at(0).at(1).toString(), QString("ValueError: bad colour teal"));
+        // A boxed error: the box drawing goes, the message stays.
+        qputenv("FAKE_RENDER_FAIL", "3");
+        driver.renderKey(QJsonObject(), "daily", "/tmp/out.png");
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.at(1).at(1).toString(), QString("Missing option '--out'."));
+    }
+
+    void driverTimesOut()
+    {
+        FakeEnv env;
+        env.set("FAKE_SLEEP", "3");
+        Driver driver(fake());
+        driver.setTimeout(200);
+        QSignalSpy failed(&driver, &Driver::failed), finished(&driver, &Driver::finished);
+        QElapsedTimer clock;
+        clock.start();
+        driver.listSets();
+        QVERIFY(failed.wait(2000));
+        QVERIFY(clock.elapsed() < 2000);
+        QCOMPARE(failed.at(0).at(0).toString(), QString("list"));
+        QCOMPARE(failed.at(0).at(1).toString(), QString("streamdock did not answer"));
+        QTest::qWait(300);
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(finished.count(), 0);
+    }
+
+    void driverOmitsRootWhenEmptyAndMapsRemoveToDelete()
+    {
+        QTemporaryDir dir;
+        qputenv("FAKE_ARGS", dir.filePath("args").toUtf8());
+        Driver driver(fake());
+        QSignalSpy finished(&driver, &Driver::finished);
+        driver.remove("daily");
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.at(0).at(0).toString(), QString("remove"));
+        QCOMPARE(readLines(dir.filePath("args")), (QStringList{"sets", "delete", "daily", "--json"}));
+
+        driver.create("New", "daily");
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(readLines(dir.filePath("args")),
+                 (QStringList{"sets", "create", "New", "--from", "daily", "--json"}));
+        qunsetenv("FAKE_ARGS");
+    }
+
+    void driverCallsMayOverlap()
+    {
+        Driver driver(fake());
+        QSignalSpy finished(&driver, &Driver::finished);
+        driver.listSets();
+        driver.pad();
+        driver.showSet("daily");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 5000);
+    }
+
+    void modelLoadsItemsAndControls()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        QCOMPARE(model.name(), QString("Deck"));
+        QCOMPARE(model.item(14).value("icon").toString(), QString("lock"));
+        QCOMPARE(model.item(14).value("kind").toString(), QString("face"));
+        QCOMPARE(model.item(14).value("action").toString(), QString("command"));
+        QCOMPARE(model.item(0).value("action").toString(), QString("other"));
+        QCOMPARE(model.item(5).value("kind").toString(), QString("empty"));
+        QCOMPARE(model.item(102).value("command").toString(), QString("omarchy-audio-output-volume mute-toggle"));
+        QVERIFY(!model.dirty());
+        QVERIFY(!model.canUndo());
+    }
+
+    void modelEditMarksDirtyAndUndoes()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setFace(3, "star", "Star", "#ff0000");
+        QVERIFY(model.dirty());
+        QVERIFY(model.isEdited(3));
+        QVERIFY(model.item(3).value("edited").toBool());
+        QVERIFY(!model.isEdited(14));
+        QVERIFY(model.canUndo());
+        model.undo();
+        QVERIFY(!model.dirty());
+        QVERIFY(!model.isEdited(3));
+        QVERIFY(model.canRedo());
+        model.redo();
+        QVERIFY(model.dirty());
+        QCOMPARE(model.item(3).value("label").toString(), QString("Star"));
+        QVERIFY(!model.canRedo());
+    }
+
+    void modelRevertIsOneUndoStep()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setFace(3, "star", "Star", "");
+        model.setFace(4, "bell", "Bell", "");
+        QCOMPARE(model.unsavedCount(), 2);
+        model.revert();
+        QVERIFY(!model.dirty());
+        QCOMPARE(model.unsavedCount(), 0);
+        QCOMPARE(model.item(3).value("kind").toString(), QString("empty"));
+        // The edits come back with one undo, and redo reverts again.
+        QVERIFY(model.canUndo());
+        model.undo();
+        QVERIFY(model.dirty());
+        QCOMPARE(model.unsavedCount(), 2);
+        QCOMPARE(model.item(3).value("label").toString(), QString("Star"));
+        QCOMPARE(model.item(4).value("label").toString(), QString("Bell"));
+        // The step before the revert is still there.
+        model.undo();
+        QCOMPARE(model.unsavedCount(), 1);
+        model.redo();
+        model.redo();
+        QVERIFY(!model.dirty());
+        QCOMPARE(model.unsavedCount(), 0);
+        QVERIFY(!model.canRedo());
+        // A clean set has nothing to revert: no extra undo step.
+        QSignalSpy changed(&model, &DeckModel::changed);
+        changed.clear();
+        model.revert();
+        QCOMPARE(changed.count(), 0);
+        model.undo();
+        QCOMPARE(model.unsavedCount(), 2);
+    }
+
+    static QVariantMap terminalEntry()
+    {
+        return {{"title", "Terminal"}, {"icon", "terminal"}, {"color", "green"},
+                {"kind", "command"}, {"value", "omarchy-launch-terminal"}};
+    }
+
+    void deckApplyActionToIconKeySetsFaceAndAction()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setFace(4, "star", "Star", "");
+        model.applyAction(4, terminalEntry());
+        const QVariantMap item = model.item(4);
+        QCOMPARE(item.value("icon").toString(), QString("terminal"));
+        QCOMPARE(item.value("label").toString(), QString("Terminal"));
+        QCOMPARE(item.value("color").toString(), QString("green"));
+        QCOMPARE(item.value("action").toString(), QString("command"));
+        QCOMPARE(item.value("command").toString(), QString("omarchy-launch-terminal"));
+    }
+
+    void deckApplyActionKeepsPicture()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setImage(4, "images/a.png");
+        model.applyAction(4, terminalEntry());
+        QCOMPARE(model.item(4).value("image").toString(), QString("images/a.png"));
+        QCOMPARE(model.item(4).value("command").toString(), QString("omarchy-launch-terminal"));
+        QCOMPARE(model.item(4).value("icon").toString(), QString());
+    }
+
+    void deckApplyActionIsOneUndoStep()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.applyAction(4, terminalEntry());
+        model.undo();
+        QCOMPARE(model.item(4).value("kind").toString(), QString("empty"));
+        QCOMPARE(model.item(4).value("command").toString(), QString());
+        QVERIFY(!model.canUndo());
+        model.redo();
+        QCOMPARE(model.item(4).value("icon").toString(), QString("terminal"));
+        QCOMPARE(model.item(4).value("command").toString(), QString("omarchy-launch-terminal"));
+    }
+
+    void deckApplyActionToRoundButtonLabelsItsStrip()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.applyAction(16, terminalEntry());
+        QCOMPARE(model.item(101).value("command").toString(), QString("omarchy-launch-terminal"));
+        QCOMPARE(model.item(16).value("icon").toString(), QString("terminal"));
+        QCOMPARE(model.item(16).value("label").toString(), QString("Terminal"));
+        model.undo();
+        QVERIFY(!model.canUndo());
+        QCOMPARE(model.item(101).value("command").toString(), QString());
+        QCOMPARE(model.item(16).value("kind").toString(), QString("empty"));
+    }
+
+    void deckApplyActionToKnobSetsPressOnly()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.applyAction(17, terminalEntry());
+        QCOMPARE(model.item(102).value("command").toString(), QString("omarchy-launch-terminal"));
+        QCOMPARE(model.item(103).value("action").toString(), QString("none"));
+        QCOMPARE(model.item(104).value("action").toString(), QString("none"));
+        QCOMPARE(model.item(17).value("icon").toString(), QString("terminal"));
+    }
+
+    void deckClearKnobClearsAllThreeAndStrip()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setAction(102, "command", "a");
+        model.setAction(103, "command", "b");
+        model.setAction(104, "command", "c");
+        model.setFace(17, "star", "Knob", "");
+        model.clearItem(103);
+        for (int index : {102, 103, 104}) {
+            QCOMPARE(model.item(index).value("action").toString(), QString("none"));
+            QCOMPARE(model.item(index).value("label").toString(), QString());
+        }
+        QCOMPARE(model.item(17).value("kind").toString(), QString("empty"));
+        model.undo();
+        QCOMPARE(model.item(102).value("command").toString(), QString("a"));
+        QCOMPARE(model.item(103).value("command").toString(), QString("b"));
+        QCOMPARE(model.item(104).value("command").toString(), QString("c"));
+        QCOMPARE(model.item(17).value("icon").toString(), QString("star"));
+    }
+
+    void deckSelectingStripSelectsControl()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.setSelected(15);
+        QCOMPARE(model.selected(), 100);
+        model.setSelected(17);
+        QCOMPARE(model.selected(), 102);
+        model.setSelected(104);
+        QCOMPARE(model.selected(), 102);
+        model.setSelected(3);
+        QCOMPARE(model.selected(), 3);
+        QCOMPARE(model.pairOf(16), 101);
+    }
+
+    void deckUnsavedCountCountsItems()
+    {
+        QTemporaryDir dir;
+        qputenv("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        QCOMPARE(model.unsavedCount(), 0);
+        model.setFace(1, "star", "Star", "");
+        model.setAction(100, "command", "x");
+        QCOMPARE(model.unsavedCount(), 2);
+        model.save();
+        QTRY_COMPARE_WITH_TIMEOUT(model.unsavedCount(), 0, 5000);
+        qunsetenv("FAKE_OUT");
+    }
+
+    void modelSaveWritesSetJson()
+    {
+        QTemporaryDir dir;
+        qputenv("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setFace(3, "star", "Star", "");
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QVERIFY(!model.isEdited(3));
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        const QJsonObject set = QJsonDocument::fromJson(out.readAll()).object();
+        const QJsonArray pages = set.value("pages").toArray();
+        QCOMPARE(pages.size(), 2);
+        bool found = false;
+        for (const QJsonValue &key : pages[0].toObject().value("keys").toArray())
+            if (key.toObject().value("position").toInt() == 3) {
+                found = true;
+                QCOMPARE(key.toObject().value("icon").toString(), QString("star"));
+                QVERIFY(!key.toObject().contains("color"));
+            }
+        QVERIFY(found);
+        qunsetenv("FAKE_OUT");
+    }
+
+    void modelSaveToWritesEditsUnderTheNewName()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setFace(3, "star", "Star", "");
+        QSignalSpy saved(&model, &DeckModel::saved);
+        model.saveTo("copy", "Copy");
+        QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 5000);
+        QCOMPARE(model.folder(), QString("copy"));
+        QCOMPARE(model.name(), QString("Copy"));
+        QVERIFY(!model.dirty());
+        QVERIFY(callsLogged(dir.filePath("log")).contains("sets write copy --json"));
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        const QJsonObject set = QJsonDocument::fromJson(out.readAll()).object();
+        QCOMPARE(set.value("settings").toObject().value("name").toString(), QString("Copy"));
+        // An undo after the copy keeps the copy's name.
+        model.undo();
+        QCOMPARE(model.name(), QString("Copy"));
+    }
+
+    void modelSaveToRefusedWhileSaving()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setFace(3, "star", "Star", "");
+        model.save();
+        QVERIFY(!model.saveTo("copy", "Copy"));
+        QCOMPARE(model.folder(), QString("deck"));
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QCOMPARE(model.controlBase(), PadLayout::ControlBase);
+    }
+
+    void importAcceptsOnlyLocalPictureFiles()
+    {
+        ImageImport images;
+        QCOMPARE(images.localPicturePath(QUrl::fromLocalFile("/tmp/a b#c.png")), QString("/tmp/a b#c.png"));
+        QCOMPARE(images.localPicturePath(QUrl::fromLocalFile("/tmp/photo.JPG")), QString("/tmp/photo.JPG"));
+        QCOMPARE(images.localPicturePath(QUrl::fromLocalFile("/tmp/notes.txt")), QString());
+        QCOMPARE(images.localPicturePath(QUrl::fromLocalFile("/tmp/noext")), QString());
+        QCOMPARE(images.localPicturePath(QUrl("https://example.com/a.png")), QString());
+    }
+
+    void modelReportsFailuresWithTheirOp()
+    {
+        FakeEnv env;
+        env.set("FAKE_WRITE_FAIL", "1");
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setFace(3, "star", "Star", "");
+        QSignalSpy failed(&model, &DeckModel::failed), saved(&model, &DeckModel::saved);
+        model.save();
+        QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 5000);
+        QCOMPARE(failed.first().at(0).toString(), QString("write"));
+        QCOMPARE(failed.first().at(1).toString(), QString("bad set: pages"));
+        QCOMPARE(saved.count(), 0);
+        QVERIFY(model.dirty());
+    }
+
+    void modelFolderPathAndLayout()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        QCOMPARE(model.folderPath(), QString());
+        model.setSetsRoot("/tmp/root");
+        loadDeck(model);
+        QCOMPARE(model.folderPath(), QString("/tmp/root/sets/deck"));
+        QCOMPARE(model.gridColumns(), 3);
+        QCOMPARE(model.gridCount(), 15);
+        QCOMPARE(model.stripCount(), 3);
+        QCOMPARE(model.controlCount(), 5);
+        // Labels follow the hand; the crossed ids stay in PadLayout.
+        QCOMPARE(model.controlLabel(103), QString("Turn right"));
+        QCOMPARE(model.controlLabel(104), QString("Turn left"));
+        QCOMPARE(model.controlLabel(5), QString());
+    }
+
+    void modelSaveRoundTripsUnknownFieldsAndOtherPages()
+    {
+        QTemporaryDir dir;
+        qputenv("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setFace(0, "home", "Start", "muted");
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        const QJsonObject set = QJsonDocument::fromJson(out.readAll()).object();
+        QCOMPARE(set.value("settings").toObject().value("style").toString(), QString("slate"));
+        const QJsonObject second = set.value("pages").toArray()[1].toObject();
+        QCOMPARE(second.value("name").toString(), QString("second"));
+        QVERIFY(second.value("extra").toBool());
+        QCOMPARE(second.value("keys").toArray().size(), 1);
+        const QJsonObject home = set.value("pages").toArray()[0].toObject().value("keys").toArray()[0].toObject();
+        QCOMPARE(home.value("label").toString(), QString("Start"));
+        QCOMPARE(home.value("app").toString(), QString("firefox"));
+        QCOMPARE(home.value("level").toInt(), 3);
+        QCOMPARE(home.value("action").toString(), QString("mystery:1"));
+        qunsetenv("FAKE_OUT");
+    }
+
+    void modelSaveFailureKeepsEdits()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setFace(3, "star", "Star", "");
+        qputenv("FAKE_WRITE_FAIL", "1");
+        QSignalSpy failed(&driver, &Driver::failed);
+        model.save();
+        QVERIFY(failed.wait(5000));
+        qunsetenv("FAKE_WRITE_FAIL");
+        QVERIFY(model.dirty());
+        QVERIFY(model.isEdited(3));
+        QVERIFY(!driver.lastError().isEmpty());
+    }
+
+    void modelStripHasNoAction()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setAction(16, "command", "x");
+        QCOMPARE(model.item(16).value("action").toString(), QString("none"));
+        QVERIFY(!model.dirty());
+    }
+
+    void modelSetActionWritesSetPrefix()
+    {
+        QTemporaryDir dir;
+        qputenv("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setAction(5, "set", "streaming");
+        QCOMPARE(model.item(5).value("action").toString(), QString("set"));
+        QCOMPARE(model.item(5).value("target").toString(), QString("streaming"));
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        const QJsonArray keys =
+            QJsonDocument::fromJson(out.readAll()).object().value("pages").toArray()[0].toObject().value("keys").toArray();
+        bool found = false;
+        for (const QJsonValue &key : keys)
+            if (key.toObject().value("position").toInt() == 5) {
+                found = true;
+                QCOMPARE(key.toObject().value("action").toString(), QString("set:streaming"));
+                QVERIFY(!key.toObject().contains("command"));
+            }
+        QVERIFY(found);
+        qunsetenv("FAKE_OUT");
+    }
+
+    void modelKnobLabelsCrossed()
+    {
+        QTemporaryDir dir;
+        qputenv("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        QCOMPARE(QString(PadLayout::Controls[3].label), QString("Turn right"));
+        model.setAction(103, "command", "right-cmd");
+        QCOMPARE(model.item(103).value("command").toString(), QString("right-cmd"));
+        QVERIFY(model.dirty());
+        // Controls have no screen: face edits are ignored.
+        model.setFace(103, "x", "y", "z");
+        QCOMPARE(model.item(103).value("kind").toString(), QString("empty"));
+        // "Turn right" (index 103) is stored under knob_ccw.
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        QStringList names;
+        for (const QJsonValue &control : QJsonDocument::fromJson(out.readAll()).object().value("controls").toArray())
+            names << control.toObject().value("name").toString();
+        QVERIFY(names.contains("knob_ccw"));
+        QVERIFY(!names.contains("knob_cw"));
+        qunsetenv("FAKE_OUT");
+    }
+
+    void modelShowsOtherActionsAndReplacesThem()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        // "mystery:1" is neither a command nor a set switch: shown, kept.
+        QCOMPARE(model.item(0).value("action").toString(), QString("other"));
+        QCOMPARE(model.item(0).value("other").toString(), QString("mystery:1"));
+        QCOMPARE(model.item(14).value("other").toString(), QString());
+        model.setFace(0, "home", "Start", "muted");
+        QCOMPARE(model.item(0).value("other").toString(), QString("mystery:1"));
+        model.revert();
+        // Choosing a command, a set or nothing replaces it.
+        model.setAction(0, "command", "ls");
+        QCOMPARE(model.item(0).value("action").toString(), QString("command"));
+        QCOMPARE(model.item(0).value("other").toString(), QString());
+        model.undo();
+        model.setAction(0, "set", "work");
+        QCOMPARE(model.item(0).value("action").toString(), QString("set"));
+        QCOMPARE(model.item(0).value("target").toString(), QString("work"));
+        model.undo();
+        model.setAction(0, "none", QString());
+        QCOMPARE(model.item(0).value("action").toString(), QString("none"));
+        QVERIFY(model.dirty());
+    }
+
+    void modelSaveDuringSaveQueuesAnother()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        QSignalSpy saved(&model, &DeckModel::saved);
+        model.setFace(3, "star", "Star", "");
+        model.save();
+        model.setFace(4, "moon", "Moon", "");
+        model.save();  // the first is still running: this one waits its turn
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(callsLogged(dir.filePath("log")).filter("sets write deck").size(), 2, 5000);
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        QStringList labels;
+        for (const QJsonValue &key : QJsonDocument::fromJson(out.readAll()).object().value("pages").toArray()[0]
+                                         .toObject().value("keys").toArray())
+            labels << key.toObject().value("label").toString();
+        QVERIFY2(labels.contains("Moon") && labels.contains("Star"), qPrintable(labels.join(",")));
+        QTRY_VERIFY_WITH_TIMEOUT(saved.count() >= 1, 5000);
+    }
+
+    void modelRendersAtMostFourAtOnce()
+    {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("running"));
+        QDir().mkpath(dir.filePath("show"));
+        QJsonArray keys;
+        for (int i = 0; i < 18; ++i)
+            keys.append(QJsonObject{{"position", i}, {"label", QString::number(i)}});
+        const QJsonObject set{{"settings", QJsonObject{{"name", "Full"}}},
+                              {"pages", QJsonArray{QJsonObject{{"name", "main"}, {"keys", keys}}}}};
+        write(dir.filePath("show/full.json"), QJsonDocument(set).toJson());
+        FakeEnv env;
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        env.set("FAKE_RENDER_COUNT", dir.filePath("running").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        QSignalSpy ready(&model, &DeckModel::previewReady);
+        model.load("full");
+        QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 18, 15000);
+        int most = 0;
+        for (const QString &line : readLines(dir.filePath("running.log")))
+            most = qMax(most, line.toInt());
+        QVERIFY2(most >= 1 && most <= 4, qPrintable(QString::number(most)));
+        for (int i = 0; i < 18; ++i)
+            QVERIFY(model.item(i).value("previewUrl").toString().startsWith("file://"));
+    }
+
+    void modelSaveAsKeepsTheImagesItUses()
+    {
+        QTemporaryDir dir;
+        picturesSet(dir);
+        FakeEnv env;
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        env.set("FAKE_PRUNE", "1");
+        env.set("FAKE_FOLDER", "copy");
+        const QString root = dir.filePath("root");
+        Driver driver(fake(), root), setsDriver(fake(), root);
+        DeckModel model(&driver);
+        model.setSetsRoot(root);
+        model.load("pics");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "pics", 5000);
+        // B was imported into pics but is not saved yet.
+        model.setImage(1, "images/bbbb.png");
+        // Save as: create --from copies the saved set, which does not use B.
+        QSignalSpy created(&setsDriver, &Driver::finished);
+        setsDriver.create("Copy", "pics");
+        QVERIFY(created.wait(5000));
+        QVERIFY(QFile::exists(dir.filePath("root/sets/copy/images/aaaa.png")));
+        QVERIFY(!QFile::exists(dir.filePath("root/sets/copy/images/bbbb.png")));
+        QSignalSpy saved(&model, &DeckModel::saved);
+        QVERIFY(model.saveTo("copy", "Copy"));
+        QVERIFY(saved.wait(5000));
+        QFile b(dir.filePath("root/sets/copy/images/bbbb.png"));
+        QVERIFY(b.open(QIODevice::ReadOnly));
+        QCOMPARE(b.readAll(), QByteArray("picture B"));
+        QVERIFY(QFile::exists(dir.filePath("root/sets/copy/images/aaaa.png")));
+    }
+
+    void modelUndoPastSaveBringsImagesBack()
+    {
+        QTemporaryDir dir;
+        picturesSet(dir);
+        FakeEnv env;
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        env.set("FAKE_PRUNE", "1");
+        const QString root = dir.filePath("root");
+        Driver driver(fake(), root);
+        DeckModel model(&driver);
+        model.setSetsRoot(root);
+        model.load("pics");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "pics", 5000);
+        QSignalSpy saved(&model, &DeckModel::saved);
+        model.setImage(0, "images/bbbb.png");
+        model.save();
+        QVERIFY(saved.wait(5000));
+        // The service pruned A: nothing uses it any more.
+        QVERIFY(!QFile::exists(dir.filePath("root/sets/pics/images/aaaa.png")));
+        model.undo();
+        model.save();
+        QVERIFY(saved.wait(5000));
+        QFile a(dir.filePath("root/sets/pics/images/aaaa.png"));
+        QVERIFY(a.open(QIODevice::ReadOnly));
+        QCOMPARE(a.readAll(), QByteArray("picture A"));
+        // Only images/ is ever written.
+        QCOMPARE(QDir(dir.filePath("root/sets/pics")).entryList(QDir::Files), QStringList());
+    }
+
+    void modelPreviewsRenderAfterEdit()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        QSignalSpy ready(&model, &DeckModel::previewReady);
+        loadDeck(model);
+        QTRY_VERIFY_WITH_TIMEOUT(ready.count() >= 2, 5000);
+        QVERIFY(model.item(14).value("previewUrl").toString().startsWith("file://"));
+        QVERIFY(model.item(5).value("previewUrl").toString().isEmpty());
+        ready.clear();
+        model.setFace(5, "star", "S", "");
+        model.setFace(5, "star", "S2", "");  // debounced into one render
+        QTRY_VERIFY_WITH_TIMEOUT(ready.count() >= 1, 5000);
+        QCOMPARE(ready.at(0).at(0).toInt(), 5);
+        QVERIFY(model.item(5).value("previewUrl").toString().startsWith("file://"));
+        model.clearItem(5);
+        QVERIFY(model.item(5).value("previewUrl").toString().isEmpty());
+    }
+
+private:
+    // A set whose key 0 uses images/aaaa.png, in a sets root on disk.
+    static void picturesSet(QTemporaryDir &dir)
+    {
+        QDir().mkpath(dir.filePath("root/sets/pics/images"));
+        QDir().mkpath(dir.filePath("show"));
+        write(dir.filePath("root/sets/pics/images/aaaa.png"), "picture A");
+        write(dir.filePath("root/sets/pics/images/bbbb.png"), "picture B");
+        const QJsonObject set{
+            {"settings", QJsonObject{{"name", "Pics"}}},
+            {"pages", QJsonArray{QJsonObject{
+                          {"name", "main"},
+                          {"keys", QJsonArray{QJsonObject{{"position", 0}, {"image", "images/aaaa.png"}}}}}}}};
+        write(dir.filePath("show/pics.json"), QJsonDocument(set).toJson());
+    }
+
+    static void loadDeck(DeckModel &model)
+    {
+        QSignalSpy changed(&model, &DeckModel::changed);
+        model.load("deck");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "deck", 5000);
+    }
+    static QStringList callsLogged(const QString &path)
+    {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly))
+            return {};
+        QStringList out;
+        for (const QByteArray &line : f.readAll().split('\n'))
+            if (!line.isEmpty())
+                out << QString::fromUtf8(line);
+        return out;
+    }
+
+    static QString fake()
+    {
+        const QString path = QFINDTESTDATA("fake-streamdock");
+        Q_ASSERT(!path.isEmpty());
+        return path;
+    }
+
+    static QStringList readLines(const QString &path)
+    {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts)
+                                              : QStringList();
+    }
+
+    static void write(const QString &path, const QByteArray &contents)
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(contents);
+    }
+
+private slots:
+    // --- LiveView ---
+
+    void wiringFollowsTheLiveSetWhenClean()
+    {
+        QTemporaryDir dir;
+        auto state = [&](const char *folder) {
+            writeAtomic(dir.filePath("state.json"),
+                        "{\"connected\":true,\"asleep\":false,\"set\":\"" + QByteArray(folder) + "\"}");
+        };
+        state("daily");
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false},{"folder":"travel","name":"Travel","live":false}])");
+        LiveView live(dir.path(), activeService(), 50);
+        Driver deckDriver(fake()), setsDriver(fake());
+        DeckModel deck(&deckDriver);
+        SetList sets(&setsDriver);
+        wireBerth(live, deck, sets);
+        QTRY_COMPARE_WITH_TIMEOUT(deck.folder(), QString("daily"), 5000);
+        // A set: key on the pad: the open set was live and clean, so follow.
+        state("work");
+        QTRY_COMPARE_WITH_TIMEOUT(deck.folder(), QString("work"), 5000);
+        // With unsaved edits the open set stays.
+        deck.setFace(3, "star", "Star", "");
+        state("travel");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setFolder(), QString("travel"), 5000);
+        QTest::qWait(300);
+        QCOMPARE(deck.folder(), QString("work"));
+        // A set that was not live stays open when the live set changes.
+        deck.revert();
+        deck.load("daily");
+        QTRY_COMPARE_WITH_TIMEOUT(deck.folder(), QString("daily"), 5000);
+        state("work");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setFolder(), QString("work"), 5000);
+        QTest::qWait(300);
+        QCOMPARE(deck.folder(), QString("daily"));
+    }
+
+    void wiringCommitsTypedTextBeforeFollowing()
+    {
+        QTemporaryDir dir;
+        auto state = [&](const char *folder) {
+            writeAtomic(dir.filePath("state.json"),
+                        "{\"connected\":true,\"asleep\":false,\"set\":\"" + QByteArray(folder) + "\"}");
+        };
+        state("daily");
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false}])");
+        LiveView live(dir.path(), activeService(), 50);
+        Driver deckDriver(fake()), setsDriver(fake());
+        DeckModel deck(&deckDriver);
+        SetList sets(&setsDriver);
+        wireBerth(live, deck, sets);
+        QTRY_COMPARE_WITH_TIMEOUT(deck.folder(), QString("daily"), 5000);
+        // Text typed in the inspector and not applied yet: asked for, it
+        // becomes an edit, and the open set stays.
+        int asked = 0;
+        QObject::connect(&deck, &DeckModel::commitRequested, &deck, [&] {
+            ++asked;
+            deck.setFace(3, "star", "Typed", "");
+        });
+        state("work");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setFolder(), QString("work"), 5000);
+        QTest::qWait(300);
+        QCOMPARE(asked, 1);
+        QCOMPARE(deck.folder(), QString("daily"));
+        QCOMPARE(deck.item(3).value("label").toString(), QString("Typed"));
+    }
+
+    void liveCheckedAfterFirstServiceCheck()
+    {
+        QTemporaryDir dir;
+        LiveView live(dir.path(), {{"/bin/sh", "-c", "sleep 0.3; exit 3"}, {"true"}}, 50);
+        QSignalSpy changed(&live, &LiveView::changed);
+        // Not known yet is not "not running".
+        QVERIFY(!live.checked());
+        QTRY_VERIFY_WITH_TIMEOUT(live.checked(), 3000);
+        QVERIFY(!live.serviceRunning());
+        QVERIFY(changed.count() >= 1);
+        // A program that cannot start counts as checked too.
+        LiveView missing(dir.path(), {{"/nonexistent/systemctl"}, {"true"}}, 50);
+        QTRY_VERIFY_WITH_TIMEOUT(missing.checked(), 3000);
+    }
+
+    void liveReadsState()
+    {
+        QTemporaryDir dir;
+        writeAtomic(dir.filePath("state.json"),
+                    R"({"connected":true,"asleep":false,"set":"daily","set_name":"Daily","error":null,"warning":"hot","updated":1.5})");
+        LiveView live(dir.path(), activeService(), 50);
+        QTRY_VERIFY(live.serviceRunning());
+        QVERIFY(live.connected());
+        QVERIFY(!live.asleep());
+        QCOMPARE(live.setFolder(), QString("daily"));
+        QCOMPARE(live.setName(), QString("Daily"));
+        QCOMPARE(live.error(), QString());
+        QCOMPARE(live.warning(), QString("hot"));
+    }
+
+    void liveSlotUrlTracksFiles()
+    {
+        QTemporaryDir dir;
+        LiveView live(dir.path(), activeService(), 50);
+        QVERIFY(live.slotUrl(4).isEmpty());
+        const int before = live.revision();
+        QSignalSpy spy(&live, &LiveView::changed);
+        writeAtomic(dir.filePath("slot-05.png"), "png");
+        QTRY_VERIFY(live.revision() > before);
+        QVERIFY(!live.slotUrl(4).isEmpty());
+        QVERIFY(spy.count() > 0);
+        QCOMPARE(live.slotUrl(4).path(), dir.filePath("slot-05.png"));
+        QVERIFY(live.slotUrl(3).isEmpty());
+
+        const int mid = live.revision();
+        QFile::setPermissions(dir.filePath("slot-05.png"), QFile::ReadOwner | QFile::WriteOwner);
+        QFile f(dir.filePath("slot-05.png"));
+        QVERIFY(f.open(QIODevice::Append));
+        f.write("more");
+        f.close();
+        QTRY_VERIFY(live.revision() > mid);
+
+        QFile::remove(dir.filePath("slot-05.png"));
+        QTRY_VERIFY(live.slotUrl(4).isEmpty());
+    }
+
+    void liveSlotUrlOutOfRangeIsEmpty()
+    {
+        QTemporaryDir dir;
+        for (int slot = 1; slot <= 19; ++slot)
+            writeAtomic(dir.filePath(QString("slot-%1.png").arg(slot, 2, 10, QChar('0'))), "png");
+        LiveView live(dir.path(), activeService(), 50);
+        QVERIFY(live.slotUrl(-1).isEmpty());
+        QVERIFY(live.slotUrl(18).isEmpty());
+        QVERIFY(!live.slotUrl(0).isEmpty());
+        QVERIFY(!live.slotUrl(17).isEmpty());
+        QVERIFY(live.slotUrl(0).path().endsWith("slot-01.png"));
+        QVERIFY(live.slotUrl(17).path().endsWith("slot-18.png"));
+    }
+
+    void liveMissingDirIsNotRunning()
+    {
+        QTemporaryDir dir;
+        const QString live_dir = dir.filePath("live"), marker = dir.filePath("active");
+        QVERIFY(QDir().mkpath(live_dir));
+        writeAtomic(marker, "");
+        writeAtomic(live_dir + "/state.json", R"({"connected":true,"asleep":true,"set":"daily","set_name":"Daily"})");
+        writeAtomic(live_dir + "/slot-01.png", "png");
+        LiveView live(live_dir, serviceWhileMarker(marker), 50);
+        QTRY_VERIFY(live.serviceRunning());
+        QTRY_VERIFY(live.connected());
+        QVERIFY(!live.slotUrl(0).isEmpty());
+
+        QVERIFY(QDir(live_dir).removeRecursively());
+        QVERIFY(QFile::remove(marker));
+        QTRY_VERIFY(!live.serviceRunning());
+        QVERIFY(!live.connected());
+        QTRY_VERIFY(!live.asleep());
+        QCOMPARE(live.setFolder(), QString());
+        for (int i = 0; i < PadLayout::GridCount + PadLayout::StripCount; ++i)
+            QVERIFY(live.slotUrl(i).isEmpty());
+    }
+
+    void liveInactiveServiceForcesDisconnected()
+    {
+        QTemporaryDir dir;
+        const QString marker = dir.filePath("active");
+        writeAtomic(marker, "");
+        writeAtomic(dir.filePath("state.json"), R"({"connected":true,"set":"daily","set_name":"Daily"})");
+        writeAtomic(dir.filePath("slot-01.png"), "png");
+        LiveView live(dir.path(), serviceWhileMarker(marker), 50);
+        QTRY_VERIFY(live.connected());
+
+        QVERIFY(QFile::remove(marker));
+        QTRY_VERIFY(!live.serviceRunning());
+        QVERIFY(!live.connected());
+        QCOMPARE(live.setName(), QString("Daily"));        // stale facts stay readable
+        QVERIFY(!live.slotUrl(0).isEmpty());               // slotUrl follows files
+    }
+
+    void liveFailedStartShowsStderr()
+    {
+        QTemporaryDir dir;
+        LiveView live(dir.path(), {inactiveService().isActive, {"/bin/sh", "-c", "echo nope >&2; exit 1"}}, 50);
+        QSignalSpy spy(&live, &LiveView::changed);
+        live.startService();
+        QTRY_COMPARE(live.error(), QString("nope"));
+        QVERIFY(spy.count() > 0);
+        QVERIFY(!live.serviceRunning());
+    }
+
+    void liveMissingStartProgramShowsError()
+    {
+        QTemporaryDir dir;
+        LiveView live(dir.path(), {inactiveService().isActive, {dir.filePath("no-such-systemctl"), "start"}}, 50);
+        live.startService();
+        QTRY_VERIFY(live.error().contains("no-such-systemctl"));
+    }
+
+    void liveStartRunsAndErrorClearsWhenRunning()
+    {
+        QTemporaryDir dir;
+        const QString marker = dir.filePath("started"), active = dir.filePath("active");
+        LiveView live(dir.path(), serviceWhileMarker(active, {"/bin/sh", "-c", "echo bad >&2; exit 1"}), 50);
+        live.startService();
+        QTRY_COMPARE(live.error(), QString("bad"));
+        writeAtomic(active, "");  // the service comes up
+        QTRY_VERIFY(live.serviceRunning());
+        QCOMPARE(live.error(), QString());
+
+        LiveView ok(dir.path(), {inactiveService().isActive, {"/usr/bin/touch", marker}}, 50);
+        ok.startService();
+        QTRY_VERIFY(QFile::exists(marker));
+        QCOMPARE(ok.error(), QString());
+    }
+
+    void liveDirAppearingLater()
+    {
+        QTemporaryDir dir;
+        const QString live_dir = dir.filePath("later/live");
+        LiveView live(live_dir, activeService(), 50);
+        QVERIFY(!live.connected());
+        QVERIFY(QDir().mkpath(live_dir));
+        writeAtomic(live_dir + "/state.json", R"({"connected":true,"set_name":"Late"})");
+        QTRY_COMPARE(live.setName(), QString("Late"));
+        QTRY_VERIFY(live.connected());
+    }
+
+    void liveBadStateKeepsPreviousValues()
+    {
+        QTemporaryDir dir;
+        writeAtomic(dir.filePath("state.json"), R"({"connected":true,"set_name":"Daily"})");
+        LiveView live(dir.path(), activeService(), 50);
+        QTRY_COMPARE(live.setName(), QString("Daily"));
+        writeAtomic(dir.filePath("state.json"), R"({"connected":tr)");
+        QTest::qWait(150);
+        QCOMPARE(live.setName(), QString("Daily"));
+        QVERIFY(live.connected());
+    }
+
+    void liveReplacedFileIsSeen()
+    {
+        QTemporaryDir dir;
+        writeAtomic(dir.filePath("state.json"), R"({"set_name":"One"})");
+        // A long poll proves the file watcher itself, re-armed after each replacement.
+        LiveView live(dir.path(), activeService(), 60000);
+        QCOMPARE(live.setName(), QString("One"));
+        writeAtomic(dir.filePath("state.json"), R"({"set_name":"Two"})");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setName(), QString("Two"), 3000);
+        writeAtomic(dir.filePath("state.json"), R"({"set_name":"Three"})");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setName(), QString("Three"), 3000);
+    }
+    void statusPriority()
+    {
+        QCOMPARE(statusFor(true, false, false, false, false), QString("tooOld"));
+        QCOMPARE(statusFor(false, false, true, false, true), QString("stopped"));
+        QCOMPARE(statusFor(false, true, false, false, true), QString("unplugged"));
+        QCOMPARE(statusFor(false, true, true, true, true), QString("asleep"));
+        QCOMPARE(statusFor(false, true, true, false, false), QString("notLive"));
+        QCOMPARE(statusFor(false, true, true, false, true), QString("live"));
+        StatusHelper helper;
+        QCOMPARE(helper.stateFor(false, true, true, false, true), QString("live"));
+    }
+
+    void setListFlagsTooOldService()
+    {
+        FakeEnv env;
+        env.set("FAKE_OLD", "1");
+        Driver driver(fake());
+        SetList sets(&driver);
+        QVERIFY(!sets.serviceTooOld());
+        sets.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(sets.serviceTooOld(), 5000);
+    }
+
+    void liveViewIgnoresInputAtStartup()
+    {
+        QTemporaryDir dir;
+        writeAtomic(dir.filePath("state.json"), R"({"input":{"id":"knob_cw","at":5}})");
+        LiveView live(dir.path(), activeService(), 50);
+        QSignalSpy spy(&live, &LiveView::input);
+        QTest::qWait(300);
+        QCOMPARE(spy.count(), 0);
+    }
+
+    void liveViewEmitsNewerInput()
+    {
+        QTemporaryDir dir;
+        writeAtomic(dir.filePath("state.json"), R"({"input":{"id":"knob_cw","at":5}})");
+        LiveView live(dir.path(), activeService(), 50);
+        QSignalSpy spy(&live, &LiveView::input);
+        writeAtomic(dir.filePath("state.json"), R"({"input":{"id":"circle_1","at":6.5}})");
+        QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 3000);
+        QCOMPARE(spy.at(0).at(0).toString(), QString("circle_1"));
+        writeAtomic(dir.filePath("state.json"), R"({"input":{"id":"circle_1","at":6.5},"set_name":"X"})");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setName(), QString("X"), 3000);
+        QTest::qWait(200);
+        QCOMPARE(spy.count(), 1);
+    }
+
+    void liveViewWithoutInputFieldIsQuiet()
+    {
+        QTemporaryDir dir;
+        writeAtomic(dir.filePath("state.json"), R"({"set_name":"One"})");
+        LiveView live(dir.path(), activeService(), 50);
+        QSignalSpy spy(&live, &LiveView::input);
+        writeAtomic(dir.filePath("state.json"), R"({"set_name":"Two"})");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setName(), QString("Two"), 3000);
+        QCOMPARE(spy.count(), 0);
+    }
+
+    // --- ImageImport ---
+
+    static QImage halves(int w, int h)
+    {
+        QImage img(w, h, QImage::Format_RGB32);
+        img.fill(Qt::red);
+        QPainter p(&img);
+        p.fillRect(w / 2, 0, w - w / 2, h, Qt::blue);
+        return img;
+    }
+
+    void importCropsToSquare128()
+    {
+        QTemporaryDir dir;
+        const QString src = dir.filePath("wide.png");
+        QVERIFY(halves(400, 200).save(src));
+        QDir().mkpath(dir.filePath("set"));
+        ImageImport imp;
+        // right half: x 0.5..1, full height -> 200x200 square in the blue half
+        const QString rel = imp.import(src, QRectF(0.5, 0, 0.5, 1), dir.filePath("set"));
+        QVERIFY2(!rel.isEmpty(), qPrintable(imp.lastError()));
+        QVERIFY(rel.startsWith("images/") && rel.endsWith(".png"));
+        QCOMPARE(rel.size(), 7 + 16 + 4);
+        QImage out(dir.filePath("set/" + rel));
+        QCOMPARE(out.size(), QSize(PadLayout::KeyPx, PadLayout::KeyPx));
+        QCOMPARE(out.pixelColor(64, 64), QColor(Qt::blue));
+        // an empty rect means the largest centered square: red | blue split
+        const QString mid = imp.import(src, QRectF(), dir.filePath("set"));
+        QImage m(dir.filePath("set/" + mid));
+        QCOMPARE(m.pixelColor(10, 64), QColor(Qt::red));
+        QCOMPARE(m.pixelColor(118, 64), QColor(Qt::blue));
+    }
+
+    void importClampsCropOutsideImage()
+    {
+        QTemporaryDir dir;
+        const QString src = dir.filePath("wide.png");
+        QVERIFY(halves(400, 200).save(src));
+        ImageImport imp;
+        // a 0.5 x 1 rect hanging off the right edge: shifted back inside -> right 200x200
+        const QString rel = imp.import(src, QRectF(0.8, -0.2, 0.5, 1.4), dir.path());
+        QVERIFY2(!rel.isEmpty(), qPrintable(imp.lastError()));
+        QImage out(dir.filePath(rel));
+        QCOMPARE(out.size(), QSize(128, 128));
+        QCOMPARE(out.pixelColor(4, 64), QColor(Qt::blue));
+        QCOMPARE(out.pixelColor(124, 124), QColor(Qt::blue));
+    }
+
+    void importFlattensTransparency()
+    {
+        QTemporaryDir dir;
+        QImage img(64, 64, QImage::Format_ARGB32);
+        img.fill(Qt::transparent);
+        const QString src = dir.filePath("clear.png");
+        QVERIFY(img.save(src));
+        ImageImport imp;
+        const QString rel = imp.import(src, QRectF(), dir.path());
+        QVERIFY2(!rel.isEmpty(), qPrintable(imp.lastError()));
+        const QImage out(dir.filePath(rel));
+        const QColor c = out.pixelColor(0, 0);
+        QCOMPARE(c.alpha(), 255);
+        QCOMPARE(c.rgb(), QColor(Qt::black).rgb());
+    }
+
+    void importSameImageSameName()
+    {
+        QTemporaryDir dir;
+        const QString src = dir.filePath("a.png");
+        QVERIFY(halves(300, 300).save(src));
+        ImageImport imp;
+        const QString a = imp.import(src, QRectF(), dir.path());
+        const QString b = imp.import(src, QRectF(), dir.path());
+        QVERIFY(!a.isEmpty());
+        QCOMPARE(a, b);
+        QCOMPARE(QDir(dir.filePath("images")).entryList(QDir::Files).size(), 1);
+        QVERIFY(QDir(dir.filePath("images")).entryList({"*.tmp", "*.new"}, QDir::Files).isEmpty());
+    }
+
+    void importUnreadableFails()
+    {
+        QTemporaryDir dir;
+        const QString src = dir.filePath("notes.txt");
+        write(src, "not a picture");
+        ImageImport imp;
+        QVERIFY(imp.import(src, QRectF(), dir.path()).isEmpty());
+        QVERIFY(imp.lastError().contains("notes.txt"));
+        QVERIFY(!QDir(dir.filePath("images")).exists());
+        QVERIFY(!imageSizeValid(imp.imageSize(src)));
+    }
+
+    void importRefusesMissingSetFolder()
+    {
+        QTemporaryDir dir;
+        const QString src = dir.filePath("a.png");
+        QVERIFY(halves(64, 64).save(src));
+        ImageImport imp;
+        QVERIFY(imp.import(src, QRectF(), "").isEmpty());
+        QVERIFY(!imp.lastError().isEmpty());
+        QVERIFY(imp.import(src, QRectF(), dir.filePath("nope")).isEmpty());
+        QVERIFY(!QDir(dir.filePath("nope")).exists());
+    }
+
+    void importLeavesSourceUntouched()
+    {
+        QTemporaryDir dir;
+        const QString src = dir.filePath("a.png");
+        QVERIFY(halves(300, 200).save(src));
+        QFile f(src);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray before = f.readAll();
+        f.close();
+        ImageImport imp;
+        QVERIFY(!imp.import(src, QRectF(), dir.path()).isEmpty());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), before);
+    }
+
+    void importAppliesExifRotation()
+    {
+        QTemporaryDir dir;
+        const QString src = dir.filePath("rot.jpg");
+        // stored 300x100; the Rotate90 tag displays it as 100x300
+        QImageWriter w(src, "jpg");
+        w.setTransformation(QImageIOHandler::TransformationRotate90);
+        w.setQuality(100);
+        if (!w.write(halves(300, 100)))
+            QSKIP("this Qt build cannot write EXIF orientation");
+        ImageImport imp;
+        QCOMPARE(imp.imageSize(src), QSizeF(100, 300));
+    }
+
+    // Four coloured quadrants, so any crop or turn shows in the colours.
+    static QImage quadrants(int w, int h)
+    {
+        QImage img(w, h, QImage::Format_RGB32);
+        QPainter p(&img);
+        p.fillRect(0, 0, w / 2, h / 2, Qt::red);
+        p.fillRect(w / 2, 0, w - w / 2, h / 2, Qt::green);
+        p.fillRect(0, h / 2, w / 2, h - h / 2, Qt::blue);
+        p.fillRect(w / 2, h / 2, w - w / 2, h - h / 2, Qt::yellow);
+        return img;
+    }
+
+    static bool near(const QColor &a, const QColor &b)
+    {
+        return qAbs(a.red() - b.red()) < 40 && qAbs(a.green() - b.green()) < 40 && qAbs(a.blue() - b.blue()) < 40;
+    }
+
+    void importReadsOnlyWhatTheCropNeeds()
+    {
+        // Below the reader's allocation limit for the crop, far above it for
+        // the whole picture: only a reader that clips and scales gets it.
+        // JPEG is the format that can (and the one big photos come in); PNG
+        // is always read whole, see importLiftsTheReaderLimit.
+        const int before = QImageReader::allocationLimit();
+        QImageReader::setAllocationLimit(16);
+        auto restore = qScopeGuard([before] { QImageReader::setAllocationLimit(before); });
+        QTemporaryDir dir;
+        const QImage big = quadrants(4000, 2000);
+        for (const char *format : {"jpg"}) {
+            const QString src = dir.filePath(QString("big.") + format);
+            QVERIFY(big.save(src, format, 95));
+            ImageImport imp;
+            // A 1000 px square in the red quadrant.
+            const QString small = imp.import(src, QRectF(0, 0, 0.25, 0.5), dir.path());
+            QVERIFY2(!small.isEmpty(), qPrintable(format + QString(": ") + imp.lastError()));
+            QImage out(dir.filePath(small));
+            QCOMPARE(out.size(), QSize(128, 128));
+            QVERIFY(near(out.pixelColor(64, 64), Qt::red));
+            // The whole height (2000 px) across the middle: read scaled down.
+            const QString wide = imp.import(src, QRectF(0.25, 0, 0.5, 1), dir.path());
+            QVERIFY2(!wide.isEmpty(), qPrintable(format + QString(": ") + imp.lastError()));
+            out = QImage(dir.filePath(wide));
+            QCOMPARE(out.size(), QSize(128, 128));
+            QVERIFY(near(out.pixelColor(10, 10), Qt::red));
+            QVERIFY(near(out.pixelColor(118, 10), Qt::green));
+            QVERIFY(near(out.pixelColor(10, 118), Qt::blue));
+            QVERIFY(near(out.pixelColor(118, 118), Qt::yellow));
+        }
+    }
+
+    void importLiftsTheReaderLimit()
+    {
+        const int before = QImageReader::allocationLimit();
+        auto restore = qScopeGuard([before] { QImageReader::setAllocationLimit(before); });
+        ImageImport::liftReaderLimit();
+        // Qt's default of 256 MB stops at about 64 megapixels.
+        QCOMPARE(QImageReader::allocationLimit(), 1024);
+    }
+
+    void importCropsTurnedPicturesAsShown()
+    {
+        // Every EXIF orientation: the crop is taken from the picture as it is
+        // shown, the same as reading it whole and cropping that.
+        QTemporaryDir dir;
+        const QImage stored = quadrants(300, 200);
+        int n = 0;
+        for (int t = 0; t < 8; ++t) {
+            const QString src = dir.filePath(QString("o%1.jpg").arg(t));
+            QImageWriter w(src, "jpg");
+            w.setTransformation(QImageIOHandler::Transformations(t));
+            w.setQuality(100);
+            if (!w.write(stored))
+                QSKIP("this Qt build cannot write EXIF orientation");
+            QImageReader shownReader(src);
+            shownReader.setAutoTransform(true);
+            const QImage shown = shownReader.read();
+            QVERIFY(!shown.isNull());
+            ImageImport imp;
+            // The top-left square of the shown picture, a bit in from the edges.
+            const double side = qMin(shown.width(), shown.height()) / 2.0;
+            const QString rel = imp.import(src, QRectF(0, 0, side / shown.width(), side / shown.height()),
+                                           dir.path());
+            QVERIFY2(!rel.isEmpty(), qPrintable(imp.lastError()));
+            const QImage out(dir.filePath(rel));
+            const QColor expected = shown.pixelColor(int(side / 2), int(side / 2));
+            QVERIFY2(near(out.pixelColor(64, 64), expected),
+                     qPrintable(QString("orientation %1: got %2, shown %3").arg(t)
+                                    .arg(out.pixelColor(64, 64).name(), expected.name())));
+            ++n;
+        }
+        QCOMPARE(n, 8);
+    }
+
+    void iconCatalogListsNames()
+    {
+        FakeEnv env;
+        QTemporaryDir dir, cache;
+        QImage image(8, 8, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(dir.filePath("img.png")));
+        env.set("FAKE_ICONS", "play\nlock");
+        env.set("FAKE_RENDER_IMAGE", dir.filePath("img.png").toUtf8());
+        Driver driver(fake());
+        IconCatalog catalog(&driver, cache.path());
+        QSignalSpy changed(&catalog, &IconCatalog::changed), ready(&catalog, &IconCatalog::previewReady);
+        QVERIFY(catalog.names().isEmpty());
+        catalog.load();
+        QVERIFY(changed.wait(5000));
+        QCOMPARE(catalog.names(), (QStringList{"lock", "play"}));
+        QVERIFY(catalog.previewUrl("nope").isEmpty());
+        // Let the renders it started finish before the catalog goes away.
+        QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 2, 5000);
+    }
+
+    void iconCatalogRendersMissingOnce()
+    {
+        FakeEnv env;
+        QTemporaryDir dir, cache;
+        QImage image(8, 8, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(dir.filePath("img.png")));
+        env.set("FAKE_ICONS", "play\nlock");
+        env.set("FAKE_RENDER_IMAGE", dir.filePath("img.png").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        {
+            Driver driver(fake());
+            IconCatalog catalog(&driver, cache.path());
+            QSignalSpy ready(&catalog, &IconCatalog::previewReady);
+            catalog.load();
+            QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 2, 5000);
+            QStringList got{ready.at(0).at(0).toString(), ready.at(1).at(0).toString()};
+            got.sort();
+            QCOMPARE(got, (QStringList{"lock", "play"}));
+            QVERIFY(QFile::exists(cache.filePath("play.png")));
+            QVERIFY(QFile::exists(cache.filePath("lock.png")));
+            QCOMPARE(catalog.previewUrl("play"), QUrl::fromLocalFile(cache.filePath("play.png")));
+        }
+        auto renderCalls = [&] {
+            int n = 0;
+            for (const QString &line : readLines(dir.filePath("log")))
+                n += line.startsWith("render-key ");
+            return n;
+        };
+        QCOMPARE(renderCalls(), 2);
+        // A second catalog over the same cache lists again but renders nothing,
+        // and already knows where the previews are.
+        Driver driver(fake());
+        IconCatalog again(&driver, cache.path());
+        QSignalSpy changed(&again, &IconCatalog::changed);
+        again.load();
+        QVERIFY(changed.wait(5000));
+        QTest::qWait(300);
+        QCOMPARE(renderCalls(), 2);
+        QVERIFY(!again.previewUrl("lock").isEmpty());
+    }
+
+    void iconCatalogReportsFailure()
+    {
+        FakeEnv env;
+        env.set("FAKE_ICONS_FAIL", "1");
+        QTemporaryDir cache;
+        Driver driver(fake());
+        IconCatalog catalog(&driver, cache.path());
+        QSignalSpy failed(&catalog, &IconCatalog::failed);
+        catalog.load();
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.at(0).at(0).toString(), QString("icons unavailable"));
+        QVERIFY(catalog.names().isEmpty());
+    }
+
+    void iconCatalogSaysTooOld()
+    {
+        // A streamdock that predates `icons` answers with a usage error: the
+        // window says it is too old, as for every other call.
+        FakeEnv env;
+        env.set("FAKE_OLD", "1");
+        QTemporaryDir cache;
+        Driver driver(fake());
+        IconCatalog catalog(&driver, cache.path());
+        QSignalSpy failed(&catalog, &IconCatalog::failed);
+        catalog.load();
+        QVERIFY(failed.wait(5000));
+        QVERIFY(Driver::isTooOld(failed.at(0).at(0).toString()));
+    }
+};
+
+QTEST_MAIN(BerthTests)
+#include "berth_tests.moc"

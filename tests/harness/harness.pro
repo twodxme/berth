@@ -1,0 +1,14 @@
+QT += core gui qml quick quickcontrols2 dbus testlib
+CONFIG += c++17 release
+TARGET = harness
+TEMPLATE = app
+SRC = $$PWD/../../src
+INCLUDEPATH += $$SRC
+HEADERS += $$SRC/actionlibrary.h $$SRC/deckmodel.h $$SRC/driver.h $$SRC/iconcatalog.h $$SRC/imageimport.h \
+           $$SRC/liveview.h $$SRC/setlist.h $$SRC/filepicker.h $$SRC/status.h $$SRC/theme.h $$SRC/translator.h \
+           $$SRC/wiring.h
+SOURCES += harness.cpp $$SRC/actionlibrary.cpp $$SRC/deckmodel.cpp $$SRC/driver.cpp $$SRC/iconcatalog.cpp \
+           $$SRC/imageimport.cpp $$SRC/liveview.cpp $$SRC/setlist.cpp $$SRC/padlayout.cpp $$SRC/status.cpp \
+           $$SRC/theme.cpp $$SRC/translator.cpp
+RESOURCES += $$SRC/resources.qrc
+DEFINES += HARNESS_DIR=\\\"$$PWD\\\"

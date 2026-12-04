@@ -1,0 +1,383 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Edits one screen, left to right: a large preview of its face; its face, as
+// an icon, title and colour or as a picture; and, for a key, what a press
+// does. A strip cell (a control's label picture) has no action of its own:
+// `showAction` is off and Done goes back to the control.
+Item {
+    id: inspector
+
+    property int unit: 8
+    // A screen: a key (0-14) or a strip cell (15-17).
+    property int index: -1
+    property bool showAction: true
+    // The name over the Clear button.
+    property string name: qsTr("Key %1").arg(index + 1)
+    // The open set is not live: the preview shows its own render.
+    property bool previewsOnly: false
+
+    signal chooseImage(int index)
+    signal pictureDropped(int index, string path)
+    // Change… on the action: the library takes the keyboard.
+    signal changeRequested()
+    // Done, in a strip cell's editor.
+    signal done()
+
+    readonly property bool editable: deck.folder !== ""
+    property var info: deck.item(index)
+    // "face" (icon and label) or "image" (a picture).
+    property string faceMode: "face"
+
+    // Text typed and not applied yet; it applies when the field is left, or
+    // through commit().
+    readonly property bool uncommitted: editable && (titleField.activeFocus && titleField.text.trim() !== info.label
+                                                     || chip.uncommitted)
+
+    // The title the field last loaded. Another item, or `force` (revert),
+    // always puts the saved one back.
+    property string loadedLabel: ""
+    function reload(selectionChanged, force) {
+        info = deck.item(index)
+        if (selectionChanged || info.kind !== "empty")
+            faceMode = info.kind === "image" ? "image" : "face"
+        // A title being typed stays unless the label itself changed meanwhile
+        // (a dropped action names the key): then the drop wins.
+        if (selectionChanged || force || !titleField.activeFocus || info.label !== loadedLabel)
+            titleField.text = info.label
+        loadedLabel = info.label
+        chip.reload(selectionChanged || force)
+    }
+    function commit() {
+        if (!editable)
+            return
+        if (titleField.activeFocus)
+            applyFace(info.icon, info.color)
+        chip.commit()
+    }
+    // The face with `icon` and `color` and the typed title. Leaving the title
+    // unchanged must not turn a picture into a face.
+    function applyFace(icon, color) {
+        // A command typed and not applied yet goes in first.
+        chip.commit()
+        const label = titleField.text.trim()
+        if (!editable || (icon === info.icon && label === info.label && color === info.color))
+            return
+        deck.setFace(index, icon, label, color)
+    }
+    function focusFirst() {
+        if (faceMode === "face")
+            titleField.forceActiveFocus()
+        else
+            chooseButton.forceActiveFocus()
+    }
+    function focusCommand() {
+        if (showAction)
+            chip.focusCommand()
+    }
+
+    onIndexChanged: reload(true)
+    Component.onCompleted: reload(true)
+    Connections {
+        target: deck
+        function onItemChanged(changed) {
+            if (changed === inspector.index)
+                inspector.reload(false)
+        }
+    }
+
+    // Two choices side by side; the chosen one sits on a raised pill that
+    // slides between them.
+    component Segmented: Item {
+        id: segmented
+        property var labels: []
+        property int current: 0
+        signal chosen(int choice)
+        implicitHeight: inspector.unit * 3
+        implicitWidth: buttons.implicitWidth + 4
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Math.min(4, theme.radius) + 2
+            color: Qt.rgba(1, 1, 1, 0.06)
+        }
+        Rectangle {
+            readonly property Item under: buttons.children[segmented.current] || null
+            x: 2 + (under ? under.x : 0)
+            y: 2
+            width: under ? under.width : 0
+            height: parent.height - 4
+            radius: Math.min(4, theme.radius)
+            color: "#3a3a40"
+            border.width: 1
+            border.color: Qt.rgba(1, 1, 1, 0.06)
+            Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        }
+        Row {
+            id: buttons
+            x: 2
+            y: 2
+            height: parent.height - 4
+            Repeater {
+                model: segmented.labels
+                AbstractButton {
+                    id: segment
+                    required property string modelData
+                    required property int index
+                    text: modelData
+                    height: buttons.height
+                    leftPadding: inspector.unit * 1.5
+                    rightPadding: inspector.unit * 1.5
+                    focusPolicy: Qt.TabFocus
+                    checkable: false
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: modelData
+                    Accessible.checked: segmented.current === index
+                    onClicked: segmented.chosen(index)
+                    contentItem: Text {
+                        text: segment.text
+                        color: segmented.current === segment.index ? "#f2f2f5" : segment.hovered ? "#d0d0d6" : "#8e8e93"
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                        verticalAlignment: Text.AlignVCenter
+                        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                    }
+                    background: Rectangle {
+                        radius: Math.min(4, theme.radius)
+                        color: "transparent"
+                        border.width: segment.visualFocus ? 1 : 0
+                        border.color: theme.accent
+                    }
+                }
+            }
+        }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.margins: inspector.unit * 2
+        spacing: inspector.unit * 2
+        enabled: inspector.editable
+
+        // The face as the pad will show it, and Clear.
+        ColumnLayout {
+            Layout.alignment: Qt.AlignTop
+            Layout.preferredWidth: inspector.unit * 9
+            Layout.fillWidth: false
+            Layout.fillHeight: true
+            spacing: inspector.unit
+
+            Rectangle {
+                id: preview
+                objectName: "inspectorPreview"
+                Layout.preferredWidth: inspector.unit * 9
+                Layout.preferredHeight: inspector.unit * 9
+                radius: Math.min(theme.radius, 8) + 4
+                color: "#0b0b0d"
+                border.width: 1
+                border.color: Qt.rgba(1, 1, 1, 0.10)
+
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                    sourceSize: Qt.size(128, 128)
+                    source: inspector.info.edited || inspector.previewsOnly ? inspector.info.previewUrl
+                          : (live.revision, live.serviceRunning ? live.slotUrl(inspector.index) : "")
+                }
+                // Edited, not saved yet.
+                Rectangle {
+                    visible: inspector.info.edited
+                    width: 12
+                    height: 12
+                    radius: 6
+                    x: parent.width - 8
+                    y: -4
+                    color: "#ff9f0a"
+                    border.width: 2
+                    border.color: "#1b1b1e"
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: inspector.name
+                color: "#f2f2f5"
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+            InspectorButton {
+                objectName: "clearItem"
+                unit: inspector.unit
+                flat: true
+                leftPadding: 0
+                rightPadding: inspector.unit
+                text: inspector.showAction ? qsTr("Clear key") : qsTr("Clear")
+                enabled: inspector.info.kind !== "empty" || inspector.showAction && inspector.info.action !== "none"
+                onClicked: deck.clearItem(inspector.index)
+            }
+        }
+
+        // The face: icon and label, or picture.
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumWidth: inspector.unit * 36
+            spacing: inspector.unit
+
+            Segmented {
+                id: faceSwitch
+                objectName: "faceSwitch"
+                labels: [qsTr("Icon & label"), qsTr("Picture")]
+                current: inspector.faceMode === "image" ? 1 : 0
+                onChosen: (choice) => inspector.faceMode = choice === 1 ? "image" : "face"
+            }
+
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+                RowLayout {
+                    anchors.fill: parent
+                    visible: inspector.faceMode === "face"
+                    spacing: inspector.unit * 2
+
+                    IconGrid {
+                        id: iconGrid
+                        unit: inspector.unit
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumWidth: inspector.unit * 12
+                        current: inspector.info.icon
+                        tint: inspector.info.color
+                        onPicked: (name, toggle) => inspector.applyFace(
+                                      toggle && name === inspector.info.icon ? "" : name, inspector.info.color)
+                    }
+                    ColumnLayout {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.preferredWidth: swatches.implicitWidth
+                        Layout.fillWidth: false
+                        spacing: inspector.unit
+                        InspectorField {
+                            id: titleField
+                            objectName: "titleField"
+                            unit: inspector.unit
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Title")
+                            onEditingFinished: inspector.applyFace(inspector.info.icon, inspector.info.color)
+                        }
+                        ColorSwatches {
+                            id: swatches
+                            unit: inspector.unit
+                            current: inspector.info.color
+                            onPicked: (name) => inspector.applyFace(inspector.info.icon, name)
+                        }
+                    }
+                }
+
+                // A picture: the drop zone, with Choose… in it.
+                Rectangle {
+                    id: dropZone
+                    objectName: "pictureDropZone"
+                    anchors.fill: parent
+                    visible: inspector.faceMode === "image"
+                    radius: Math.min(4, theme.radius) + 2
+                    color: pictureDrop.containsDrag ? Qt.alpha(theme.accent, 0.12) : Qt.rgba(1, 1, 1, 0.03)
+                    border.width: 1
+                    border.color: pictureDrop.containsDrag ? theme.accent : Qt.rgba(1, 1, 1, 0.14)
+                    Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+
+                    Column {
+                        anchors.centerIn: parent
+                        width: parent.width - inspector.unit * 4
+                        spacing: inspector.unit
+
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            spacing: inspector.unit
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Drop a picture here, or")
+                                color: "#c7c7cc"
+                                font.pixelSize: 13
+                            }
+                            InspectorButton {
+                                id: chooseButton
+                                objectName: "choosePicture"
+                                unit: inspector.unit
+                                primary: true
+                                text: qsTr("Choose…")
+                                onClicked: inspector.chooseImage(inspector.index)
+                            }
+                        }
+                        Text {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                            text: qsTr("Ctrl+O chooses one too. You pick the square to keep.")
+                            color: "#8e8e93"
+                            font.pixelSize: 11
+                        }
+                    }
+
+                    DropArea {
+                        id: pictureDrop
+                        anchors.fill: parent
+                        keys: ["text/uri-list"]
+                        function path(drag) {
+                            return drag.hasUrls && drag.urls.length > 0 ? images.localPicturePath(drag.urls[0]) : ""
+                        }
+                        onEntered: (drag) => drag.accepted = inspector.editable && path(drag) !== ""
+                        onDropped: (drop) => {
+                            const file = path(drop)
+                            if (!file)
+                                return
+                            drop.accept(Qt.CopyAction)
+                            inspector.pictureDropped(inspector.index, file)
+                        }
+                    }
+                }
+            }
+        }
+
+        // What a press does.
+        ColumnLayout {
+            visible: inspector.showAction
+            Layout.alignment: Qt.AlignTop
+            // Narrower in a small window, so the icons keep some room.
+            Layout.preferredWidth: Math.max(inspector.unit * 22, Math.min(inspector.unit * 30, inspector.width * 0.26))
+            Layout.fillWidth: false
+            spacing: inspector.unit
+
+            Text {
+                Layout.preferredHeight: inspector.unit * 3
+                verticalAlignment: Text.AlignVCenter
+                text: qsTr("When pressed")
+                color: "#8e8e93"
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+                font.capitalization: Font.AllUppercase
+                font.letterSpacing: 0.6
+            }
+            ActionChip {
+                id: chip
+                unit: inspector.unit
+                Layout.fillWidth: true
+                index: inspector.showAction ? inspector.index : -1
+                onChangeRequested: inspector.changeRequested()
+            }
+        }
+
+        // A strip cell: back to its control.
+        InspectorButton {
+            visible: !inspector.showAction
+            Layout.alignment: Qt.AlignTop
+            unit: inspector.unit
+            text: qsTr("Done")
+            onClicked: inspector.done()
+        }
+    }
+}

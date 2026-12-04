@@ -1,0 +1,107 @@
+// Berth edits what a Stream Dock N1 macro pad shows.
+
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickStyle>
+#include <QUrl>
+
+#include "actionlibrary.h"
+#include "cli.h"
+#include "deckmodel.h"
+#include "driver.h"
+#include "iconcatalog.h"
+#include "imageimport.h"
+#include "liveview.h"
+#include "portalfilepicker.h"
+#include "setlist.h"
+#include "status.h"
+#include "theme.h"
+#include "translator.h"
+#include "wiring.h"
+
+int main(int argc, char *argv[]) {
+    // The commands need no display: pick the offscreen platform before any
+    // application object exists, so they also work over ssh or in a script.
+    // A plain QCoreApplication is enough, since they never draw anything.
+    if (argc > 1 && isCliCommand(QString::fromLocal8Bit(argv[1]))) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        QCoreApplication cli(argc, argv);
+        QCoreApplication::setApplicationName("berth");
+        QStringList args = QCoreApplication::arguments();
+        args.removeFirst();
+        QTextStream out(stdout), err(stderr);
+        const int code = runCli(args, out, err);
+        out.flush();
+        err.flush();
+        return code;
+    }
+
+    // Anything else but `open` is a mistake, caught before a window appears.
+    if (argc > 1 && QString::fromLocal8Bit(argv[1]) != "open") {
+        QTextStream out(stdout), err(stderr);
+        return runCli({QString::fromLocal8Bit(argv[1])}, out, err);
+    }
+
+    QGuiApplication app(argc, argv);
+    app.setApplicationName("berth");
+    app.setApplicationVersion("0.1.0");
+
+    // Matches the window to berth.desktop, so the compositor (Wayland app_id)
+    // and the launcher pick up the installed icon.
+    app.setDesktopFileName("berth");
+    app.setWindowIcon(QIcon::fromTheme("berth"));
+
+    QQuickStyle::setStyle("Material");
+
+    // Installed before anything is translated, and every qsTr() binding is
+    // re-evaluated when the Omarchy language changes.
+    Translator translator;
+    app.installTranslator(&translator);
+
+    Theme theme;
+    StatusHelper statusHelper;
+
+    // Overrides for trying the window against a fake CLI and a scratch live
+    // folder; unset, everything uses the real service's defaults.
+    const QString program = qEnvironmentVariable("BERTH_STREAMDOCK", "streamdock");
+    const QString setsRoot = qEnvironmentVariable("BERTH_SETS_ROOT");
+    const QString liveDir = qEnvironmentVariable("BERTH_LIVE_DIR");
+
+    // One Driver each: replies carry no request id, so a shared one would let
+    // the list and the editor misread each other's answers.
+    Driver deckDriver(program, setsRoot), setsDriver(program, setsRoot);
+    Driver iconDriver(program, setsRoot);
+    DeckModel deck(&deckDriver);
+    deck.setSetsRoot(setsRoot);
+    SetList sets(&setsDriver);
+    ActionLibrary library(&sets);
+    IconCatalog icons(&iconDriver);
+    LiveView live(liveDir);
+    ImageImport::liftReaderLimit();
+    ImageImport images;
+    PortalFilePicker picker;
+    wireBerth(live, deck, sets);
+
+    QQmlApplicationEngine engine;
+    QObject::connect(&translator, &Translator::changed, &library, &ActionLibrary::retranslate);
+    QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+    QQmlContext *context = engine.rootContext();
+    context->setContextProperty("translator", &translator);
+    context->setContextProperty("theme", &theme);
+    context->setContextProperty("statusHelper", &statusHelper);
+    context->setContextProperty("live", &live);
+    context->setContextProperty("deck", &deck);
+    context->setContextProperty("sets", &sets);
+    context->setContextProperty("library", &library);
+    context->setContextProperty("icons", &icons);
+    context->setContextProperty("images", &images);
+    context->setContextProperty("picker", &picker);
+    engine.load(QUrl("qrc:/Main.qml"));
+    if (engine.rootObjects().isEmpty())
+        return 1;
+
+    return app.exec();
+}

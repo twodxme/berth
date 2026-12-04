@@ -1,0 +1,115 @@
+import QtQuick
+
+// The bottom inspector: one quiet line with nothing selected, the key editor
+// for a key, or the control editor for a control and its strip cell. The
+// three cross-fade.
+Item {
+    id: inspector
+
+    property int unit: 8
+    // The open set is not live: previews show its own renders.
+    property bool previewsOnly: false
+
+    signal chooseImage(int index)
+    signal pictureDropped(int index, string path)
+    // Change… on an action: the library search takes the keyboard.
+    signal changeRequested()
+
+    readonly property int index: deck.selected
+    readonly property bool isScreen: index >= 0 && index < deck.gridCount + deck.stripCount
+    readonly property bool isControl: index >= deck.controlBase && index < deck.controlBase + deck.controlCount
+    // Where the library's Enter puts an action: the selected key, or the
+    // control row that has (or last had) the keyboard.
+    readonly property int targetIndex: isControl ? controlEditor.targetIndex : index
+    // The screen a chosen picture goes on: the key, or the control's strip cell.
+    readonly property int pictureIndex: isControl ? controlEditor.strip : index
+
+    // Text typed in a field and not applied yet.
+    readonly property bool uncommitted: isScreen ? keyEditor.uncommitted : isControl && controlEditor.uncommitted
+
+    // Applies what is typed in the focused field, as leaving it would. Save,
+    // Ctrl+S, the unsaved-edits question and closing call this first.
+    function commit() {
+        if (isScreen)
+            keyEditor.commit()
+        else if (isControl)
+            controlEditor.commit()
+    }
+    // `force` puts back fields being typed in too (revert).
+    function reload(selectionChanged, force) {
+        keyEditor.reload(selectionChanged, force)
+        controlEditor.reload(selectionChanged, force)
+    }
+    // Enter on the pad: the keyboard comes here.
+    function focusFirst() {
+        if (isScreen)
+            keyEditor.focusFirst()
+        else if (isControl)
+            controlEditor.focusFirst()
+    }
+    // A "Run a command" action was applied: its command is to be typed.
+    function focusCommand() {
+        if (isScreen)
+            keyEditor.focusCommand()
+        else if (isControl)
+            controlEditor.focusCommand()
+    }
+
+    // The last key and control shown, kept while their editor fades out.
+    // Worked out from the index itself: isScreen may not have caught up yet.
+    property int lastKey: -1
+    property int lastControl: -1
+    onIndexChanged: remember()
+    Component.onCompleted: remember()
+    function remember() {
+        const at = deck.selected
+        if (at >= 0 && at < deck.gridCount + deck.stripCount)
+            lastKey = at
+        else if (at >= deck.controlBase && at < deck.controlBase + deck.controlCount)
+            lastControl = at
+    }
+
+    Text {
+        objectName: "inspectorEmpty"
+        anchors.centerIn: parent
+        width: parent.width - inspector.unit * 6
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        color: "#8e8e93"
+        font.pixelSize: 13
+        text: qsTr("Click a key or control to edit it. Drag an action from the right onto any key.")
+        opacity: inspector.isScreen || inspector.isControl ? 0 : 1
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+    }
+
+    KeyInspector {
+        id: keyEditor
+        objectName: "keyInspector"
+        anchors.fill: parent
+        unit: inspector.unit
+        index: inspector.lastKey
+        previewsOnly: inspector.previewsOnly
+        opacity: inspector.isScreen ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        onChooseImage: (index) => inspector.chooseImage(index)
+        onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
+        onChangeRequested: inspector.changeRequested()
+    }
+
+    ControlInspector {
+        id: controlEditor
+        objectName: "controlInspector"
+        anchors.fill: parent
+        unit: inspector.unit
+        control: inspector.lastControl
+        previewsOnly: inspector.previewsOnly
+        opacity: inspector.isControl ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        onChooseImage: (index) => inspector.chooseImage(index)
+        onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
+        onChangeRequested: inspector.changeRequested()
+    }
+}
