@@ -330,7 +330,8 @@ ERR
     # FAKE_RENDER_IMAGE (if set) is copied to the --out path, so a window
     # harness gets a real preview picture; a key with --icon-image gets that
     # picture instead, so an app's icon shows on its key, and a key with
-    # --live KIND gets $FAKE_LIVE_DIR/KIND.png (if there), its sample face.
+    # --live KIND gets $FAKE_LIVE_DIR/KIND.png (if there), its sample face;
+    # a timer whose key JSON has timer_seconds N gets timer-N.png first.
     icon_image=
     live=
     prev=
@@ -340,7 +341,10 @@ ERR
         prev=$arg
     done
     if [ -n "${FAKE_RENDER_IMAGE:-}" ] && [ "$4" = --out ]; then
-        if [ -n "$live" ] && [ -r "${FAKE_LIVE_DIR:-}/$live.png" ]; then
+        seconds=$(printf '%s' "$3" | sed -n 's/.*"timer_seconds":\([0-9]*\).*/\1/p')
+        if [ "$live" = timer ] && [ -n "$seconds" ] && [ -r "${FAKE_LIVE_DIR:-}/timer-$seconds.png" ]; then
+            cp "$FAKE_LIVE_DIR/timer-$seconds.png" "$5"
+        elif [ -n "$live" ] && [ -r "${FAKE_LIVE_DIR:-}/$live.png" ]; then
             cp "$FAKE_LIVE_DIR/$live.png" "$5"
         elif [ -n "$icon_image" ] && [ -r "$icon_image" ]; then
             cp "$icon_image" "$5"

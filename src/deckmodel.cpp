@@ -28,9 +28,17 @@ const QString SetPrefix = QStringLiteral("set:");
 const QString FolderPrefix = QStringLiteral("folder:");
 // What a key shows, then everything it shows and does (emptied by a clear).
 const char *const FaceFields[] = {"image", "icon", "icon_image", "live", "label", "color"};
-const char *const Contents[] = {"image", "icon", "icon_image", "live", "label", "color", "command", "action"};
-// The live screens the service draws (a set entry's `live`).
+const char *const Contents[] = {"image", "icon",    "icon_image", "live",
+                                "label", "color",   "command",    "action", "timer_seconds"};
+// The live screens every service that draws live screens draws (a set
+// entry's `live`); "timer" and "agents" need their feature listed.
 const QStringList LiveKinds{"volume", "media", "clock", "system"};
+// A timer's length (`timer_seconds`): the service's default and range.
+constexpr int DefaultTimerSeconds = 1500;
+constexpr int MinTimerSeconds = 60;
+constexpr int MaxTimerSeconds = 24 * 60 * 60;
+// The press an agents key gets when it does nothing else.
+const QString AgentsNext = QStringLiteral("agents:next");
 
 bool isScreen(int index) { return index >= 0 && index < ScreenCount; }
 bool isControl(int index) { return index >= ControlBase && index < ControlBase + ControlCount; }
@@ -542,7 +550,7 @@ QVariantMap DeckModel::item(int index) const
     QVariantMap result{{"kind", "empty"}, {"image", QString()}, {"icon", QString()}, {"iconImage", QString()},
                        {"iconImageUrl", QString()}, {"live", QString()}, {"label", QString()},
                        {"color", QString()}, {"action", "none"}, {"command", QString()}, {"target", QString()},
-                       {"other", QString()}, {"edited", false}, {"previewUrl", QString()}};
+                       {"other", QString()}, {"timerSeconds", 0}, {"edited", false}, {"previewUrl", QString()}};
     if (!isScreen(index) && !isControl(index))
         return result;
 
@@ -561,6 +569,10 @@ QVariantMap DeckModel::item(int index) const
     result["icon"] = icon;
     result["iconImage"] = iconImage;
     result["live"] = live;
+    // A timer's length; 0 for anything else.
+    if (live == "timer")
+        result["timerSeconds"] = std::clamp(json.value("timer_seconds").toInt(DefaultTimerSeconds), MinTimerSeconds,
+                                            MaxTimerSeconds);
     if (!iconImage.isEmpty() && !setPath().isEmpty())
         result["iconImageUrl"] = QUrl::fromLocalFile(QDir(setPath()).filePath(iconImage)).toString();
     result["label"] = label;
@@ -651,17 +663,55 @@ void DeckModel::setImage(int index, const QString &relativePath)
         json.remove("icon_image");
         json.remove("color");
         json.remove("live");
+        json.remove("timer_seconds");
     });
+}
+
+bool DeckModel::drawsLive(int index, const QString &kind) const
+{
+    if (!isScreen(index) || !m_liveScreens)
+        return false;
+    if (kind == "timer")
+        // A strip screen cannot be pressed: the service draws no timer there.
+        return isKey(index) && hasFeature("timer");
+    if (kind == "agents")
+        return hasFeature("agents");
+    return LiveKinds.contains(kind);
 }
 
 void DeckModel::setLive(int index, const QString &kind)
 {
-    if (!isScreen(index) || !(kind.isEmpty() || (m_liveScreens && LiveKinds.contains(kind))))
+    if (!isScreen(index) || !(kind.isEmpty() || drawsLive(index, kind)))
         return;
     edit(index, [&](QJsonObject &json) {
+        const QString was = json.value("live").toString();
         put(json, "live", kind);
         if (!kind.isEmpty())
             json.remove("image");
+        // What the old screen brought goes with it: a timer's length, and
+        // the agents' jump unless the press was changed meanwhile.
+        if (was == "timer" && kind != "timer")
+            json.remove("timer_seconds");
+        if (was == "agents" && kind != "agents" && json.value("action").toString() == AgentsNext)
+            json.remove("action");
+        if (kind == "timer") {
+            const int seconds = json.value("timer_seconds").toInt();
+            if (seconds < MinTimerSeconds || seconds > MaxTimerSeconds)
+                json.insert("timer_seconds", DefaultTimerSeconds);
+        }
+        // A key that does nothing yet jumps to the waiting agent.
+        if (kind == "agents" && isKey(index) && json.value("command").toString().isEmpty()
+            && json.value("action").toString().isEmpty())
+            json.insert("action", AgentsNext);
+    });
+}
+
+void DeckModel::setTimerSeconds(int index, int seconds)
+{
+    if (!drawsLive(index, "timer") || current(m_set, index).value("live").toString() != "timer")
+        return;
+    edit(index, [&](QJsonObject &json) {
+        json.insert("timer_seconds", std::clamp(seconds, MinTimerSeconds, MaxTimerSeconds));
     });
 }
 
@@ -978,9 +1028,8 @@ void DeckModel::renderPreview(int index)
     const QString iconImage = m_liveScreens ? key.value("icon_image").toString() : QString();
     m_renderQueue.append({path, index, key, m_folder,
                           iconImage.isEmpty() || setPath().isEmpty() ? QString() : QDir(setPath()).filePath(iconImage),
-                          // Only a kind the service knows; a picture hides it anyway.
-                          m_liveScreens && key.value("image").toString().isEmpty()
-                                  && LiveKinds.contains(key.value("live").toString())
+                          // Only a kind the service draws there; a picture hides it anyway.
+                          key.value("image").toString().isEmpty() && drawsLive(index, key.value("live").toString())
                               ? key.value("live").toString() : QString()});
     startRenders();
 }

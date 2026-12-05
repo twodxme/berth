@@ -242,7 +242,10 @@ static void liveImage(const QString &path, const QString &kind)
     static const Sample samples[] = {{"volume", "45", "VOL", "#83c092", 45},
                                      {"media", "Song", "ARTIST", "#d699b6", 60},
                                      {"clock", "14:05", "FRI 4", "#dbbc7f", -1},
-                                     {"system", "23%", "CPU", "#7fbbb3", 23}};
+                                     {"system", "23%", "CPU", "#7fbbb3", 23},
+                                     {"timer", "25:00", "TIMER", "#e67e80", 100},
+                                     {"timer-600", "10:00", "TIMER", "#e67e80", 100},
+                                     {"agents", "1", "2 WORKING", "#a7c080", -1}};
     const Sample *s = nullptr;
     for (const Sample &sample : samples)
         if (kind == sample.kind)
@@ -474,7 +477,7 @@ int main(int argc, char *argv[])
     qputenv("FAKE_RENDER_IMAGE", preview.toUtf8());
     // render-key --live KIND draws the live screen's sample face.
     QDir().mkpath(root + "/livefaces");
-    for (const char *kind : {"volume", "media", "clock", "system"})
+    for (const char *kind : {"volume", "media", "clock", "system", "timer", "timer-600", "agents"})
         liveImage(root + "/livefaces/" + kind + ".png", kind);
     qputenv("FAKE_LIVE_DIR", (root + "/livefaces").toUtf8());
     if (scenario == "h")
@@ -484,7 +487,8 @@ int main(int argc, char *argv[])
         qputenv("FAKE_NO_LIVE", "1");
     // A pad service that lists its features, the pad's own brightness
     // actions among them; knob-preset-small's service predates the list.
-    if (scenario == "knob-preset" || scenario.startsWith("folder-"))
+    if (scenario == "knob-preset" || scenario.startsWith("folder-") || scenario.startsWith("key-timer")
+        || scenario == "key-agents")
         qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles,info");
     // A streamdock that predates `sets`: every call fails as too old.
     if (scenario == "status-tooold" || scenario == "pad-tooold")
@@ -580,7 +584,7 @@ int main(int argc, char *argv[])
     // key-live-small and knob-preset-small are German too: the longest words
     // at the smallest window.
     writeFile(root + "/lang/language", scenario.startsWith("de") || scenario == "key-live-small" || scenario == "knob-preset-small"
-                                                   || scenario == "folder-small"
+                                                   || scenario == "folder-small" || scenario == "key-timer-small"
                                              ? "de\n" : "en\n");
     const QString catalogs = QString(HARNESS_DIR) + "/i18n";
     Translator translator(root + "/lang/language", catalogs);
@@ -2571,7 +2575,7 @@ int main(int argc, char *argv[])
                 }
             }
         }
-    } else if (scenario.startsWith("key-live")) {
+    } else if (scenario.startsWith("key-live") || scenario.startsWith("key-timer") || scenario == "key-agents") {
         // Shows: a strip cell and a key become live screens, previewed with
         // the sample values and saved as `live`; back to their own picture.
         // Shown: drawn, under no fading editor (a waiting control is dimmed).
@@ -2803,6 +2807,188 @@ int main(int argc, char *argv[])
                    log.count("render-key --help") == 1 && !log.contains("--live") && !log.contains("--icon-image")
                            && !bannerShown
                        ? "OK" : "FAILED");
+        } else if (scenario == "key-timer") {
+            // Key 7 (Night, which runs a command) becomes a 25-minute timer:
+            // "When pressed" gives way to Minutes and a note; 10 minutes is
+            // previewed and saved as timer_seconds 600.
+            deck.setSelected(6);
+            QTest::qWait(400);
+            choose(keyEditor, "timer", "key-timer-menu");
+            QTest::qWait(800);
+            QQuickItem *chip = item("actionChip-6");
+            QQuickItem *minutes = keyEditor ? findItem(keyEditor, "timerMinutes") : nullptr;
+            QQuickItem *note = keyEditor ? findItem(keyEditor, "timerNote") : nullptr;
+            const QVariantMap key7 = deck.item(6);
+            report("key-timer: live=%s seconds=%d unsaved=%d chip shown=%d minutes='%s' note='%s' preview 25:00=%d %s\n",
+                   qPrintable(key7.value("live").toString()), key7.value("timerSeconds").toInt(), deck.unsavedCount(),
+                   shown(chip), minutes ? qPrintable(minutes->property("text").toString()) : "?",
+                   note && shown(note) ? qPrintable(note->property("text").toString()) : "", int(previewIs(6, "timer")),
+                   key7.value("live") == "timer" && key7.value("timerSeconds") == 1500 && deck.unsavedCount() == 1
+                           && !shown(chip) && minutes && shown(minutes) && minutes->property("text") == "25" && note
+                           && shown(note) && note->property("text") == "Tap starts or pauses it; holding resets it."
+                           && previewIs(6, "timer")
+                       ? "OK" : "FAILED");
+            const QString bad = problems(keyEditor, {"keyShows", "keyLiveNote", "titleField", "swatch-foreground",
+                                                     "appIconsButton", "timerMinutes", "timerNote"});
+            report("key-timer: problems=[%s] %s\n", qPrintable(bad), bad.isEmpty() ? "OK" : "FAILED");
+            grab("key-timer");
+            // Ten minutes, typed.
+            if (minutes) {
+                clickItem(minutes);
+                QTest::qWait(100);
+                key(Qt::Key_A, Qt::ControlModifier);
+                for (char ch : QByteArray("10"))
+                    QTest::keyClick(window, ch);
+                key(Qt::Key_Return);
+            }
+            QTest::qWait(800);
+            report("key-timer: 10 minutes seconds=%d preview 10:00=%d render asked=%d %s\n",
+                   deck.item(6).value("timerSeconds").toInt(), int(previewIs(6, "timer-600")),
+                   int(cliLog().contains("\"timer_seconds\":600")),
+                   deck.item(6).value("timerSeconds") == 600 && previewIs(6, "timer-600")
+                           && cliLog().contains("\"timer_seconds\":600")
+                       ? "OK" : "FAILED");
+            grab("key-timer-minutes");
+            // Out of range: back to what it had.
+            if (minutes) {
+                clickItem(minutes);
+                QTest::qWait(100);
+                key(Qt::Key_A, Qt::ControlModifier);
+                for (char ch : QByteArray("0"))
+                    QTest::keyClick(window, ch);
+                key(Qt::Key_Return);
+            }
+            QTest::qWait(300);
+            report("key-timer: 0 minutes refused seconds=%d field='%s' %s\n", deck.item(6).value("timerSeconds").toInt(),
+                   minutes ? qPrintable(minutes->property("text").toString()) : "?",
+                   deck.item(6).value("timerSeconds") == 600 && minutes && minutes->property("text") == "10"
+                       ? "OK" : "FAILED");
+            // One undo step back is 25 minutes again.
+            key(Qt::Key_Escape);
+            deck.undo();
+            QTest::qWait(300);
+            report("key-timer: undo seconds=%d field='%s' %s\n", deck.item(6).value("timerSeconds").toInt(),
+                   minutes ? qPrintable(minutes->property("text").toString()) : "?",
+                   deck.item(6).value("timerSeconds") == 1500 && minutes && minutes->property("text") == "25"
+                       ? "OK" : "FAILED");
+            deck.redo();
+            QTest::qWait(300);
+            // A strip cell's Shows has agents but no timer.
+            deck.setSelected(15);
+            QTest::qWait(400);
+            if (auto *row = item("labelPictureRow"))
+                clickItem(row);
+            QTest::qWait(400);
+            QQuickItem *box = labelEditor ? findItem(labelEditor, "keyShows") : nullptr;
+            if (box)
+                clickItem(box);
+            QTest::qWait(400);
+            QQuickItem *timerEntry = findItem(overlay(), "keyShows-timer"),
+                       *agentsEntry = findItem(overlay(), "keyShows-agents");
+            report("key-timer: strip list timer=%d agents=%d %s\n", shown(timerEntry), shown(agentsEntry),
+                   box && !shown(timerEntry) && shown(agentsEntry) ? "OK" : "FAILED");
+            grab("key-timer-strip-menu");
+            key(Qt::Key_Escape);
+            QTest::qWait(300);
+            // Saved as the service reads it; the command stays underneath.
+            deck.save();
+            QTest::qWait(800);
+            const QJsonObject saved = savedEntry(6);
+            report("key-timer: saved 7=%s %s\n", QJsonDocument(saved).toJson(QJsonDocument::Compact).constData(),
+                   saved == QJsonObject{{"position", 6}, {"label", "Night"}, {"icon", "dot"}, {"color", "muted"},
+                                        {"command", "omarchy-launch-night"}, {"live", "timer"}, {"timer_seconds", 600}}
+                       ? "OK" : "FAILED");
+            // Back to its own picture: the length goes, the press is back.
+            deck.setSelected(6);
+            QTest::qWait(400);
+            choose(keyEditor, "own");
+            QTest::qWait(400);
+            report("key-timer: own picture live='%s' seconds=%d chip shown=%d %s\n",
+                   qPrintable(deck.item(6).value("live").toString()), deck.item(6).value("timerSeconds").toInt(),
+                   shown(item("actionChip-6")),
+                   deck.item(6).value("live").toString().isEmpty() && deck.item(6).value("timerSeconds") == 0
+                           && shown(item("actionChip-6"))
+                       ? "OK" : "FAILED");
+        } else if (scenario == "key-agents") {
+            // Key 8 does nothing: as the agents screen it jumps to the waiting
+            // agent, which the chip names; back to its own picture, nothing.
+            deck.setSelected(7);
+            QTest::qWait(400);
+            choose(keyEditor, "agents", "key-agents-menu");
+            QTest::qWait(800);
+            QQuickItem *chip = item("actionChip-7");
+            QQuickItem *note = keyEditor ? findItem(keyEditor, "keyLiveNote") : nullptr;
+            const QVariantMap key8 = deck.item(7);
+            const QString title = chip ? chip->property("title").toString() : QString();
+            report("key-agents: live=%s action=%s chip='%s' note='%s' preview=%d %s\n",
+                   qPrintable(key8.value("live").toString()), qPrintable(key8.value("other").toString()),
+                   qPrintable(title), note && shown(note) ? qPrintable(note->property("text").toString()) : "",
+                   int(previewIs(7, "agents")),
+                   key8.value("live") == "agents" && key8.value("other") == "agents:next" && shown(chip)
+                           && title == "Next agent" && note && shown(note)
+                           && note->property("text") == "This screen shows your agents live." && previewIs(7, "agents")
+                       ? "OK" : "FAILED");
+            const QString bad = problems(keyEditor, {"keyShows", "keyLiveNote", "titleField", "swatch-foreground",
+                                                     "appIconsButton", "actionChip-7"});
+            report("key-agents: problems=[%s] %s\n", qPrintable(bad), bad.isEmpty() ? "OK" : "FAILED");
+            grab("key-agents");
+            deck.save();
+            QTest::qWait(800);
+            const QJsonObject saved = savedEntry(7);
+            report("key-agents: saved 8=%s %s\n", QJsonDocument(saved).toJson(QJsonDocument::Compact).constData(),
+                   saved == QJsonObject{{"position", 7}, {"label", Names[7]}, {"icon", "dot"}, {"color", "muted"},
+                                        {"live", "agents"}, {"action", "agents:next"}}
+                       ? "OK" : "FAILED");
+            choose(keyEditor, "own");
+            QTest::qWait(400);
+            report("key-agents: own picture live='%s' action=%s %s\n", qPrintable(deck.item(7).value("live").toString()),
+                   qPrintable(deck.item(7).value("action").toString()),
+                   deck.item(7).value("live").toString().isEmpty() && deck.item(7).value("action") == "none"
+                       ? "OK" : "FAILED");
+        } else if (scenario == "key-timer-small") {
+            // German at the smallest window: the timer's Minutes and note fit
+            // beside the face; the list with Timer and Agents fits too.
+            window->resize(900, 640);
+            QTest::qWait(300);
+            deck.setSelected(6);
+            QTest::qWait(400);
+            choose(keyEditor, "timer", "key-timer-small-menu");
+            QTest::qWait(800);
+            QQuickItem *box = keyEditor ? findItem(keyEditor, "keyShows") : nullptr;
+            const QString shownText = box ? box->property("displayText").toString() : QString();
+            QQuickItem *note = keyEditor ? findItem(keyEditor, "timerNote") : nullptr;
+            const QString bad = problems(keyEditor, {"keyShows", "keyLiveNote", "titleField", "swatch-foreground",
+                                                     "appIconsButton", "timerMinutes", "timerNote"});
+            report("key-timer-small: shows='%s' note='%s' problems=[%s] %s\n", qPrintable(shownText),
+                   note ? qPrintable(note->property("text").toString()) : "?", qPrintable(bad),
+                   shownText == "Timer" && note
+                           && note->property("text") == "Tippen startet oder pausiert, Halten setzt zurück."
+                           && bad.isEmpty()
+                       ? "OK" : "FAILED");
+            grab("key-timer-small");
+            if (box)
+                clickItem(box);
+            QTest::qWait(400);
+            QStringList listBad;
+            const QRectF win(0, 0, window->width(), window->height());
+            for (const QString &kind : {QString("own"), QString("volume"), QString("media"), QString("clock"),
+                                        QString("system"), QString("timer"), QString("agents")}) {
+                QQuickItem *entry = findItem(overlay(), "keyShows-" + kind);
+                if (!entry || !shown(entry)) {
+                    listBad << kind + " missing";
+                    continue;
+                }
+                if (!win.contains(entry->mapRectToScene(QRectF(0, 0, entry->width(), entry->height()))))
+                    listBad << kind + " outside";
+                QQuickItem *row = entry->property("contentItem").value<QQuickItem *>();
+                for (QQuickItem *t : row ? row->childItems() : QList<QQuickItem *>())
+                    if (t->property("truncated").toBool())
+                        listBad << kind + " truncated";
+            }
+            report("key-timer-small: list problems=[%s] %s\n", qPrintable(listBad.join(", ")),
+                   listBad.isEmpty() ? "OK" : "FAILED");
+            grab("key-timer-small-list");
+            key(Qt::Key_Escape);
         } else {
             // German at the smallest window: Shows, the face switch, the note
             // and the action all fit, nothing cut short; the list too.

@@ -3367,6 +3367,207 @@ private slots:
                                        QJsonObject{{"name", "knob_cw"}, {"action", "pad:dimmer"}}}));
     }
 
+    void deckTimerNeedsTheTimerFeature()
+    {
+        // Before the service answers, and on one not listing "timer" (or
+        // "agents"), neither live screen is taken.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "folders");
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        model.setLive(3, "timer");
+        model.setLive(4, "agents");
+        QVERIFY(!model.canUndo());
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("folders"), 5000);
+        model.setLive(3, "timer");
+        model.setLive(4, "agents");
+        model.setTimerSeconds(3, 600);
+        QVERIFY(!model.canUndo());
+        QCOMPARE(model.item(3).value("live").toString(), QString());
+        QCOMPARE(model.item(4).value("live").toString(), QString());
+    }
+
+    void deckTimerKey()
+    {
+        // A timer key: live "timer" and 25 minutes, in one undo step; its
+        // length changes as one step more; previews pass the length; leaving
+        // the timer drops the length. Not on a strip screen.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "timer,agents");
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("timer"), 5000);
+        loadDeck(model);
+        auto seconds = [&](int index) { return model.item(index).value("timerSeconds").toInt(); };
+        model.setFace(3, "bell", "Focus", "red");
+        model.setLive(3, "timer");
+        QCOMPARE(model.item(3).value("live").toString(), QString("timer"));
+        QCOMPARE(seconds(3), 1500);
+        QCOMPARE(model.item(3).value("label").toString(), QString("Focus"));
+        model.undo();
+        QCOMPARE(model.item(3).value("live").toString(), QString());
+        QCOMPARE(seconds(3), 0);
+        QCOMPARE(model.item(3).value("label").toString(), QString("Focus"));
+        model.redo();
+        QCOMPARE(seconds(3), 1500);
+        // Minutes 10.
+        model.setTimerSeconds(3, 600);
+        QCOMPARE(seconds(3), 600);
+        model.undo();
+        QCOMPARE(seconds(3), 1500);
+        model.redo();
+        // The service's range: 1 minute to 24 hours.
+        model.setTimerSeconds(3, 30);
+        QCOMPARE(seconds(3), 60);
+        model.setTimerSeconds(3, 100000);
+        QCOMPARE(seconds(3), 86400);
+        model.setTimerSeconds(3, 600);
+        // The preview draws the timer with that length.
+        QTRY_VERIFY_WITH_TIMEOUT(callsLogged(dir.filePath("log")).filter("--live timer").join('\n')
+                                     .contains("\"timer_seconds\":600"), 5000);
+        // Only a timer key has a length.
+        model.setTimerSeconds(4, 600);
+        QCOMPARE(seconds(4), 0);
+        QCOMPARE(model.item(4).value("kind").toString(), QString("empty"));
+        // Saved as the service reads it.
+        auto savedKey = [&](int position) {
+            for (const QJsonValue &k : savedSet(model, dir).value("pages").toArray().at(0).toObject().value("keys").toArray())
+                if (k.toObject().value("position") == position)
+                    return k.toObject();
+            return QJsonObject();
+        };
+        QCOMPARE(savedKey(3), (QJsonObject{{"position", 3}, {"icon", "bell"}, {"label", "Focus"}, {"color", "red"},
+                                           {"live", "timer"}, {"timer_seconds", 600}}));
+        // Another live screen: the length goes with the timer.
+        model.setLive(3, "clock");
+        QCOMPARE(seconds(3), 0);
+        QCOMPARE(savedKey(3), (QJsonObject{{"position", 3}, {"icon", "bell"}, {"label", "Focus"}, {"color", "red"},
+                                           {"live", "clock"}}));
+        model.setLive(3, "timer");
+        model.setLive(3, "");
+        QCOMPARE(seconds(3), 0);
+        QCOMPARE(model.item(3).value("live").toString(), QString());
+        // A strip screen cannot be pressed: no timer there.
+        const int before = model.unsavedCount();
+        model.setLive(16, "timer");
+        QCOMPARE(model.item(16).value("live").toString(), QString());
+        QCOMPARE(model.unsavedCount(), before);
+        // Clear empties it, length too.
+        model.setLive(5, "timer");
+        model.clearItem(5);
+        QCOMPARE(seconds(5), 0);
+        QCOMPARE(model.item(5).value("kind").toString(), QString("empty"));
+    }
+
+    void deckAgentsKey()
+    {
+        // An agents key: an empty key gets the jump to the waiting agent as
+        // its press, in the same undo step; a key that does something keeps
+        // it. Leaving agents drops only that jump.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "timer,agents");
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("agents"), 5000);
+        loadDeck(model);
+        model.setLive(3, "agents");
+        QVariantMap key = model.item(3);
+        QCOMPARE(key.value("live").toString(), QString("agents"));
+        QCOMPARE(key.value("action").toString(), QString("other"));
+        QCOMPARE(key.value("other").toString(), QString("agents:next"));
+        model.undo();
+        QCOMPARE(model.item(3).value("action").toString(), QString("none"));
+        QCOMPARE(model.item(3).value("live").toString(), QString());
+        QVERIFY(!model.canUndo());
+        model.redo();
+        QTRY_VERIFY_WITH_TIMEOUT(callsLogged(dir.filePath("log")).join('\n').contains("--live agents"), 5000);
+        model.setLive(3, "clock");
+        QCOMPARE(model.item(3).value("action").toString(), QString("none"));
+        // Lock (key 14) keeps its command, and keeps it after.
+        model.setLive(14, "agents");
+        key = model.item(14);
+        QCOMPARE(key.value("live").toString(), QString("agents"));
+        QCOMPARE(key.value("action").toString(), QString("command"));
+        QCOMPARE(key.value("command").toString(), QString("omarchy-lock-screen"));
+        model.setLive(14, "");
+        QCOMPARE(model.item(14).value("command").toString(), QString("omarchy-lock-screen"));
+        // Home (key 0) keeps the action it has.
+        model.setLive(0, "agents");
+        QCOMPARE(model.item(0).value("other").toString(), QString("mystery:1"));
+        model.setLive(0, "");
+        QCOMPARE(model.item(0).value("other").toString(), QString("mystery:1"));
+        // A jump replaced by a command meanwhile stays a command.
+        model.setLive(5, "agents");
+        model.setAction(5, "command", "notify-send hi");
+        model.setLive(5, "");
+        QCOMPARE(model.item(5).value("command").toString(), QString("notify-send hi"));
+        // A strip screen shows agents too; it has no press.
+        QSignalSpy ready(&model, &DeckModel::previewReady);
+        model.setLive(16, "agents");
+        QCOMPARE(model.item(16).value("live").toString(), QString("agents"));
+        QCOMPARE(model.item(16).value("action").toString(), QString("none"));
+        // Let the previews finish before the model goes away.
+        QTRY_VERIFY_WITH_TIMEOUT(ready.contains(QVariantList{16}), 5000);
+        QTest::qWait(300);
+    }
+
+    void modelSaveRoundTripsTimerAndAgents()
+    {
+        // A timer key and an agents key survive save and load with the
+        // fields Berth does not edit.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "timer,agents");
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{
+            {"settings", QJsonObject{{"name", "Focus"}}},
+            {"pages", QJsonArray{QJsonObject{{"name", "main"},
+                                             {"keys", QJsonArray{QJsonObject{{"position", 0},
+                                                                             {"label", "Tea"},
+                                                                             {"live", "timer"},
+                                                                             {"timer_seconds", 240},
+                                                                             {"command", "ignored"},
+                                                                             {"mystery", 7}},
+                                                                 QJsonObject{{"position", 1},
+                                                                             {"live", "agents"},
+                                                                             {"action", "agents:next"},
+                                                                             {"glow", true}},
+                                                                 QJsonObject{{"position", 2}, {"label", "Other"}}}}}}}};
+        write(dir.filePath("show/focus.json"), QJsonDocument(set).toJson());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("timer"), 5000);
+        model.load("focus");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "focus", 5000);
+        QCOMPARE(model.item(0).value("timerSeconds").toInt(), 240);
+        QCOMPARE(model.item(1).value("other").toString(), QString("agents:next"));
+        model.setFace(2, "bell", "Bell", "");
+        QJsonObject expected = set;
+        {
+            QJsonArray pages = expected.value("pages").toArray();
+            QJsonObject main = pages[0].toObject();
+            QJsonArray keys = main.value("keys").toArray();
+            keys[2] = QJsonObject{{"position", 2}, {"label", "Bell"}, {"icon", "bell"}};
+            main.insert("keys", keys);
+            pages[0] = main;
+            expected.insert("pages", pages);
+        }
+        QCOMPARE(savedSet(model, dir), expected);
+    }
+
     void deckPadPresetNeedsPadActions()
     {
         // A service without "pad-actions" gets no Pad brightness: the preset

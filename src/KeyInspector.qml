@@ -38,6 +38,7 @@ Item {
     // Text typed and not applied yet; it applies when the field is left, or
     // through commit().
     readonly property bool uncommitted: editable && (titleField.activeFocus && titleField.text.trim() !== info.label
+                                                     || minutesField.activeFocus && minutesField.text !== String(timerMinutes)
                                                      || chip.uncommitted)
 
     // The title the field last loaded. Another item, or `force` (revert),
@@ -52,6 +53,8 @@ Item {
         if (selectionChanged || force || !titleField.activeFocus || info.label !== loadedLabel)
             titleField.text = info.label
         loadedLabel = info.label
+        if (selectionChanged || force || !minutesField.activeFocus)
+            minutesField.text = String(timerMinutes)
         chip.reload(selectionChanged || force)
     }
     function commit() {
@@ -59,7 +62,19 @@ Item {
             return
         if (titleField.activeFocus)
             applyFace(info.icon, info.color)
+        if (minutesField.activeFocus)
+            applyMinutes()
         chip.commit()
+    }
+    // A timer's length in whole minutes, as the Minutes field shows it.
+    readonly property int timerMinutes: Math.round((info.timerSeconds || 0) / 60)
+    // The minutes typed (1 to 1440), or the length it had back in the field.
+    function applyMinutes() {
+        const minutes = parseInt(minutesField.text, 10)
+        if (editable && minutesField.acceptableInput && minutes !== timerMinutes)
+            deck.setTimerSeconds(index, minutes * 60)
+        else
+            minutesField.text = String(timerMinutes)
     }
     // The face with `icon` and `color` and the typed title, and `iconImage`
     // (an app's icon; left out: the one the key has). Leaving the title
@@ -84,12 +99,20 @@ Item {
         }
         applyFace(info.icon, info.color, path)
     }
-    // The live screen it shows ("volume", "media", "clock", "system"), or ""
-    // for its own face. While live, only its colour and its action apply.
-    // A kind the service does not know, or a picture (which wins), shows
-    // the face editor, as the pad then shows its own face or the picture.
+    // The live screen it shows ("volume", "media", "clock", "system", and
+    // "timer" or "agents" where the service lists them), or "" for its own
+    // face. While live, only its colour and its action apply (a timer has no
+    // action: a tap starts it). A kind the service does not draw there, or a
+    // picture (which wins), shows the face editor, as the pad then shows its
+    // own face or the picture. A strip screen cannot be pressed: no timer.
     readonly property string liveKind: info.live || ""
-    readonly property bool isLive: ["volume", "media", "clock", "system"].includes(liveKind) && !info.image
+    readonly property bool timerOffered: deck.liveScreens && deck.features.indexOf("timer") >= 0
+                                         && index >= 0 && index < deck.gridCount
+    readonly property bool agentsOffered: deck.liveScreens && deck.features.indexOf("agents") >= 0
+    readonly property bool isLive: !info.image && (["volume", "media", "clock", "system"].includes(liveKind)
+                                                   || liveKind === "timer" && timerOffered
+                                                   || liveKind === "agents" && agentsOffered)
+    readonly property bool isTimer: isLive && liveKind === "timer"
     // What Shows offers.
     readonly property var showsChoices: [
         {kind: "", text: qsTr("Its own picture")},
@@ -97,14 +120,16 @@ Item {
         {kind: "media", text: qsTr("Song playing")},
         {kind: "clock", text: qsTr("Clock")},
         {kind: "system", text: qsTr("CPU and memory")}
-    ]
+    ].concat(timerOffered ? [{kind: "timer", text: qsTr("Timer")}] : [],
+             agentsOffered ? [{kind: "agents", text: qsTr("Agents")}] : [])
     // The live screen the pad draws: none for an unknown kind or under a picture.
     readonly property string shownLive: isLive ? liveKind : ""
     readonly property int showsIndex: Math.max(0, showsChoices.findIndex(c => c.kind === shownLive))
     // A live screen's name inside a sentence.
     function liveName(kind) {
         return kind === "volume" ? qsTr("the volume") : kind === "media" ? qsTr("the song playing")
-             : kind === "clock" ? qsTr("the clock") : kind === "system" ? qsTr("CPU and memory") : kind
+             : kind === "clock" ? qsTr("the clock") : kind === "system" ? qsTr("CPU and memory")
+             : kind === "timer" ? qsTr("a timer") : kind === "agents" ? qsTr("your agents") : kind
     }
     function applyLive(kind) {
         // A title typed and not applied yet goes in first.
@@ -517,15 +542,55 @@ Item {
             Text {
                 Layout.preferredHeight: inspector.unit * 3
                 verticalAlignment: Text.AlignVCenter
-                text: qsTr("When pressed")
+                text: inspector.isTimer ? qsTr("Timer") : qsTr("When pressed")
                 color: "#8e8e93"
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
                 font.capitalization: Font.AllUppercase
                 font.letterSpacing: 0.6
             }
+            // A timer key runs no action: a tap starts or pauses it.
+            RowLayout {
+                visible: inspector.isTimer
+                spacing: inspector.unit
+                InspectorField {
+                    id: minutesField
+                    objectName: "timerMinutes"
+                    unit: inspector.unit
+                    implicitWidth: inspector.unit * 8
+                    horizontalAlignment: TextInput.AlignRight
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator { bottom: 1; top: 1440 }
+                    placeholderText: qsTr("Minutes")
+                    onEditingFinished: inspector.applyMinutes()
+                    // Enter on a number out of range puts the length back
+                    // (the field itself only finishes on a valid one).
+                    function enter(event) {
+                        if (!acceptableInput)
+                            inspector.applyMinutes()
+                        event.accepted = false
+                    }
+                    Keys.onReturnPressed: (event) => enter(event)
+                    Keys.onEnterPressed: (event) => enter(event)
+                }
+                Text {
+                    text: qsTr("Minutes")
+                    color: "#c7c7cc"
+                    font.pixelSize: 13
+                }
+            }
+            Text {
+                objectName: "timerNote"
+                visible: inspector.isTimer
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Tap starts or pauses it; holding resets it.")
+                color: "#8e8e93"
+                font.pixelSize: 11
+            }
             ActionChip {
                 id: chip
+                visible: !inspector.isTimer
                 unit: inspector.unit
                 Layout.fillWidth: true
                 index: inspector.showAction ? inspector.index : -1
@@ -536,7 +601,7 @@ Item {
                 objectName: "openFolder"
                 unit: inspector.unit
                 Layout.maximumWidth: parent.width
-                visible: inspector.showAction && inspector.info.action === "folder"
+                visible: inspector.showAction && !inspector.isTimer && inspector.info.action === "folder"
                          && deck.features.indexOf("folders") >= 0 && deck.folderOf(inspector.index) !== ""
                 text: qsTr("Open folder")
                 onClicked: deck.openFolder(inspector.index)

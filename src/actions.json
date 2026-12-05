@@ -146,6 +146,19 @@
     ]
   },
   {
+    "category": "Agents",
+    "entries": [
+      {
+        "title": "Next agent",
+        "icon": "bell",
+        "color": "magenta",
+        "kind": "action",
+        "value": "agents:next",
+        "feature": "agents"
+      }
+    ]
+  },
+  {
     "category": "Deck",
     "entries": [
       {

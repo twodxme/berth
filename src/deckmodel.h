@@ -123,12 +123,20 @@ public:
                              const QString &iconImage = {});
     Q_INVOKABLE void setImage(int index, const QString &relativePath);
     // What a screen shows: `kind` is a live screen ("volume", "media",
-    // "clock" or "system") drawn by the service over its colour, or "" for
-    // its own face again (kept underneath meanwhile). A picture would hide a
-    // live screen, so choosing one drops the picture. Any other kind, an
-    // index without a screen, or a live screen on a service without them
-    // (see liveScreens), changes nothing.
+    // "clock" or "system"; "timer" on a key and "agents" where the service
+    // lists them) drawn by the service over its colour, or "" for its own
+    // face again (kept underneath meanwhile). A picture would hide a live
+    // screen, so choosing one drops the picture. A timer starts at 25
+    // minutes (timer_seconds 1500); a key that does nothing gets the jump to
+    // the waiting agent (action agents:next) with agents. Leaving a timer
+    // drops its length; leaving agents drops that jump if it is still the
+    // press. Each is one undo step. Any other kind, an index without a
+    // screen, or a live screen on a service without them (see liveScreens),
+    // changes nothing.
     Q_INVOKABLE void setLive(int index, const QString &kind);
+    // One undo step: a timer key's length, kept within 1 minute to 24 hours.
+    // Anything but a timer key changes nothing.
+    Q_INVOKABLE void setTimerSeconds(int index, int seconds);
     Q_INVOKABLE void setAction(int index, const QString &kind, const QString &value);
     // One undo step: give `index` the library entry's action ({title, icon,
     // color, kind, value}) and, where there is a screen (a key, or the strip
@@ -185,6 +193,8 @@ private:
     int pageIn(const QJsonObject &set) const;
     // The item at `index` on the page being edited in `set`.
     QJsonObject current(const QJsonObject &set, int index) const;
+    // The service draws live screen `kind` on screen `index`.
+    bool drawsLive(int index, const QString &kind) const;
     // Inside a folder, position 0 is the service's back key.
     bool isBackKey(int index) const { return !m_path.isEmpty() && index == 0; }
     // Drop open folders `m_set` no longer has; true when any went.
