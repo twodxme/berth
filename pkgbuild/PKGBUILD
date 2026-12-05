@@ -1,5 +1,5 @@
 pkgname=berth
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Edit what your Stream Dock shows'
 arch=('x86_64' 'aarch64')
