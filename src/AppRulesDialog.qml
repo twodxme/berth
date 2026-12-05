@@ -318,6 +318,10 @@ DialogCard {
                                     if (rowSet.chosen !== "")
                                         appRules.add(row.app, rowSet.chosen)
                                     rowSet.chosen = ""
+                                    // Picking broke the binding; a refused change
+                                    // leaves the row as it was, so show its set again.
+                                    rowSet.currentIndex = Qt.binding(
+                                        () => (rowSet.count, rowSet.indexOfValue(row.set)))
                                 }
                             }
                         }

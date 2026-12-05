@@ -399,13 +399,18 @@ int main(int argc, char *argv[])
         qputenv("FAKE_OLD", "1");
     // The pad's own settings, kept by the fake between calls.
     const QString padFile = root + "/pad.json";
-    writeFile(padFile, QString(R"({"brightness": %1, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true})")
-                           .arg(scenario == "pad-brightness" ? 100 : 80).toUtf8() + "\n");
+    writeFile(padFile, QString(R"({"brightness": %1, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true%2})")
+                           .arg(scenario == "pad-brightness" ? 100 : 80)
+                           .arg(scenario.endsWith("pad-desktop") ? R"(, "night_dim": true)" : "")
+                           .toUtf8() + "\n");
     qputenv("FAKE_PAD_FILE", padFile.toUtf8());
     // The app rules, kept by the fake between calls, and the open windows.
     qputenv("FAKE_RULES_FILE", (root + "/rules").toUtf8());
-    if (scenario == "rules-remove")
+    if (scenario == "rules-remove" || scenario == "rules-refused")
         writeFile(root + "/rules", "code work\nfirefox travel\n");
+    // rules-refused: the service turns every new rule down.
+    if (scenario == "rules-refused")
+        qputenv("FAKE_RULES_ADD_FAIL", "1");
     // A rule whose set is gone: the service ignores it, Berth marks it.
     if (scenario == "rules-missing" || scenario.endsWith("pad-small-more"))
         writeFile(root + "/rules", "code work\norg.gnome.nautilus gone\n");
@@ -1452,6 +1457,25 @@ int main(int argc, char *argv[])
                    remove && rulesFile() == "firefox travel" && !item("appRuleRow-code") && item("appRuleRow-firefox")
                        ? "OK" : "FAILED");
             grab("rules-remove");
+        } else if (scenario == "rules-refused") {
+            // A refused change leaves the row showing the set it still has.
+            auto *rowSet = item("appRuleRowSet-code");
+            if (rowSet) {
+                clickItem(rowSet);
+                QTest::qWait(500);
+                if (auto *travel = findText(window->contentItem(), "Travel"))
+                    clickItem(travel);
+            }
+            QTest::qWait(1000);
+            report("rules-refused: fake rules='%s' row shows '%s' value='%s' error='%s' %s\n",
+                   qPrintable(rulesFile().replace('\n', '|')),
+                   rowSet ? qPrintable(rowSet->property("displayText").toString()) : "?",
+                   rowSet ? qPrintable(rowSet->property("currentValue").toString()) : "?",
+                   qPrintable(appRules.error()),
+                   rowSet && rulesFile() == "code work\nfirefox travel" && rowSet->property("displayText") == "Work"
+                           && rowSet->property("currentValue") == "work" && !appRules.error().isEmpty()
+                       ? "OK" : "FAILED");
+            grab("rules-refused");
         } else if (scenario == "rules-missing") {
             auto *missing = item("appRuleMissing-org.gnome.nautilus");
             auto *fine = item("appRuleMissing-code");
@@ -1524,6 +1548,52 @@ int main(int argc, char *argv[])
         QTest::qWait(1000);
         report("live-by-app: after status='%s' folder='%s' %s\n", qPrintable(statusText()), qPrintable(deck.folder()),
                statusText() == "Not live, just editing" && deck.folder() == "work" ? "OK" : "FAILED");
+    } else if (scenario.endsWith("pad-desktop")) {
+        // What the service sees of the desktop, at the smallest window: night
+        // light on says the pad is dimmed now; no Hyprland says what needs it.
+        const bool de = scenario.startsWith("de");
+        auto desktop = [&](bool night, const char *available) {
+            QJsonObject o{{"connected", true}, {"asleep", false}, {"set", "daily"}, {"set_name", "Daily"},
+                          {"night", night}, {"desktop", available}};
+            writeFile(liveDir + "/state.json.tmp", QJsonDocument(o).toJson());
+            QFile::remove(liveDir + "/state.json");
+            QFile::rename(liveDir + "/state.json.tmp", liveDir + "/state.json");
+        };
+        auto text = [&](const char *name) {
+            auto *it = item(name);
+            return it && it->isVisible() ? it->property("text").toString() : QString();
+        };
+        window->resize(900, 640);
+        desktop(true, "ok");
+        QTest::qWait(300);
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(1200);
+        const QString nightOn = de ? "Das Nachtlicht ist an, also nutzt das Pad jetzt die Nachthelligkeit."
+                                   : "Night light is on, so the pad uses night brightness now.";
+        QString bad = padSettingsFit();
+        report("%s: night note='%s' settings note='%s' problems=[%s] %s\n", qPrintable(scenario),
+               qPrintable(text("padNightNote")), qPrintable(text("padSettingsNote")), qPrintable(bad),
+               text("padNightNote") == nightOn && text("padSettingsNote").isEmpty() && bad.isEmpty() ? "OK" : "FAILED");
+        grab(scenario + "-night");
+        // Night light off: the plain hint again.
+        desktop(false, "ok");
+        QTest::qWait(1200);
+        report("%s: day note='%s' %s\n", qPrintable(scenario), qPrintable(text("padNightNote")),
+               text("padNightNote") != nightOn && !text("padNightNote").isEmpty() ? "OK" : "FAILED");
+        // No Hyprland while night dimming is on: the note says what needs it.
+        desktop(false, "unavailable");
+        QTest::qWait(1200);
+        const QString hypr = de ? "Abwesenheit, Nacht und App-Regeln brauchen Hyprland."
+                                : "Away, night and app rules need Hyprland.";
+        bad = padSettingsFit();
+        report("%s: no Hyprland note='%s' problems=[%s] %s\n", qPrintable(scenario), qPrintable(text("padSettingsNote")),
+               qPrintable(bad), text("padSettingsNote") == hypr && bad.isEmpty() ? "OK" : "FAILED");
+        grab(scenario + "-nohyprland");
+        // Nothing that needs Hyprland is on: no note.
+        padSettings.setNightDim(false);
+        QTest::qWait(1200);
+        report("%s: nothing on, settings note='%s' %s\n", qPrintable(scenario), qPrintable(text("padSettingsNote")),
+               text("padSettingsNote").isEmpty() ? "OK" : "FAILED");
     } else if (scenario.endsWith("pad-small-more")) {
         // The smallest window: every pad setting fits, and so does the rule
         // editor, in English and in German.

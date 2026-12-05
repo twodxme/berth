@@ -16,7 +16,7 @@ grep -E "warning:" "$B/build.log"
 failed=0
 set -- ${@:-a b c d e f g h i j k l m n o p q r s t v de de-d de-e de-min pad pad-key pad-knob pad-drop knob-burst pad-small \
     pad-select pad-brightness pad-style pad-follow pad-tooold pad-keys pad-stopped de-pad-small \
-    pad-away pad-night rules-add rules-remove rules-missing live-by-app pad-small-more de-pad-small-more \
+    pad-away pad-night pad-desktop de-pad-desktop rules-add rules-remove rules-refused rules-missing live-by-app pad-small-more de-pad-small-more \
     status-live status-notlive status-stopped status-unplugged status-asleep status-tooold \
     toolbar-long-name set-menu-open error-banner library library-search library-drag-drop library-enter \
     inspector-empty inspector-key-icon inspector-key-picture inspector-knob inspector-button inspector-row-drop \

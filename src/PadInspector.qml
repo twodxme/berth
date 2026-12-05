@@ -23,7 +23,13 @@ Item {
     readonly property string note: padSettings.error
         ? padSettings.error
         : live.checked && !live.serviceRunning
-          ? qsTr("The pad service is stopped. Changes show when it starts.") : ""
+          ? qsTr("The pad service is stopped. Changes show when it starts.")
+          : needsHyprland ? qsTr("Away, night and app rules need Hyprland.") : ""
+    // The service cannot follow the desktop, and something here relies on it.
+    readonly property bool needsHyprland: !live.desktopAvailable
+        && (padSettings.awayOff || padSettings.nightDim || ruleCount.count > 0)
+    // Night light is on and night dimming follows it right now.
+    readonly property bool nightActive: padSettings.nightDim && live.night
 
     // All of it, top to bottom: the inspector grows to show it whole.
     implicitHeight: controls.implicitHeight + unit * 4
@@ -318,9 +324,13 @@ Item {
                         Text {
                             objectName: "padNightNote"
                             Layout.fillWidth: true
-                            text: qsTr("Night means when night light is on.")
+                            text: inspector.nightActive
+                                  ? qsTr("Night light is on, so the pad uses night brightness now.")
+                                  : qsTr("Night means when night light is on.")
                             color: "#8e8e93"
                             font.pixelSize: 11
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                         }
                     }

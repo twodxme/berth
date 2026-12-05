@@ -2227,6 +2227,30 @@ private slots:
         QCOMPARE(live.pickedFolder(), QString());
     }
 
+    void liveViewReadsNightAndDesktop()
+    {
+        QTemporaryDir dir;
+        writeAtomic(dir.filePath("state.json"), R"({"set":"a","night":true,"desktop":"ok"})");
+        LiveView live(dir.path(), activeService(), 50);
+        QTRY_VERIFY_WITH_TIMEOUT(live.night(), 3000);
+        QVERIFY(live.desktopAvailable());
+        // Only these change: still noticed.
+        writeAtomic(dir.filePath("state.json"), R"({"set":"a","night":false,"desktop":"unavailable"})");
+        QTRY_VERIFY_WITH_TIMEOUT(!live.desktopAvailable(), 3000);
+        QVERIFY(!live.night());
+        // An older service without the fields: nothing to warn about.
+        writeAtomic(dir.filePath("state.json"), R"({"set":"a"})");
+        QTRY_VERIFY_WITH_TIMEOUT(live.desktopAvailable(), 3000);
+        QVERIFY(!live.night());
+        // A stopped service's leftover state.json says nothing about now.
+        writeAtomic(dir.filePath("state.json"), R"({"set":"a","night":true,"desktop":"unavailable"})");
+        LiveView stopped(dir.path(), inactiveService(), 50);
+        QTRY_VERIFY_WITH_TIMEOUT(stopped.checked(), 3000);
+        QTest::qWait(200);
+        QVERIFY(!stopped.night());
+        QVERIFY(stopped.desktopAvailable());
+    }
+
     // --- ImageImport ---
 
     static QImage halves(int w, int h)

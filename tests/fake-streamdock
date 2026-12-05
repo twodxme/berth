@@ -246,6 +246,11 @@ ERR
         esac
         shift
     done
+    # FAKE_RULES_ADD_FAIL=1 refuses every --add.
+    if [ -n "$add" ] && [ "${FAKE_RULES_ADD_FAIL:-}" = 1 ]; then
+        echo "{\"error\":\"cannot write pad.yaml\"}"
+        exit 1
+    fi
     if [ -n "$add" ] && ! sets_list | grep -q "\"folder\": *\"$to\""; then
         echo "{\"error\":\"no such set: $to\"}"
         exit 1

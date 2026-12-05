@@ -188,5 +188,7 @@
 "Set": "Satz",
 "App or window class": "App oder Fensterklasse",
 "Remove the rule for %1": "Die Regel für %1 entfernen",
-"Remove rule": "Regel entfernen"
+"Remove rule": "Regel entfernen",
+"Night light is on, so the pad uses night brightness now.": "Das Nachtlicht ist an, also nutzt das Pad jetzt die Nachthelligkeit.",
+"Away, night and app rules need Hyprland.": "Abwesenheit, Nacht und App-Regeln brauchen Hyprland."
 }

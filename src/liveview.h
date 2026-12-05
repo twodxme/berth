@@ -36,6 +36,11 @@ class LiveView : public QObject {
     // The app (window class) whose rule chose the set on the pad; empty when
     // no rule did.
     Q_PROPERTY(QString byApp READ byApp NOTIFY changed)
+    // Night light is on (the service's `night`), whatever night dimming says.
+    Q_PROPERTY(bool night READ night NOTIFY changed)
+    // The service can follow the desktop (Hyprland); false only when a
+    // running service reports `desktop: "unavailable"`.
+    Q_PROPERTY(bool desktopAvailable READ desktopAvailable NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QString warning READ warning NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
@@ -65,6 +70,9 @@ public:
     QString setName() const { return m_setName; }
     QString pickedFolder() const { return m_pickedFolder; }
     QString byApp() const { return m_byApp; }
+    // A dead service's stale state.json says nothing about now.
+    bool night() const { return m_running && m_night; }
+    bool desktopAvailable() const { return !m_running || m_desktopAvailable; }
     // A failed Start click wins over the service's own error until the service runs.
     QString error() const { return m_startError.isEmpty() ? m_error : m_startError; }
     QString warning() const { return m_warning; }
@@ -100,6 +108,7 @@ private:
 
     bool m_checked = false;
     bool m_running = false, m_connected = false, m_asleep = false;
+    bool m_night = false, m_desktopAvailable = true;
     QString m_setFolder, m_setName, m_pickedFolder, m_byApp, m_error, m_warning;
     int m_revision = 0;
     // Per slot: size and mtime, to notice a rewritten file. mtime 0 = absent.

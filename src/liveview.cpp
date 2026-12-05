@@ -153,7 +153,8 @@ void LiveView::readState()
             return;
         // File gone: everything false/empty.
         m_lastState.clear();
-        m_connected = m_asleep = false;
+        m_connected = m_asleep = m_night = false;
+        m_desktopAvailable = true;
         m_setFolder = m_setName = m_pickedFolder = m_byApp = m_error = m_warning = QString();
         return;
     }
@@ -172,6 +173,9 @@ void LiveView::readState()
     m_setName = o.value("set_name").toString();
     m_pickedFolder = o.value("picked").toString();
     m_byApp = o.value("by_app").toString();  // null: no rule
+    m_night = o.value("night").toBool();
+    // An older service writes no `desktop`: nothing to warn about.
+    m_desktopAvailable = o.value("desktop").toString() != "unavailable";
     m_error = o.value("error").toString();
     m_warning = o.value("warning").toString();
 
@@ -200,10 +204,12 @@ void LiveView::rearm()
 
 void LiveView::refresh()
 {
-    const bool wasConnected = m_connected, wasAsleep = m_asleep;
+    const bool wasConnected = m_connected, wasAsleep = m_asleep, wasNight = m_night,
+               wasDesktop = m_desktopAvailable;
     const QString f = m_setFolder, n = m_setName, p = m_pickedFolder, b = m_byApp, e = m_error, w = m_warning;
     readState();
-    bool dirty = wasConnected != m_connected || wasAsleep != m_asleep || f != m_setFolder || n != m_setName
+    bool dirty = wasConnected != m_connected || wasAsleep != m_asleep || wasNight != m_night
+                 || wasDesktop != m_desktopAvailable || f != m_setFolder || n != m_setName
                  || p != m_pickedFolder || b != m_byApp || e != m_error || w != m_warning;
 
     for (int i = 0; i < SlotTotal; ++i) {
