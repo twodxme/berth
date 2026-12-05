@@ -24,6 +24,8 @@ constexpr int PreviewDebounceMs = 250;
 constexpr int MaxRenders = 4;
 constexpr qint64 MaxKeptImageBytes = 4 * 1024 * 1024;
 const QString SetPrefix = QStringLiteral("set:");
+// The live screens the service draws (a set entry's `live`).
+const QStringList LiveKinds{"volume", "media", "clock", "system"};
 
 bool isScreen(int index) { return index >= 0 && index < ScreenCount; }
 bool isControl(int index) { return index >= ControlBase && index < ControlBase + ControlCount; }
@@ -219,7 +221,7 @@ void DeckModel::setSelected(int index)
 QVariantMap DeckModel::item(int index) const
 {
     QVariantMap result{{"kind", "empty"}, {"image", QString()}, {"icon", QString()}, {"iconImage", QString()},
-                       {"iconImageUrl", QString()}, {"label", QString()},
+                       {"iconImageUrl", QString()}, {"live", QString()}, {"label", QString()},
                        {"color", QString()}, {"action", "none"}, {"command", QString()}, {"target", QString()},
                        {"other", QString()}, {"edited", false}, {"previewUrl", QString()}};
     if (!isScreen(index) && !isControl(index))
@@ -229,15 +231,17 @@ QVariantMap DeckModel::item(int index) const
     const QString image = json.value("image").toString(), icon = json.value("icon").toString(),
                   label = json.value("label").toString(), color = json.value("color").toString(),
                   command = json.value("command").toString(), action = json.value("action").toString(),
-                  iconImage = json.value("icon_image").toString();
+                  iconImage = json.value("icon_image").toString(), live = json.value("live").toString();
     // Controls have no screen, so their face fields never make them "face".
+    // A live screen is a face the service draws.
     const bool screen = isScreen(index);
     result["kind"] = !screen ? "empty" : !image.isEmpty() ? "image"
-                     : (!icon.isEmpty() || !iconImage.isEmpty() || !label.isEmpty() || !color.isEmpty()) ? "face"
-                                                                                                         : "empty";
+                     : (!icon.isEmpty() || !iconImage.isEmpty() || !label.isEmpty() || !color.isEmpty()
+                        || !live.isEmpty()) ? "face" : "empty";
     result["image"] = image;
     result["icon"] = icon;
     result["iconImage"] = iconImage;
+    result["live"] = live;
     if (!iconImage.isEmpty() && !folderPath().isEmpty())
         result["iconImageUrl"] = QUrl::fromLocalFile(QDir(folderPath()).filePath(iconImage)).toString();
     result["label"] = label;
@@ -316,6 +320,18 @@ void DeckModel::setImage(int index, const QString &relativePath)
         json.remove("icon");
         json.remove("icon_image");
         json.remove("color");
+        json.remove("live");
+    });
+}
+
+void DeckModel::setLive(int index, const QString &kind)
+{
+    if (!isScreen(index) || !(kind.isEmpty() || LiveKinds.contains(kind)))
+        return;
+    edit(index, [&](QJsonObject &json) {
+        put(json, "live", kind);
+        if (!kind.isEmpty())
+            json.remove("image");
     });
 }
 
@@ -380,7 +396,7 @@ void DeckModel::clearItem(int index)
         return;
     }
     editMany(indices, [](int, QJsonObject &json) {
-        for (const char *field : {"image", "icon", "icon_image", "label", "color", "command", "action"})
+        for (const char *field : {"image", "icon", "icon_image", "live", "label", "color", "command", "action"})
             json.remove(field);
     });
 }
@@ -627,7 +643,10 @@ void DeckModel::renderPreview(int index)
     m_latestPath[index] = path;
     const QString iconImage = key.value("icon_image").toString();
     m_renderQueue.append({path, index, key, m_folder,
-                          iconImage.isEmpty() || folderPath().isEmpty() ? QString() : QDir(folderPath()).filePath(iconImage)});
+                          iconImage.isEmpty() || folderPath().isEmpty() ? QString() : QDir(folderPath()).filePath(iconImage),
+                          // Only a kind the service knows; a picture hides it anyway.
+                          key.value("image").toString().isEmpty() && LiveKinds.contains(key.value("live").toString())
+                              ? key.value("live").toString() : QString()});
     startRenders();
 }
 
@@ -641,6 +660,6 @@ void DeckModel::startRenders()
             continue;
         }
         ++m_rendersRunning;
-        m_driver->renderKey(request.key, request.folder, request.path, request.iconImage);
+        m_driver->renderKey(request.key, request.folder, request.path, request.iconImage, request.live);
     }
 }

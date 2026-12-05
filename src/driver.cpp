@@ -83,7 +83,8 @@ void Driver::create(const QString &name, const QString &fromFolder)
 void Driver::rename(const QString &folder, const QString &name) { setsCall("rename", "rename", {folder, name}); }
 void Driver::duplicate(const QString &folder, const QString &name) { setsCall("duplicate", "duplicate", {folder, name}); }
 
-void Driver::renderKey(const QJsonObject &key, const QString &folder, const QString &outPath, const QString &iconImage)
+void Driver::renderKey(const QJsonObject &key, const QString &folder, const QString &outPath, const QString &iconImage,
+                       const QString &live)
 {
     // Here --json carries the key itself rather than switching output mode.
     QStringList args{"render-key", "--json", QString::fromUtf8(QJsonDocument(key).toJson(QJsonDocument::Compact)),
@@ -94,6 +95,8 @@ void Driver::renderKey(const QJsonObject &key, const QString &folder, const QStr
         args << "--set" << folder;
     if (!iconImage.isEmpty())
         args << "--icon-image" << iconImage;
+    if (!live.isEmpty())
+        args << "--live" << live;
     run("renderKey", args);
 }
 

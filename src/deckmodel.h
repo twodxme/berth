@@ -87,6 +87,12 @@ public:
     Q_INVOKABLE void setFace(int index, const QString &icon, const QString &label, const QString &color,
                              const QString &iconImage = {});
     Q_INVOKABLE void setImage(int index, const QString &relativePath);
+    // What a screen shows: `kind` is a live screen ("volume", "media",
+    // "clock" or "system") drawn by the service over its colour, or "" for
+    // its own face again (kept underneath meanwhile). A picture would hide a
+    // live screen, so choosing one drops the picture. Any other kind, or an
+    // index without a screen, changes nothing.
+    Q_INVOKABLE void setLive(int index, const QString &kind);
     Q_INVOKABLE void setAction(int index, const QString &kind, const QString &value);
     // One undo step: give `index` the library entry's action ({title, icon,
     // color, kind, value}) and, where there is a screen (a key, or the strip
@@ -167,6 +173,7 @@ private:
         QJsonObject key;
         QString folder;
         QString iconImage;  // full path, or ""
+        QString live;       // the live kind, or ""
     };
     QList<RenderRequest> m_renderQueue;
     int m_rendersRunning = 0;

@@ -2949,6 +2949,148 @@ private slots:
                  (QStringList{"render-key", "--json", "{\"label\":\"Hi\"}", "--out", "/tmp/out.png", "--sets",
                               "/some/root", "--set", "daily", "--icon-image", "/some/root/sets/daily/icons/a.png"}));
     }
+
+    void modelSaveRoundTripsLive()
+    {
+        // A live key and a live strip cell survive save and load; the fields
+        // Berth does not edit, on those screens and elsewhere, stay as they were.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{
+            {"settings", QJsonObject{{"name", "Live"}, {"style", "neon"}}},
+            {"controls", QJsonArray{QJsonObject{{"name", "knob_press"}, {"command", "pamixer -t"}, {"mystery", 7}}}},
+            {"pages", QJsonArray{QJsonObject{{"name", "main"},
+                                             {"keys", QJsonArray{QJsonObject{{"position", 0},
+                                                                             {"label", "Vol"},
+                                                                             {"icon", "plus"},
+                                                                             {"color", "cyan"},
+                                                                             {"live", "volume"},
+                                                                             {"command", "pavucontrol"},
+                                                                             {"level", 2}},
+                                                                 QJsonObject{{"position", 1}, {"label", "Other"}},
+                                                                 QJsonObject{{"position", 15}, {"live", "media"}}}}},
+                                 QJsonObject{{"name", "second"}, {"keys", QJsonArray()}}}}};
+        write(dir.filePath("show/live.json"), QJsonDocument(set).toJson());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.load("live");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "live", 5000);
+        QCOMPARE(model.item(0).value("live").toString(), QString("volume"));
+        QCOMPARE(model.item(0).value("kind").toString(), QString("face"));
+        // A live screen with nothing else on it is still drawn.
+        QCOMPARE(model.item(15).value("live").toString(), QString("media"));
+        QCOMPARE(model.item(15).value("kind").toString(), QString("face"));
+        QCOMPARE(model.item(1).value("live").toString(), QString());
+        // An unrelated edit, then save: the set written is the set read, but for it.
+        model.setFace(1, "bell", "Bell", "");
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        const QJsonObject written = QJsonDocument::fromJson(out.readAll()).object();
+        QJsonObject expected = set;
+        {
+            QJsonArray pages = expected.value("pages").toArray();
+            QJsonObject main = pages[0].toObject();
+            QJsonArray keys = main.value("keys").toArray();
+            keys[1] = QJsonObject{{"position", 1}, {"label", "Bell"}, {"icon", "bell"}};
+            main.insert("keys", keys);
+            pages[0] = main;
+            expected.insert("pages", pages);
+        }
+        QCOMPARE(written, expected);
+        // Read back: the same screens, as written.
+        write(dir.filePath("show/live.json"), QJsonDocument(written).toJson());
+        DeckModel again(&driver);
+        again.load("live");
+        QTRY_VERIFY_WITH_TIMEOUT(again.folder() == "live", 5000);
+        QCOMPARE(again.item(0).value("live").toString(), QString("volume"));
+        QCOMPARE(again.item(0).value("command").toString(), QString("pavucontrol"));
+        QCOMPARE(again.item(15).value("live").toString(), QString("media"));
+    }
+
+    void deckLiveEditsUndoAndPreview()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        auto live = [&](int index) { return model.item(index).value("live").toString(); };
+        // The strip cell beside the knob shows the clock: one unsaved change,
+        // one undo step.
+        QCOMPARE(model.unsavedCount(), 0);
+        model.setLive(17, "clock");
+        QCOMPARE(live(17), QString("clock"));
+        QCOMPARE(model.item(17).value("kind").toString(), QString("face"));
+        QVERIFY(model.item(17).value("edited").toBool());
+        QCOMPARE(model.unsavedCount(), 1);
+        QVERIFY(model.canUndo());
+        model.undo();
+        QCOMPARE(live(17), QString());
+        QCOMPARE(model.unsavedCount(), 0);
+        model.redo();
+        QCOMPARE(live(17), QString("clock"));
+        QCOMPARE(model.unsavedCount(), 1);
+        // The preview is drawn as the live screen.
+        QTRY_VERIFY_WITH_TIMEOUT(callsLogged(dir.filePath("log")).join('\n').contains("--live clock"), 5000);
+        // Only the four kinds; anything else changes nothing.
+        model.setLive(17, "weather");
+        QCOMPARE(live(17), QString("clock"));
+        QCOMPARE(model.unsavedCount(), 1);
+        // Back to its own picture: the face it had underneath is still there.
+        model.setFace(3, "bell", "Bell", "red");
+        model.setLive(3, "system");
+        QCOMPARE(live(3), QString("system"));
+        QCOMPARE(model.item(3).value("label").toString(), QString("Bell"));
+        // Its colour still changes; the screen stays live.
+        model.setFace(3, "bell", "Bell", "blue");
+        QCOMPARE(live(3), QString("system"));
+        QCOMPARE(model.item(3).value("color").toString(), QString("blue"));
+        // An action dropped on it keeps it live too.
+        model.applyAction(3, terminalEntry());
+        QCOMPARE(live(3), QString("system"));
+        model.setLive(3, "");
+        QCOMPARE(live(3), QString());
+        QCOMPARE(model.item(3).value("icon").toString(), QString("terminal"));
+        // A picture would hide a live screen: choosing live drops it, and a
+        // picture chosen later drops live.
+        model.setImage(5, "images/photo.png");
+        model.setLive(5, "media");
+        QCOMPARE(model.item(5).value("image").toString(), QString());
+        QCOMPARE(model.item(5).value("kind").toString(), QString("face"));
+        model.undo();
+        QCOMPARE(model.item(5).value("image").toString(), QString("images/photo.png"));
+        model.redo();
+        model.setImage(5, "images/photo.png");
+        QCOMPARE(live(5), QString());
+        // Clear empties it.
+        model.setLive(6, "volume");
+        model.clearItem(6);
+        QCOMPARE(live(6), QString());
+        QCOMPARE(model.item(6).value("kind").toString(), QString("empty"));
+        // Controls have no screen.
+        model.setLive(100, "clock");
+        QCOMPARE(live(100), QString());
+    }
+
+    void driverRenderKeyPassesLive()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_ARGS", dir.filePath("args").toUtf8());
+        Driver driver(fake(), "/some/root");
+        QSignalSpy finished(&driver, &Driver::finished);
+        driver.renderKey(QJsonObject{{"live", "clock"}}, "daily", "/tmp/out.png", {}, "clock");
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(readLines(dir.filePath("args")),
+                 (QStringList{"render-key", "--json", "{\"live\":\"clock\"}", "--out", "/tmp/out.png", "--sets",
+                              "/some/root", "--set", "daily", "--live", "clock"}));
+    }
 };
 
 QTEST_MAIN(BerthTests)

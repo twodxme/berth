@@ -234,6 +234,46 @@ static void appIconPng(const QString &path, const QColor &color, const QString &
     img.save(path, "PNG");
 }
 
+// A live screen as `render-key --live` draws one with its sample values:
+// a big value over a small caption, on the slate style's near-black face.
+static void liveImage(const QString &path, const QString &kind)
+{
+    struct Sample { const char *kind, *value, *caption, *color; int fill; };
+    static const Sample samples[] = {{"volume", "45", "VOL", "#83c092", 45},
+                                     {"media", "Song", "ARTIST", "#d699b6", 60},
+                                     {"clock", "14:05", "FRI 4", "#dbbc7f", -1},
+                                     {"system", "23%", "CPU", "#7fbbb3", 23}};
+    const Sample *s = nullptr;
+    for (const Sample &sample : samples)
+        if (kind == sample.kind)
+            s = &sample;
+    if (!s)
+        return;
+    QImage img(128, 128, QImage::Format_ARGB32);
+    img.fill(QColor("#0b0b0d"));
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QColor("#e6e2d6"));
+    QFont f;
+    f.setPixelSize(QString(s->value).size() > 4 ? 34 : 40);
+    f.setBold(true);
+    p.setFont(f);
+    p.drawText(QRectF(0, 22, 128, 50), Qt::AlignCenter, s->value);
+    f.setPixelSize(16);
+    p.setFont(f);
+    p.setPen(QColor(s->color));
+    p.drawText(QRectF(0, 72, 128, 22), Qt::AlignCenter, s->caption);
+    if (s->fill >= 0) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#2a2a2e"));
+        p.drawRoundedRect(QRectF(20, 102, 88, 6), 3, 3);
+        p.setBrush(QColor(s->color));
+        p.drawRoundedRect(QRectF(20, 102, 88 * s->fill / 100.0, 6), 3, 3);
+    }
+    p.end();
+    img.save(path, "PNG");
+}
+
 static QQuickItem *findItem(QQuickItem *item, const QString &name)
 {
     if (item->objectName() == name)
@@ -417,6 +457,11 @@ int main(int argc, char *argv[])
     qputenv("FAKE_SETS", QString(R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"%1","live":false},{"folder":"travel","name":"Travel","live":false}])").arg(workName).toUtf8());
     qputenv("FAKE_SHOW_DIR", showDir.toUtf8());
     qputenv("FAKE_RENDER_IMAGE", preview.toUtf8());
+    // render-key --live KIND draws the live screen's sample face.
+    QDir().mkpath(root + "/livefaces");
+    for (const char *kind : {"volume", "media", "clock", "system"})
+        liveImage(root + "/livefaces/" + kind + ".png", kind);
+    qputenv("FAKE_LIVE_DIR", (root + "/livefaces").toUtf8());
     if (scenario == "h")
         qputenv("FAKE_WRITE_FAIL", "1");
     // A streamdock that predates `sets`: every call fails as too old.
@@ -510,7 +555,8 @@ int main(int argc, char *argv[])
 
     QQuickStyle::setStyle("Material");
     // Language: English unless the scenario starts with "de".
-    writeFile(root + "/lang/language", scenario.startsWith("de") ? "de\n" : "en\n");
+    // key-live-small is German too: the longest words at the smallest window.
+    writeFile(root + "/lang/language", scenario.startsWith("de") || scenario == "key-live-small" ? "de\n" : "en\n");
     const QString catalogs = QString(HARNESS_DIR) + "/i18n";
     Translator translator(root + "/lang/language", catalogs);
     app.installTranslator(&translator);
@@ -2496,6 +2542,239 @@ int main(int argc, char *argv[])
                     delete drag;
                 }
             }
+        }
+    } else if (scenario.startsWith("key-live")) {
+        // Shows: a strip cell and a key become live screens, previewed with
+        // the sample values and saved as `live`; back to their own picture.
+        // Shown: drawn, under no fading editor (a waiting control is dimmed).
+        auto shown = [&](QQuickItem *it) {
+            if (!it || !it->isVisible())
+                return false;
+            for (QQuickItem *p = it->parentItem(); p; p = p->parentItem())
+                if (!p->isVisible() || p->opacity() < 0.99)
+                    return false;
+            return true;
+        };
+        auto overlay = [&] {
+            return window->contentItem()->parentItem() ? window->contentItem()->parentItem() : window->contentItem();
+        };
+        // Opens the Shows list in `editor` and picks `kind` ("own" for its own picture).
+        auto choose = [&](QQuickItem *editor, const QString &kind, const QString &shot = {}) {
+            QQuickItem *box = editor ? findItem(editor, "keyShows") : nullptr;
+            if (!box) {
+                report("%s: no Shows list FAILED\n", qPrintable(scenario));
+                return false;
+            }
+            clickItem(box);
+            QTest::qWait(400);
+            QQuickItem *entry = findItem(overlay(), "keyShows-" + kind);
+            if (!entry || !shown(entry)) {
+                report("%s: no Shows entry %s FAILED\n", qPrintable(scenario), qPrintable(kind));
+                return false;
+            }
+            if (!shot.isEmpty())
+                grab(shot);
+            clickItem(entry);
+            QTest::qWait(400);
+            return true;
+        };
+        auto savedEntry = [&](int position) {
+            const QJsonArray savedKeys = QJsonDocument::fromJson(written()).object().value("pages").toArray()
+                                             .at(0).toObject().value("keys").toArray();
+            for (const QJsonValue &k : savedKeys)
+                if (k.toObject().value("position").toInt() == position)
+                    return k.toObject();
+            return QJsonObject();
+        };
+        // The latest preview of `index` is the sample face of `kind`.
+        auto previewIs = [&](int index, const QString &kind) {
+            const QImage preview(QUrl(deck.item(index).value("previewUrl").toString()).toLocalFile());
+            return !preview.isNull() && preview == QImage(root + "/livefaces/" + kind + ".png");
+        };
+        auto *keyEditor = item("keyInspector");
+        auto *labelEditor = item("labelInspector");
+        auto enabledIn = [&](QQuickItem *editor, const QString &name) {
+            QQuickItem *it = editor ? findItem(editor, name) : nullptr;
+            return it && it->isEnabled();
+        };
+        if (scenario == "key-live") {
+            // Strip cell 16 (under round button 1) shows the clock.
+            deck.setSelected(15);
+            QTest::qWait(400);
+            if (auto *row = item("labelPictureRow"))
+                clickItem(row);
+            QTest::qWait(400);
+            report("key-live: label editor shown=%d %s\n", shown(labelEditor), shown(labelEditor) ? "OK" : "FAILED");
+            choose(labelEditor, "clock", "key-live-menu");
+            const QVariantMap cell = deck.item(15);
+            QTest::qWait(800);
+            QQuickItem *note = labelEditor ? findItem(labelEditor, "keyLiveNote") : nullptr;
+            const QString noteText = note && shown(note) ? note->property("text").toString() : QString();
+            report("key-live: live=%s label kept=%s unsaved=%d note='%s' %s\n", qPrintable(cell.value("live").toString()),
+                   qPrintable(cell.value("label").toString()), deck.unsavedCount(), qPrintable(noteText),
+                   cell.value("live") == "clock" && cell.value("label") == "Vol" && deck.unsavedCount() == 1
+                           && noteText == "This screen shows the clock live." ? "OK" : "FAILED");
+            report("key-live: render-key --live clock=%d preview is the clock=%d %s\n",
+                   int(cliLog().contains("--live clock")), int(previewIs(15, "clock")),
+                   cliLog().contains("--live clock") && previewIs(15, "clock") ? "OK" : "FAILED");
+            // Label, icon and picture wait; the colour still applies.
+            const bool title = enabledIn(labelEditor, "titleField"), apps = enabledIn(labelEditor, "appIconsButton"),
+                       face = labelEditor && shown(findItem(labelEditor, "faceSwitch")),
+                       icons = labelEditor && shown(findItem(labelEditor, "iconSearch")),
+                       swatch = enabledIn(labelEditor, "swatch-blue");
+            report("key-live: enabled title=%d app icons=%d; shown face switch=%d icons=%d; swatch enabled=%d %s\n",
+                   title, apps, face, icons, swatch, !title && !apps && !face && !icons && swatch ? "OK" : "FAILED");
+            if (labelEditor)
+                if (QQuickItem *blue = findItem(labelEditor, "swatch-blue"))
+                    clickItem(blue);
+            QTest::qWait(400);
+            report("key-live: colour=%s live=%s %s\n", qPrintable(deck.item(15).value("color").toString()),
+                   qPrintable(deck.item(15).value("live").toString()),
+                   deck.item(15).value("color") == "blue" && deck.item(15).value("live") == "clock" ? "OK" : "FAILED");
+            grab("key-live");
+            // A key: Key 7 shows CPU and memory, its action untouched.
+            deck.setSelected(6);
+            QTest::qWait(400);
+            choose(keyEditor, "system");
+            QTest::qWait(800);
+            QQuickItem *chip = item("actionChip-6");
+            report("key-live: key 7 live=%s chip enabled=%d preview is system=%d %s\n",
+                   qPrintable(deck.item(6).value("live").toString()), chip && chip->isEnabled(),
+                   int(previewIs(6, "system")),
+                   deck.item(6).value("live") == "system" && chip && chip->isEnabled() && previewIs(6, "system")
+                       ? "OK" : "FAILED");
+            grab("key-live-key");
+            // Saved: `live` goes to the service with each screen, the rest as it was.
+            deck.save();
+            QTest::qWait(800);
+            const QJsonObject strip = savedEntry(15), key7 = savedEntry(6);
+            report("key-live: saved 16=%s 7=%s %s\n", QJsonDocument(strip).toJson(QJsonDocument::Compact).constData(),
+                   QJsonDocument(key7).toJson(QJsonDocument::Compact).constData(),
+                   strip == QJsonObject{{"position", 15}, {"label", "Vol"}, {"live", "clock"}, {"color", "blue"}}
+                           && key7 == QJsonObject{{"position", 6}, {"label", "Night"}, {"icon", "dot"},
+                                                  {"color", "muted"}, {"command", "omarchy-launch-night"},
+                                                  {"live", "system"}}
+                       ? "OK" : "FAILED");
+        } else if (scenario == "key-live-off") {
+            // Key 7 shows the song playing; back to its own picture.
+            deck.setLive(6, "media");
+            deck.setSelected(6);
+            QTest::qWait(1000);
+            grab("key-live-off-before");
+            choose(keyEditor, "own");
+            QTest::qWait(800);
+            const QVariantMap key7 = deck.item(6);
+            QQuickItem *grid = keyEditor ? findItem(keyEditor, "iconSearch") : nullptr;
+            report("key-live-off: live='%s' label=%s icons shown=%d title enabled=%d unsaved=%d %s\n",
+                   qPrintable(key7.value("live").toString()), qPrintable(key7.value("label").toString()),
+                   shown(grid), enabledIn(keyEditor, "titleField"), deck.unsavedCount(),
+                   key7.value("live").toString().isEmpty() && key7.value("label") == "Night" && shown(grid)
+                           && enabledIn(keyEditor, "titleField") && deck.unsavedCount() == 0
+                       ? "OK" : "FAILED");
+            grab("key-live-off");
+            // Ctrl+Z (the keyboard back on the pad) brings the live screen back.
+            key(Qt::Key_Escape);
+            key(Qt::Key_Z, Qt::ControlModifier);
+            QTest::qWait(300);
+            report("key-live-off: undo live=%s %s\n", qPrintable(deck.item(6).value("live").toString()),
+                   deck.item(6).value("live") == "media" ? "OK" : "FAILED");
+        } else {
+            // German at the smallest window: Shows, the face switch, the note
+            // and the action all fit, nothing cut short; the list too.
+            window->resize(900, 640);
+            QTest::qWait(300);
+            deck.setSelected(6);
+            QTest::qWait(400);
+            auto problems = [&](QQuickItem *editor, const QStringList &names) {
+                QStringList bad;
+                if (!editor)
+                    return QString("no editor");
+                const QRectF box = editor->mapRectToScene(QRectF(0, 0, editor->width(), editor->height()));
+                QList<QPair<QString, QRectF>> rects;
+                for (const QString &name : names) {
+                    QQuickItem *it = findItem(editor, name);
+                    if (!it || !shown(it)) {
+                        bad << name + " missing";
+                        continue;
+                    }
+                    const QRectF r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height()));
+                    if (!box.contains(r))
+                        bad << name + " outside";
+                    if (r.width() < 1 || r.height() < 1)
+                        bad << name + " empty";
+                    // Text cut short: its own, or its content's.
+                    QQuickItem *text = it->property("contentItem").value<QQuickItem *>();
+                    for (QQuickItem *t : {it, text})
+                        if (t && t->property("truncated").toBool())
+                            bad << name + " truncated";
+                    // Wrapped text taller than the room it sits in.
+                    if (it->property("wrapMode").isValid() && it->parentItem() && it->height() > it->parentItem()->height())
+                        bad << name + " overflows";
+                    for (const auto &[other, o] : rects)
+                        if (r.intersects(o))
+                            bad << name + " overlaps " + other;
+                    rects.append({name, r});
+                }
+                return bad.join(", ");
+            };
+            // Its own picture first: Shows and the face switch side by side.
+            // German at 900 px: the caption gives way and titles the list.
+            QQuickItem *caption = keyEditor ? findItem(keyEditor, "keyShowsCaption") : nullptr;
+            report("key-live-small: own picture caption shown=%d\n", caption && caption->isVisible());
+            const QString ownBad = problems(keyEditor, {"keyShows", "faceSwitch", "iconSearch",
+                                                        "titleField", "swatch-foreground", "appIconsButton",
+                                                        "actionChip-6"});
+            report("key-live-small: own picture problems=[%s] %s\n", qPrintable(ownBad), ownBad.isEmpty() ? "OK" : "FAILED");
+            grab("key-live-small-own");
+            choose(keyEditor, "system", "key-live-small-menu");
+            QTest::qWait(800);
+            QQuickItem *note = keyEditor ? findItem(keyEditor, "keyLiveNote") : nullptr;
+            QQuickItem *box = keyEditor ? findItem(keyEditor, "keyShows") : nullptr;
+            const QString shownText = box ? box->property("displayText").toString() : QString();
+            const QString bad = problems(keyEditor, {"keyShowsCaption", "keyShows", "keyLiveNote", "titleField",
+                                                     "swatch-foreground", "appIconsButton", "actionChip-6"});
+            report("key-live-small: shows='%s' note='%s' problems=[%s] %s\n", qPrintable(shownText),
+                   note ? qPrintable(note->property("text").toString()) : "?", qPrintable(bad),
+                   shownText == "CPU und Speicher" && note
+                           && note->property("text") == "Dieser Bildschirm zeigt CPU und Speicher live." && bad.isEmpty()
+                       ? "OK" : "FAILED");
+            grab("key-live-small");
+            // The list, open: every choice inside the window, none cut short.
+            if (box)
+                clickItem(box);
+            QTest::qWait(400);
+            QStringList listBad;
+            const QRectF win(0, 0, window->width(), window->height());
+            for (const QString &kind : {QString("own"), QString("volume"), QString("media"), QString("clock"), QString("system")}) {
+                QQuickItem *entry = findItem(overlay(), "keyShows-" + kind);
+                if (!entry || !shown(entry)) {
+                    listBad << kind + " missing";
+                    continue;
+                }
+                if (!win.contains(entry->mapRectToScene(QRectF(0, 0, entry->width(), entry->height()))))
+                    listBad << kind + " outside";
+                QQuickItem *row = entry->property("contentItem").value<QQuickItem *>();
+                for (QQuickItem *t : row ? row->childItems() : QList<QQuickItem *>())
+                    if (t->property("truncated").toBool())
+                        listBad << kind + " truncated";
+            }
+            report("key-live-small: list problems=[%s] %s\n", qPrintable(listBad.join(", ")),
+                   listBad.isEmpty() ? "OK" : "FAILED");
+            key(Qt::Key_Escape);
+            QTest::qWait(300);
+            // The strip cell's editor, live, at the same size.
+            deck.setSelected(16);
+            QTest::qWait(400);
+            if (auto *row = item("labelPictureRow"))
+                clickItem(row);
+            QTest::qWait(400);
+            choose(labelEditor, "volume");
+            QTest::qWait(800);
+            const QString stripBad = problems(labelEditor, {"keyShowsCaption", "keyShows", "keyLiveNote", "titleField",
+                                                            "swatch-foreground", "appIconsButton"});
+            report("key-live-small: strip live=%s problems=[%s] %s\n", qPrintable(deck.item(16).value("live").toString()),
+                   qPrintable(stripBad), deck.item(16).value("live") == "volume" && stripBad.isEmpty() ? "OK" : "FAILED");
+            grab("key-live-small-strip");
         }
     } else if (scenario == "keys-nav") {
         // Up from the top row goes to the pair above that column; Down comes back.

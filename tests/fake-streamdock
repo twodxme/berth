@@ -316,15 +316,20 @@ ERR
     fi
     # FAKE_RENDER_IMAGE (if set) is copied to the --out path, so a window
     # harness gets a real preview picture; a key with --icon-image gets that
-    # picture instead, so an app's icon shows on its key.
+    # picture instead, so an app's icon shows on its key, and a key with
+    # --live KIND gets $FAKE_LIVE_DIR/KIND.png (if there), its sample face.
     icon_image=
+    live=
     prev=
     for arg in "$@"; do
         [ "$prev" = --icon-image ] && icon_image=$arg
+        [ "$prev" = --live ] && live=$arg
         prev=$arg
     done
     if [ -n "${FAKE_RENDER_IMAGE:-}" ] && [ "$4" = --out ]; then
-        if [ -n "$icon_image" ] && [ -r "$icon_image" ]; then
+        if [ -n "$live" ] && [ -r "${FAKE_LIVE_DIR:-}/$live.png" ]; then
+            cp "$FAKE_LIVE_DIR/$live.png" "$5"
+        elif [ -n "$icon_image" ] && [ -r "$icon_image" ]; then
             cp "$icon_image" "$5"
         else
             cp "$FAKE_RENDER_IMAGE" "$5"

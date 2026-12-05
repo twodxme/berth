@@ -59,9 +59,10 @@ public:
     // The window classes of the open windows, lowercase and sorted.
     void apps();
     // `iconImage`, when given, is the full path of the key's icon picture
-    // (its icon_image), passed as --icon-image.
+    // (its icon_image), passed as --icon-image; `live`, when given, draws the
+    // key as that live screen with sample values (--live).
     void renderKey(const QJsonObject &key, const QString &folder, const QString &outPath,
-                   const QString &iconImage = {});
+                   const QString &iconImage = {}, const QString &live = {});
 
 signals:
     void finished(const QString &op, const QJsonValue &result);
