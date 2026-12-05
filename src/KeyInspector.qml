@@ -38,7 +38,8 @@ Item {
     // Text typed and not applied yet; it applies when the field is left, or
     // through commit().
     readonly property bool uncommitted: editable && (titleField.activeFocus && titleField.text.trim() !== info.label
-                                                     || minutesField.activeFocus && minutesField.text !== String(timerMinutes)
+                                                     || isTimer && minutesField.activeFocus
+                                                        && minutesField.text !== String(timerMinutes)
                                                      || chip.uncommitted)
 
     // The title the field last loaded. Another item, or `force` (revert),
@@ -66,15 +67,18 @@ Item {
             applyMinutes()
         chip.commit()
     }
-    // A timer's length in whole minutes, as the Minutes field shows it.
+    // A timer's length in whole minutes, as the Minutes field shows it
+    // (a length set by hand in seconds is rounded; a hint shows it exactly).
     readonly property int timerMinutes: Math.round((info.timerSeconds || 0) / 60)
-    // The minutes typed (1 to 1440), or the length it had back in the field.
+    // The minutes typed (digits only, 1 to 1440) become the length; anything
+    // else puts the length it has back in the field. Typing the rounded
+    // minutes of an inexact length writes them.
     function applyMinutes() {
-        const minutes = parseInt(minutesField.text, 10)
-        if (editable && minutesField.acceptableInput && minutes !== timerMinutes)
+        const text = minutesField.text
+        const minutes = /^[0-9]{1,4}$/.test(text) ? parseInt(text, 10) : 0
+        if (editable && isTimer && minutes >= 1 && minutes <= 1440 && minutes * 60 !== info.timerSeconds)
             deck.setTimerSeconds(index, minutes * 60)
-        else
-            minutesField.text = String(timerMinutes)
+        minutesField.text = String(timerMinutes)
     }
     // The face with `icon` and `color` and the typed title, and `iconImage`
     // (an app's icon; left out: the one the key has). Leaving the title
@@ -560,11 +564,13 @@ Item {
                     implicitWidth: inspector.unit * 8
                     horizontalAlignment: TextInput.AlignRight
                     inputMethodHints: Qt.ImhDigitsOnly
-                    validator: IntValidator { bottom: 1; top: 1440 }
+                    // Digits only: no group separators ("1.000") to misread.
+                    validator: RegularExpressionValidator { regularExpression: /[0-9]{1,4}/ }
                     placeholderText: qsTr("Minutes")
-                    onEditingFinished: inspector.applyMinutes()
-                    // Enter on a number out of range puts the length back
-                    // (the field itself only finishes on a valid one).
+                    // Enter, or leaving the field (empty text included, which
+                    // never finishes editing), applies or puts the length back.
+                    onAccepted: inspector.applyMinutes()
+                    onActiveFocusChanged: if (!activeFocus) inspector.applyMinutes()
                     function enter(event) {
                         if (!acceptableInput)
                             inspector.applyMinutes()
@@ -578,6 +584,16 @@ Item {
                     color: "#c7c7cc"
                     font.pixelSize: 13
                 }
+            }
+            // A length set by hand that is no whole number of minutes.
+            Text {
+                objectName: "timerExact"
+                visible: inspector.isTimer && inspector.info.timerSeconds % 60 !== 0
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: qsTr("Now %1 s").arg(inspector.info.timerSeconds)
+                color: "#c7c7cc"
+                font.pixelSize: 11
             }
             Text {
                 objectName: "timerNote"

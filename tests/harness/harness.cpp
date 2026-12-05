@@ -2863,15 +2863,83 @@ int main(int argc, char *argv[])
                    minutes ? qPrintable(minutes->property("text").toString()) : "?",
                    deck.item(6).value("timerSeconds") == 600 && minutes && minutes->property("text") == "10"
                        ? "OK" : "FAILED");
-            // One undo step back is 25 minutes again.
+            // Typed: 1440 is the most (24 hours).
+            auto typeMinutes = [&](const QByteArray &text, bool enter) {
+                if (!minutes)
+                    return;
+                clickItem(minutes);
+                QTest::qWait(100);
+                key(Qt::Key_A, Qt::ControlModifier);
+                for (char ch : text)
+                    QTest::keyClick(window, ch);
+                if (enter)
+                    key(Qt::Key_Return);
+                QTest::qWait(300);
+            };
+            typeMinutes("1440", true);
+            report("key-timer: 1440 minutes seconds=%d %s\n", deck.item(6).value("timerSeconds").toInt(),
+                   deck.item(6).value("timerSeconds") == 86400 ? "OK" : "FAILED");
+            // 0, then Tab out of the field (the title is off while live): no
+            // write, the real minutes back.
+            typeMinutes("0", false);
+            key(Qt::Key_Tab);
+            QTest::qWait(300);
+            report("key-timer: 0 then left seconds=%d field='%s' focus left=%d %s\n", deck.item(6).value("timerSeconds").toInt(),
+                   minutes ? qPrintable(minutes->property("text").toString()) : "?", minutes && !minutes->hasActiveFocus(),
+                   deck.item(6).value("timerSeconds") == 86400 && minutes && minutes->property("text") == "1440"
+                           && !minutes->hasActiveFocus()
+                       ? "OK" : "FAILED");
+            // Emptied, then left: the same.
+            typeMinutes("", false);
+            key(Qt::Key_Tab);
+            QTest::qWait(300);
+            report("key-timer: empty then left field='%s' %s\n",
+                   minutes ? qPrintable(minutes->property("text").toString()) : "?",
+                   minutes && minutes->property("text") == "1440" ? "OK" : "FAILED");
+            // A length in seconds set by hand: shown rounded with a hint;
+            // typing the rounded minutes writes them.
+            deck.setTimerSeconds(6, 90);
+            QTest::qWait(300);
+            QQuickItem *exact = keyEditor ? findItem(keyEditor, "timerExact") : nullptr;
+            report("key-timer: 90 s field='%s' hint='%s' %s\n",
+                   minutes ? qPrintable(minutes->property("text").toString()) : "?",
+                   exact && shown(exact) ? qPrintable(exact->property("text").toString()) : "",
+                   minutes && minutes->property("text") == "2" && exact && shown(exact)
+                           && exact->property("text") == "Now 90 s"
+                       ? "OK" : "FAILED");
+            grab("key-timer-exact");
+            typeMinutes("2", true);
+            report("key-timer: typed 2 seconds=%d hint shown=%d %s\n", deck.item(6).value("timerSeconds").toInt(),
+                   shown(exact), deck.item(6).value("timerSeconds") == 120 && !shown(exact) ? "OK" : "FAILED");
+            typeMinutes("10", true);
+            // A library entry dropped on the timer changes nothing hidden.
+            {
+                const QVariantMap before = deck.item(6);
+                if (auto *panel = item("actionLibrary"))
+                    QMetaObject::invokeMethod(panel, "focusSearch");
+                QTest::qWait(100);
+                for (QChar ch : QString("terminal"))
+                    QTest::keyClick(window, ch.toLatin1());
+                QTest::qWait(200);
+                key(Qt::Key_Down);
+                key(Qt::Key_Return);
+                QTest::qWait(400);
+                report("key-timer: library Enter on the timer unchanged=%d %s\n", deck.item(6) == before,
+                       deck.item(6) == before ? "OK" : "FAILED");
+                key(Qt::Key_Escape);
+                QTest::qWait(200);
+            }
+            // One undo step back is 25 minutes again (each length was one step).
             key(Qt::Key_Escape);
-            deck.undo();
+            for (int i = 0; i < 5; ++i)
+                deck.undo();
             QTest::qWait(300);
             report("key-timer: undo seconds=%d field='%s' %s\n", deck.item(6).value("timerSeconds").toInt(),
                    minutes ? qPrintable(minutes->property("text").toString()) : "?",
                    deck.item(6).value("timerSeconds") == 1500 && minutes && minutes->property("text") == "25"
                        ? "OK" : "FAILED");
-            deck.redo();
+            for (int i = 0; i < 5; ++i)
+                deck.redo();
             QTest::qWait(300);
             // A strip cell's Shows has agents but no timer.
             deck.setSelected(15);
@@ -2966,6 +3034,31 @@ int main(int argc, char *argv[])
                            && bad.isEmpty()
                        ? "OK" : "FAILED");
             grab("key-timer-small");
+            // German group separators are no digits: "1.000" is 1000 minutes,
+            // "2.000" is too long and changes nothing.
+            if (QQuickItem *minutes = keyEditor ? findItem(keyEditor, "timerMinutes") : nullptr) {
+                auto typeMinutes = [&](const QByteArray &text) {
+                    clickItem(minutes);
+                    QTest::qWait(100);
+                    key(Qt::Key_A, Qt::ControlModifier);
+                    for (char ch : text)
+                        QTest::keyClick(window, ch);
+                    key(Qt::Key_Return);
+                    QTest::qWait(300);
+                };
+                typeMinutes("1.000");
+                const int thousand = deck.item(6).value("timerSeconds").toInt();
+                const QString thousandText = minutes->property("text").toString();
+                typeMinutes("2.000");
+                report("key-timer-small: '1.000' seconds=%d field='%s'; '2.000' seconds=%d field='%s' %s\n", thousand,
+                       qPrintable(thousandText), deck.item(6).value("timerSeconds").toInt(),
+                       qPrintable(minutes->property("text").toString()),
+                       thousand == 60000 && thousandText == "1000" && deck.item(6).value("timerSeconds") == 60000
+                               && minutes->property("text") == "1000"
+                           ? "OK" : "FAILED");
+                key(Qt::Key_Escape);
+                QTest::qWait(200);
+            }
             if (box)
                 clickItem(box);
             QTest::qWait(400);

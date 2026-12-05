@@ -706,9 +706,16 @@ void DeckModel::setLive(int index, const QString &kind)
     });
 }
 
+bool DeckModel::isTimerKey(int index) const
+{
+    const QJsonObject key = current(m_set, index);
+    return key.value("live").toString() == "timer" && key.value("image").toString().isEmpty()
+        && drawsLive(index, "timer");
+}
+
 void DeckModel::setTimerSeconds(int index, int seconds)
 {
-    if (!drawsLive(index, "timer") || current(m_set, index).value("live").toString() != "timer")
+    if (!isTimerKey(index))
         return;
     edit(index, [&](QJsonObject &json) {
         json.insert("timer_seconds", std::clamp(seconds, MinTimerSeconds, MaxTimerSeconds));
@@ -730,6 +737,9 @@ void DeckModel::applyAction(int index, const QVariantMap &entry)
     if (const int control = PadLayout::controlForStrip(index); control != -1)
         index = control;
     const QString kind = entry.value("kind").toString(), value = entry.value("value").toString();
+    // A timer key runs no action: nothing dropped on it would show or run.
+    if (isTimerKey(index))
+        return;
     // "Open folder": a new folder behind the key (keys only).
     if (kind == "folder") {
         makeFolderWith(index, entry.value("icon").toString(), entry.value("color").toString());

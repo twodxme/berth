@@ -3445,6 +3445,18 @@ private slots:
         };
         QCOMPARE(savedKey(3), (QJsonObject{{"position", 3}, {"icon", "bell"}, {"label", "Focus"}, {"color", "red"},
                                            {"live", "timer"}, {"timer_seconds", 600}}));
+        // A timer runs no action: a library entry dropped on it changes nothing.
+        const int undoable = model.unsavedCount();
+        const QVariantMap timerKey = model.item(3);
+        model.applyAction(3, terminalEntry());
+        model.applyAction(3, QVariantMap{{"title", "Folder"}, {"icon", "folder"}, {"color", "blue"}, {"kind", "folder"},
+                                         {"value", ""}});
+        QCOMPARE(model.item(3), timerKey);
+        QCOMPARE(model.unsavedCount(), undoable);
+        // A length set by hand in seconds is kept as it is.
+        model.setTimerSeconds(3, 90);
+        QCOMPARE(seconds(3), 90);
+        model.setTimerSeconds(3, 600);
         // Another live screen: the length goes with the timer.
         model.setLive(3, "clock");
         QCOMPARE(seconds(3), 0);

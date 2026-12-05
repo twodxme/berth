@@ -138,6 +138,7 @@ public:
     // Anything but a timer key changes nothing.
     Q_INVOKABLE void setTimerSeconds(int index, int seconds);
     Q_INVOKABLE void setAction(int index, const QString &kind, const QString &value);
+    // A timer key (see setLive) takes no library entry: nothing changes.
     // One undo step: give `index` the library entry's action ({title, icon,
     // color, kind, value}) and, where there is a screen (a key, or the strip
     // beside a round button or knob), its face too, unless it shows a picture.
@@ -195,6 +196,8 @@ private:
     QJsonObject current(const QJsonObject &set, int index) const;
     // The service draws live screen `kind` on screen `index`.
     bool drawsLive(int index, const QString &kind) const;
+    // `index` is a key the service draws as a timer (no action of its own).
+    bool isTimerKey(int index) const;
     // Inside a folder, position 0 is the service's back key.
     bool isBackKey(int index) const { return !m_path.isEmpty() && index == 0; }
     // Drop open folders `m_set` no longer has; true when any went.
