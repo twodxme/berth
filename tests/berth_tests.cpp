@@ -1891,6 +1891,48 @@ private slots:
         QCOMPARE(deck.folder(), QString("daily"));
     }
 
+    void wiringIgnoresAppDrivenSwitches()
+    {
+        QTemporaryDir dir;
+        auto state = [&](const char *set, const char *picked, const char *byApp) {
+            writeAtomic(dir.filePath("state.json"),
+                        QString(R"({"connected":true,"asleep":false,"set":"%1","picked":"%2","by_app":%3})")
+                            .arg(set, picked, byApp ? QString("\"%1\"").arg(byApp) : QString("null"))
+                            .toUtf8());
+        };
+        state("daily", "daily", nullptr);
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false},{"folder":"travel","name":"Travel","live":false}])");
+        LiveView live(dir.path(), activeService(), 50);
+        Driver deckDriver(fake()), setsDriver(fake());
+        DeckModel deck(&deckDriver);
+        SetList sets(&setsDriver);
+        wireBerth(live, deck, sets);
+        QTRY_COMPARE_WITH_TIMEOUT(deck.folder(), QString("daily"), 5000);
+        // An app rule puts Work on the pad: the open set, clean, stays, and
+        // the picked set is still the live one.
+        state("work", "daily", "code");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setFolder(), QString("work"), 5000);
+        QTest::qWait(300);
+        QCOMPARE(deck.folder(), QString("daily"));
+        QCOMPARE(sets.liveFolder(), QString("daily"));
+        // The app leaves the front: back to the pick, still nothing reloads.
+        int loads = 0;
+        QObject::connect(&deckDriver, &Driver::finished, &deck, [&](const QString &op) { loads += op == "show"; });
+        state("daily", "daily", nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(live.setFolder(), QString("daily"), 5000);
+        QTest::qWait(300);
+        QCOMPARE(deck.folder(), QString("daily"));
+        QCOMPARE(loads, 0);
+        // A set key pressed while the app is in front changes the pick: the
+        // open set followed the pick, so it follows it now.
+        state("work", "daily", "code");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setFolder(), QString("work"), 5000);
+        state("work", "travel", "code");
+        QTRY_COMPARE_WITH_TIMEOUT(deck.folder(), QString("travel"), 5000);
+        QCOMPARE(sets.liveFolder(), QString("travel"));
+    }
+
     void wiringCommitsTypedTextBeforeFollowing()
     {
         QTemporaryDir dir;

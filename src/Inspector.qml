@@ -14,6 +14,13 @@ Item {
     signal pictureDropped(int index, string path)
     // Change… on an action: the library search takes the keyboard.
     signal changeRequested()
+    // Pad settings' Switch sets by app: the window opens the rules.
+    signal rulesRequested()
+
+    // The height the window gives the inspector: the pad's settings are
+    // taller than the rest and get the room they need, on the grid.
+    readonly property int wantedHeight: isPad ? Math.max(unit * 21, Math.ceil(padEditor.implicitHeight / unit) * unit)
+                                              : unit * 21
 
     readonly property int index: deck.selected
     readonly property bool isScreen: index >= 0 && index < deck.gridCount + deck.stripCount
@@ -116,11 +123,17 @@ Item {
         onChangeRequested: inspector.changeRequested()
     }
 
+    // Held at its own height from the top, so it is not squeezed while the
+    // inspector shrinks under it as it fades out.
     PadInspector {
         id: padEditor
         objectName: "padInspector"
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: Math.max(implicitHeight, parent.height)
         unit: inspector.unit
+        onRulesRequested: inspector.rulesRequested()
         opacity: inspector.isPad ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }

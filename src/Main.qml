@@ -31,7 +31,12 @@ ApplicationWindow {
     // Bumped whenever the set list arrives, so bindings that ask the list
     // through a method re-read it.
     property int listRevision: 0
-    readonly property string liveFolder: (listRevision, live.setFolder || sets.liveFolder())
+    // The set on the pad right now, which an app rule may have chosen.
+    readonly property string padFolder: (listRevision, live.setFolder || sets.liveFolder())
+    // The live set: the one picked by hand (Space and Make live change it). While
+    // an app is in front the pad shows that app's set instead, and the pick
+    // comes back when the app leaves the front.
+    readonly property string liveFolder: live.pickedFolder || padFolder
 
     // An action waiting on the unsaved-edits question, and whether it now
     // waits for a save to reach the disk.
@@ -46,8 +51,8 @@ ApplicationWindow {
     readonly property alias setMenu: toolbar.setMenu
 
     // A menu that is open counts too: its keys are its own.
-    readonly property bool dialogOpen: confirm.visible || crop.visible || overlay.visible || setMenu.dialogOpen
-                                       || setMenu.popupOpen || inPopup(activeFocusItem)
+    readonly property bool dialogOpen: confirm.visible || crop.visible || overlay.visible || rules.visible
+                                       || setMenu.dialogOpen || setMenu.popupOpen || inPopup(activeFocusItem)
 
     function inPopup(item) {
         for (let it = item; it; it = it.parent)
@@ -310,7 +315,7 @@ ApplicationWindow {
         // Some keyboards report "?" with Shift held, some without.
         sequences: ["?", "Shift+?"]
         context: Qt.ApplicationShortcut
-        enabled: !confirm.visible && !crop.visible && !setMenu.dialogOpen
+        enabled: !confirm.visible && !crop.visible && !rules.visible && !setMenu.dialogOpen
         onActivated: overlay.visible ? overlay.close() : overlay.open()
     }
     Shortcut {
@@ -385,7 +390,9 @@ ApplicationWindow {
         LayoutMirroring.childrenInherit: true
 
         readonly property int libraryWidth: 240
-        readonly property int inspectorHeight: win.unit * 21
+        // Taller while the pad's settings show; the pad drawing makes room.
+        property int inspectorHeight: inspector.wantedHeight
+        Behavior on inspectorHeight { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
 
         // Everything the frosted toolbar and inspector blur: the canvas and
         // the library column's backing.
@@ -506,6 +513,7 @@ ApplicationWindow {
                 onChooseImage: (index) => win.chooseImage(index)
                 onPictureDropped: (index, path) => win.cropPicture(index, path)
                 onChangeRequested: actionLibrary.focusSearch()
+                onRulesRequested: rules.open()
             }
         }
 
@@ -564,6 +572,7 @@ ApplicationWindow {
             height: implicitHeight
             unit: win.unit
             liveFolder: win.liveFolder
+            padFolder: win.padFolder
             unsaved: win.unsaved
             onSaveRequested: win.save()
             onRevertRequested: win.revert()
@@ -638,5 +647,12 @@ ApplicationWindow {
     ShortcutsOverlay {
         id: overlay
         unit: win.unit
+    }
+
+    AppRulesDialog {
+        id: rules
+        unit: win.unit
+        // Back to the pad's settings, where the rules were opened from.
+        onClosed: padView.forceActiveFocus()
     }
 }

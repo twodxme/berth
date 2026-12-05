@@ -1,3 +1,4 @@
 {
-"%n changes not saved": {"one": "%n change not saved", "other": "%n changes not saved"}
+"%n changes not saved": {"one": "%n change not saved", "other": "%n changes not saved"},
+"%n rules": {"one": "%n rule", "other": "%n rules"}
 }

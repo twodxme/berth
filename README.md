@@ -10,7 +10,7 @@ Edit what your Stream Dock N1 shows. Berth draws the pad as it is right now, let
 - **Pad** (middle): the N1 drawn front-on, as it sits on the desk. The two round buttons and the knob sit on top, each over one of the strip's three small screens; below them are the 3 x 5 keys. Each strip screen is the label of the control above it: the two round buttons carry their names underneath, and picking a button, the knob or its strip screen selects that control and its label together. Keys lift on hover; an empty key shows a faint "+".
 - **Action library** (right): ready-made actions (apps, media, volume, Omarchy, and your other sets), with a search field at the top. Drag one onto a key or control, or highlight it and press Enter to apply it to the selection.
 - **Inspector** (bottom): edits the selection. For a key, its picture or icon, title, colour and action; for a round button, its press and its label picture; for the knob, Turn right, Turn left, Press and its label picture.
-- **Pad settings**: click the pad's case (or press Esc, then P) and the inspector shows the pad's own settings: brightness, key style (Slate, Neon or Vivid), and whether the pad goes blank when the pad program stops. They change the pad at once and belong to the pad, not to a set, so they are not part of Save, Revert or undo.
+- **Pad settings**: click the pad's case (or press Esc, then P) and the inspector shows the pad's own settings: brightness, dimming at night (to its own night brightness, while night light is on), key style (Slate, Neon or Vivid), turning off while the screen is locked or off, whether the pad goes blank when the pad program stops, and switching sets by app: rules such as "while Code is in front, show Work", picked from the open apps or typed as a window class. They change the pad at once and belong to the pad, not to a set, so they are not part of Save, Revert or undo. While an app rule has switched the pad, the status pill says so ("On your pad: Work, for Code"); the set you are editing stays open, and your own set comes back when you leave the app.
 - Problems slide down in a banner under the toolbar; only questions that need an answer (unsaved edits, deleting a set) open a dialog.
 
 ## How it fits with the streamdock service
@@ -19,7 +19,7 @@ The `streamdock` service is what drives the pad. Berth never talks to the hardwa
 
 - **Editing:** Berth reads and writes sets in `~/.config/streamdock/sets` by calling the `streamdock` command (`streamdock sets ...`, `streamdock render-key`). It never edits those files itself.
 - **Seeing the pad:** the window shows a live mirror of the pad from `$XDG_RUNTIME_DIR/streamdock/live` (`state.json` and one picture per screen), which the service keeps up to date. If the service is not running, the screens are empty and a Start button appears.
-- **Pad settings:** read and changed with `streamdock sets pad`. Berth watches `~/.config/streamdock/pad.yaml` (which it never writes) and follows changes made elsewhere, such as Omarchy's Appearance panel.
+- **Pad settings:** read and changed with `streamdock sets pad`, the app rules with `streamdock sets rules` (and the open apps listed with `streamdock sets apps`). Berth watches `~/.config/streamdock/pad.yaml` (which it never writes) and follows changes made elsewhere, such as Omarchy's Appearance panel.
 - **Going live:** the set you edit is not on the pad until you make it live (Space, or "Make live").
 
 ## Requirements

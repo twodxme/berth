@@ -27,6 +27,8 @@
         <file alias="InspectorField.qml">InspectorField.qml</file>
         <file alias="KeyInspector.qml">KeyInspector.qml</file>
         <file alias="palette.js">palette.js</file>
+        <file alias="appname.js">appname.js</file>
+        <file alias="AppRulesDialog.qml">AppRulesDialog.qml</file>
         <file alias="actions.json">actions.json</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>

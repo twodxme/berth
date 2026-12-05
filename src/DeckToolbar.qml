@@ -9,7 +9,10 @@ Item {
     id: toolbar
 
     property int unit: 8
+    // The live (picked) set, and the set on the pad, which an app rule may
+    // have chosen instead.
     property string liveFolder: ""
+    property string padFolder: ""
     // Edits waiting anywhere, typed-but-not-applied ones included.
     property bool unsaved: false
 
@@ -84,6 +87,11 @@ Item {
             readonly property bool shown: live.checked && (deck.folder !== "" || toolbar.status !== "notLive")
             unit: toolbar.unit
             status: toolbar.status
+            byApp: live.byApp
+            padSetName: live.setName || (sets.count, sets.nameOf(toolbar.padFolder)) || toolbar.padFolder
+            openOnPad: deck.folder !== "" && deck.folder === toolbar.padFolder
+            Layout.maximumWidth: implicitWidth
+            Layout.fillWidth: true
             opacity: shown ? 1 : 0
             enabled: shown
             Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }

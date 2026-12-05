@@ -173,5 +173,20 @@
 "%1%": "%1 %",
 "Blank the pad when the pad program stops": "Pad leeren, wenn das Pad-Programm endet",
 "The pad service is stopped. Changes show when it starts.": "Pad-Dienst gestoppt: Änderungen wirken, sobald er startet.",
-"Select the pad, to change its own settings": "Das Pad auswählen, um seine Einstellungen zu ändern"
+"Select the pad, to change its own settings": "Das Pad auswählen, um seine Einstellungen zu ändern",
+"Turn off when the screen locks or turns off": "Ausschalten, wenn der Bildschirm sperrt oder ausgeht",
+"Dim at night": "Nachts dimmen",
+"Night brightness": "Nachthelligkeit",
+"Night means when night light is on.": "Nacht heißt: wenn das Nachtlicht an ist.",
+"Switch sets by app": "Satz je nach App",
+"%n rules": {"one": "%n Regel", "other": "%n Regeln"},
+"Add rule": "Regel hinzufügen",
+"Set is missing": "Satz fehlt",
+"On your pad: %1, for %2": "Auf deinem Pad: %1, für %2",
+"While one of these apps is in front, the pad shows its set. Your own set comes back when you leave the app.": "Solange eine dieser Apps vorne ist, zeigt das Pad ihren Satz. Dein eigener Satz kommt zurück, sobald du die App verlässt.",
+"No rules yet.": "Noch keine Regeln.",
+"Set": "Satz",
+"App or window class": "App oder Fensterklasse",
+"Remove the rule for %1": "Die Regel für %1 entfernen",
+"Remove rule": "Regel entfernen"
 }

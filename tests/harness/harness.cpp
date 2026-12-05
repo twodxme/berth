@@ -404,6 +404,11 @@ int main(int argc, char *argv[])
     qputenv("FAKE_PAD_FILE", padFile.toUtf8());
     // The app rules, kept by the fake between calls, and the open windows.
     qputenv("FAKE_RULES_FILE", (root + "/rules").toUtf8());
+    if (scenario == "rules-remove")
+        writeFile(root + "/rules", "code work\nfirefox travel\n");
+    // A rule whose set is gone: the service ignores it, Berth marks it.
+    if (scenario == "rules-missing" || scenario.endsWith("pad-small-more"))
+        writeFile(root + "/rules", "code work\norg.gnome.nautilus gone\n");
     qputenv("FAKE_APPS", "berth,code,firefox");
     // pill-startup: every CLI answer takes 3 s, so the open set arrives late.
     if (scenario == "pill-startup")
@@ -606,6 +611,11 @@ int main(int argc, char *argv[])
         }
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, at(to));
     };
+    // The rule editor's card (a Dialog is no item; its background is).
+    auto rulesDialog = [&]() -> QQuickItem * {
+        QObject *dialog = engine.rootObjects().first()->findChild<QObject *>("appRulesDialog");
+        return dialog ? dialog->property("background").value<QQuickItem *>() : nullptr;
+    };
     // Every control of Pad settings lies inside the inspector, none cut short.
     auto padSettingsFit = [&] {
         auto *area = item("inspectorArea");
@@ -616,7 +626,10 @@ int main(int argc, char *argv[])
         for (const QString &name : {QString("padBrightness"), QString("padBrightnessValue"), QString("padStyle-slate"),
                                     QString("padStyle-neon"), QString("padStyle-vivid"), QString("padClearOnExit"),
                                     QString("padClearOnExitText"), QString("padSettingsNote"),
-                                    QString("padSettingsTitle")}) {
+                                    QString("padSettingsTitle"), QString("padAwayOff"), QString("padAwayOffText"),
+                                    QString("padNightDim"), QString("padNightDimText"), QString("padNightNote"),
+                                    QString("padNightBrightness"), QString("padNightBrightnessValue"),
+                                    QString("padAppRules"), QString("padAppRulesText")}) {
             auto *it = item(name);
             if (!it) {
                 bad << name + " missing";
@@ -1283,6 +1296,285 @@ int main(int argc, char *argv[])
         report("pad-keys: p in search='%s' selected=%d %s\n", search ? qPrintable(search->property("text").toString()) : "?",
                deck.selected(), search && search->property("text").toString() == "p" && deck.selected() == 0
                    ? "OK" : "FAILED");
+    } else if (scenario == "pad-away") {
+        // Off while away: one click, and the pad has it. Not a set edit.
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(600);
+        auto *away = item("padAwayOff");
+        if (!away) {
+            report("pad-away: no checkbox FAILED\n");
+        } else {
+            report("pad-away: before checked=%d fake=%d %s\n", away->property("checked").toBool(),
+                   padState().value("away_off").toBool(),
+                   !away->property("checked").toBool() && !padState().value("away_off").toBool() ? "OK" : "FAILED");
+            clickItem(away);
+            QTest::qWait(800);
+            report("pad-away: after checked=%d fake=%d property=%d unsaved=%d %s\n", away->property("checked").toBool(),
+                   padState().value("away_off").toBool(), padSettings.awayOff(), deck.unsavedCount(),
+                   away->property("checked").toBool() && padState().value("away_off").toBool() && padSettings.awayOff()
+                       && deck.unsavedCount() == 0 ? "OK" : "FAILED");
+            grab("pad-away");
+        }
+    } else if (scenario == "pad-night") {
+        // The night slider only moves once Dim at night is ticked; dragged to
+        // 30, the pad has 30. Not a set edit.
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(600);
+        auto *dim = item("padNightDim");
+        auto *slider = item("padNightBrightness");
+        if (!dim || !slider) {
+            report("pad-night: no checkbox or slider FAILED\n");
+        } else {
+            report("pad-night: before slider enabled=%d value=%g %s\n", slider->isEnabled(),
+                   slider->property("value").toReal(),
+                   !slider->isEnabled() && slider->property("value").toInt() == 25 ? "OK" : "FAILED");
+            grab("pad-night-off");
+            // A drag on the slider while it is off changes nothing.
+            QFile::remove(root + "/cli.log");
+            dragSlider(slider, 25, 60);
+            QTest::qWait(400);
+            report("pad-night: drag while off writes=%lld value=%g %s\n",
+                   qint64(cliLog().split('\n').filter("--night-brightness").size()), slider->property("value").toReal(),
+                   cliLog().split('\n').filter("--night-brightness").isEmpty() && slider->property("value").toInt() == 25
+                       ? "OK" : "FAILED");
+            clickItem(dim);
+            QTest::qWait(800);
+            report("pad-night: ticked fake night_dim=%d slider enabled=%d %s\n", padState().value("night_dim").toBool(),
+                   slider->isEnabled(), padState().value("night_dim").toBool() && slider->isEnabled() ? "OK" : "FAILED");
+            dragSlider(slider, 25, 30);
+            QTest::qWait(800);
+            auto *value = item("padNightBrightnessValue");
+            report("pad-night: fake=%d property=%d slider=%g shown='%s' unsaved=%d %s\n",
+                   padState().value("night_brightness").toInt(), padSettings.nightBrightness(),
+                   slider->property("value").toReal(), value ? qPrintable(value->property("text").toString()) : "?",
+                   deck.unsavedCount(),
+                   padState().value("night_brightness").toInt() == 30 && padSettings.nightBrightness() == 30
+                       && value && value->property("text").toString() == "30%" && deck.unsavedCount() == 0
+                       ? "OK" : "FAILED");
+            grab("pad-night");
+        }
+    } else if (scenario.startsWith("rules-")) {
+        // The rule editor, opened from Pad settings.
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(600);
+        auto *button = item("padAppRules");
+        auto *buttonText = item("padAppRulesText");
+        const int before = scenario == "rules-add" ? 0 : 2;
+        report("%s: row says '%s' %s\n", qPrintable(scenario),
+               buttonText ? qPrintable(buttonText->property("text").toString()) : "?",
+               buttonText && buttonText->property("text").toString() == QString("%1 rules").arg(before) ? "OK" : "FAILED");
+        if (button)
+            clickItem(button);
+        QTest::qWait(600);
+        auto *dialog = rulesDialog();
+        const bool open = dialog && dialog->isVisible() && dialog->opacity() > 0.99;
+        report("%s: editor open=%d %s\n", qPrintable(scenario), open, open ? "OK" : "FAILED");
+        auto rulesFile = [&] {
+            QFile f(root + "/rules");
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).trimmed() : QString();
+        };
+        if (scenario == "rules-add") {
+            auto *empty = item("appRulesEmpty");
+            report("rules-add: empty word shown=%d %s\n", empty && empty->isVisible(),
+                   empty && empty->isVisible() ? "OK" : "FAILED");
+            // The app picker lists the open apps, Berth left out.
+            auto *appPicker = item("appRuleApp");
+            if (appPicker)
+                clickItem(appPicker->property("indicator").value<QQuickItem *>());
+            QTest::qWait(500);
+            auto *code = findText(window->contentItem(), "Code");
+            const bool berth = findText(window->contentItem(), "Berth") != nullptr;
+            const bool firefox = findText(window->contentItem(), "Firefox") != nullptr;
+            report("rules-add: apps listed code=%d firefox=%d berth=%d %s\n", code != nullptr, firefox, berth,
+                   code && firefox && !berth ? "OK" : "FAILED");
+            grab("rules-add-apps");
+            if (code)
+                clickItem(code);
+            QTest::qWait(400);
+            // The set picker: Work.
+            auto *setPicker = item("appRuleSet");
+            if (setPicker)
+                clickItem(setPicker);
+            QTest::qWait(500);
+            if (auto *work = findText(window->contentItem(), "Work"))
+                clickItem(work);
+            QTest::qWait(400);
+            report("rules-add: app='%s' set='%s' %s\n",
+                   appPicker ? qPrintable(appPicker->property("editText").toString()) : "?",
+                   setPicker ? qPrintable(setPicker->property("currentValue").toString()) : "?",
+                   appPicker && appPicker->property("editText") == "code" && setPicker
+                           && setPicker->property("currentValue") == "work" ? "OK" : "FAILED");
+            if (auto *add = item("appRuleAdd"))
+                clickItem(add);
+            QTest::qWait(1000);
+            auto *row = item("appRuleRow-code");
+            report("rules-add: fake rules='%s' row=%d app field='%s' %s\n", qPrintable(rulesFile()), row != nullptr,
+                   appPicker ? qPrintable(appPicker->property("editText").toString()) : "?",
+                   rulesFile() == "code work" && row && appPicker && appPicker->property("editText").toString().isEmpty()
+                       ? "OK" : "FAILED");
+            // A typed window class works too, and Return adds it.
+            if (appPicker) {
+                QMetaObject::invokeMethod(appPicker, "takeFocus");
+                for (char c : QByteArray("Kitty"))
+                    QTest::keyClick(window, c, c >= 'A' && c <= 'Z' ? Qt::ShiftModifier : Qt::NoModifier);
+                QTest::qWait(100);
+                report("rules-add: typed '%s' focus=%s\n", qPrintable(appPicker->property("editText").toString()),
+                       qPrintable(focusName()));
+                key(Qt::Key_Return);
+            }
+            QTest::qWait(1000);
+            report("rules-add: typed rules='%s' %s\n", qPrintable(rulesFile().replace('\n', '|')),
+                   rulesFile() == "code work\nkitty work" && item("appRuleRow-kitty") ? "OK" : "FAILED");
+            grab("rules-add");
+            // Changing a rule's set in place replaces it.
+            if (auto *rowSet = item("appRuleRowSet-code")) {
+                clickItem(rowSet);
+                QTest::qWait(500);
+                if (auto *travel = findText(window->contentItem(), "Travel"))
+                    clickItem(travel);
+            }
+            QTest::qWait(1000);
+            report("rules-add: changed rules='%s' %s\n", qPrintable(rulesFile().replace('\n', '|')),
+                   rulesFile() == "kitty work\ncode travel" ? "OK" : "FAILED");
+            key(Qt::Key_Escape);
+            QTest::qWait(500);
+            report("rules-add: closed=%d row says '%s' unsaved=%d %s\n", !dialog->isVisible(),
+                   buttonText ? qPrintable(buttonText->property("text").toString()) : "?", deck.unsavedCount(),
+                   !dialog->isVisible() && buttonText && buttonText->property("text") == "2 rules"
+                       && deck.unsavedCount() == 0 ? "OK" : "FAILED");
+        } else if (scenario == "rules-remove") {
+            auto *remove = item("appRuleRemove-code");
+            if (remove)
+                clickItem(remove);
+            QTest::qWait(1000);
+            report("rules-remove: fake rules='%s' code row=%d firefox row=%d %s\n", qPrintable(rulesFile()),
+                   item("appRuleRow-code") != nullptr, item("appRuleRow-firefox") != nullptr,
+                   remove && rulesFile() == "firefox travel" && !item("appRuleRow-code") && item("appRuleRow-firefox")
+                       ? "OK" : "FAILED");
+            grab("rules-remove");
+        } else if (scenario == "rules-missing") {
+            auto *missing = item("appRuleMissing-org.gnome.nautilus");
+            auto *fine = item("appRuleMissing-code");
+            auto *picker = item("appRuleRowSet-org.gnome.nautilus");
+            report("rules-missing: marked=%d text='%s' shows='%s' other marked=%d %s\n", missing && missing->isVisible(),
+                   missing ? qPrintable(missing->property("text").toString()) : "?",
+                   picker ? qPrintable(picker->property("displayText").toString()) : "?", fine && fine->isVisible(),
+                   missing && missing->isVisible() && missing->property("text") == "Set is missing" && picker
+                           && picker->property("displayText") == "gone" && fine && !fine->isVisible()
+                       ? "OK" : "FAILED");
+            grab("rules-missing");
+        }
+    } else if (scenario == "live-by-app") {
+        // An app rule puts Work on the pad while Daily is picked: the pill
+        // names Work and Code, and the editor keeps Daily, edits and all.
+        auto byApp = [&](const char *set, const char *setName, const char *app) {
+            QJsonObject o{{"connected", true}, {"asleep", false}, {"set", set}, {"set_name", setName},
+                          {"picked", "daily"}, {"by_app", app ? QJsonValue(app) : QJsonValue()}};
+            writeFile(liveDir + "/state.json.tmp", QJsonDocument(o).toJson());
+            QFile::remove(liveDir + "/state.json");
+            QFile::rename(liveDir + "/state.json.tmp", liveDir + "/state.json");
+        };
+        QTest::qWait(400);
+        report("live-by-app: before folder='%s' status='%s' %s\n", qPrintable(deck.folder()), qPrintable(statusText()),
+               deck.folder() == "daily" && statusText() == "Live on your pad" ? "OK" : "FAILED");
+        // Clean: still no reload.
+        byApp("work", "Work", "code");
+        QTest::qWait(1200);
+        report("live-by-app: clean folder='%s' status='%s' action='%s' %s\n", qPrintable(deck.folder()),
+               qPrintable(statusText()), qPrintable(statusAction()),
+               deck.folder() == "daily" && statusText() == "On your pad: Work, for Code" && statusAction().isEmpty()
+                   ? "OK" : "FAILED");
+        // Space has nothing to do: the open set is the picked one.
+        QFile::remove(root + "/cli.log");
+        key(Qt::Key_Space);
+        QTest::qWait(400);
+        report("live-by-app: space activated=%d %s\n", cliLog().contains("activate"),
+               !cliLog().contains("activate") ? "OK" : "FAILED");
+        // Back to Daily, an edit made, then another app switch.
+        byApp("daily", "Daily", nullptr);
+        QTest::qWait(1000);
+        deck.setFace(3, "star", "Edited", "");
+        QTest::qWait(300);
+        byApp("work", "Work", "code");
+        QTest::qWait(1200);
+        auto *count = item("unsavedCount");
+        report("live-by-app: edited folder='%s' unsaved=%d label='%s' count shown=%d status='%s' %s\n",
+               qPrintable(deck.folder()), deck.unsavedCount(), qPrintable(deck.item(3).value("label").toString()),
+               count && count->isVisible(), qPrintable(statusText()),
+               deck.folder() == "daily" && deck.unsavedCount() == 1 && deck.item(3).value("label") == "Edited" && count
+                       && count->isVisible() && statusText() == "On your pad: Work, for Code" ? "OK" : "FAILED");
+        // There is room: the words are whole.
+        auto *words = item("statusText");
+        report("live-by-app: pill words cut=%d %s\n", words && words->property("truncated").toBool(),
+               words && !words->property("truncated").toBool() ? "OK" : "FAILED");
+        grab("live-by-app");
+        // With Work open, the pill goes green: the open set is on the pad.
+        deck.revert();
+        deck.load("work");
+        QTest::qWait(1200);
+        auto *pill = item("statusPill");
+        const QColor tone = pill ? pill->property("tone").value<QColor>() : QColor();
+        report("live-by-app: work open status='%s' action='%s' tone=%s %s\n", qPrintable(statusText()),
+               qPrintable(statusAction()), qPrintable(tone.name()),
+               statusText() == "On your pad: Work, for Code" && statusAction() == "Make live"
+                       && tone == QColor("#32d74b") ? "OK" : "FAILED");
+        grab("live-by-app-work");
+        // The app leaves the front: the pill is as before.
+        byApp("daily", "Daily", nullptr);
+        QTest::qWait(1000);
+        report("live-by-app: after status='%s' folder='%s' %s\n", qPrintable(statusText()), qPrintable(deck.folder()),
+               statusText() == "Not live, just editing" && deck.folder() == "work" ? "OK" : "FAILED");
+    } else if (scenario.endsWith("pad-small-more")) {
+        // The smallest window: every pad setting fits, and so does the rule
+        // editor, in English and in German.
+        const bool de = scenario.startsWith("de");
+        window->resize(900, 640);
+        QTest::qWait(300);
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(1000);
+        const QString bad = padSettingsFit();
+        auto *body = item("padBody");
+        const QRectF padBox = body ? body->mapRectToScene(QRectF(0, 0, body->width(), body->height())) : QRectF();
+        auto *area = item("inspectorArea");
+        const qreal top = area ? area->mapToScene(QPointF(0, 0)).y() : 0;
+        report("%s: problems=[%s] pad bottom=%g inspector top=%g %s\n", qPrintable(scenario), qPrintable(bad),
+               padBox.bottom(), top, bad.isEmpty() && body && padBox.bottom() <= top ? "OK" : "FAILED");
+        grab(scenario + "-settings");
+        if (auto *button = item("padAppRules"))
+            clickItem(button);
+        QTest::qWait(800);
+        QStringList clipped;
+        auto *dialog = rulesDialog();
+        const QRectF win(0, 0, window->width(), window->height());
+        const QRectF box = dialog ? dialog->mapRectToScene(QRectF(0, 0, dialog->width(), dialog->height())) : QRectF();
+        if (!dialog || !dialog->isVisible())
+            clipped << "dialog not open";
+        else if (!win.contains(box))
+            clipped << "dialog outside window";
+        for (const QString &name : {QString("appRuleRow-code"), QString("appRuleRow-org.gnome.nautilus"),
+                                    QString("appRuleMissing-org.gnome.nautilus"), QString("appRuleRowSet-code"),
+                                    QString("appRuleRemove-code"), QString("appRuleApp"), QString("appRuleSet"),
+                                    QString("appRuleAdd"), QString("appRuleName-code")}) {
+            auto *it = item(name);
+            if (!it) {
+                clipped << name + " missing";
+                continue;
+            }
+            const QRectF r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height()));
+            if (!box.contains(r))
+                clipped << name + " outside";
+            if (it->property("truncated").toBool())
+                clipped << name + " truncated";
+            if (auto *label = it->property("contentItem").value<QQuickItem *>())
+                if (label->property("truncated").toBool())
+                    clipped << name + " label truncated";
+        }
+        auto *missing = item("appRuleMissing-org.gnome.nautilus");
+        const QString missingText = missing ? missing->property("text").toString() : QString();
+        report("%s: editor problems=[%s] missing='%s' %s\n", qPrintable(scenario), qPrintable(clipped.join(", ")),
+               qPrintable(missingText),
+               clipped.isEmpty() && missingText == (de ? "Satz fehlt" : "Set is missing") ? "OK" : "FAILED");
+        grab(scenario + "-rules");
     } else if (scenario == "pill-startup" || scenario == "pill-noset") {
         // No set open yet (or none at all): the pill says nothing rather than
         // "Not live" with a Make live that cannot work, and keeps its room.
