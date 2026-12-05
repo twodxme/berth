@@ -8,7 +8,7 @@
 #include "liveview.h"
 #include "setlist.h"
 
-// The set Tim picked, which is the window's "live" set: the pad's own pick
+// The set the user picked, which is the window's "live" set: the pad's own pick
 // when the service reports one, else the set on the pad. While an app rule
 // has switched the pad the two differ, and the pick is what counts.
 inline QString pickedSet(const LiveView &live)
