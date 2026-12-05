@@ -2791,6 +2791,43 @@ private slots:
         QCOMPARE(lib.entryFor("command", "uwsm-app -- firefox.desktop").value("title").toString(), QString("Firefox"));
     }
 
+    void appCommandQuotesOddDesktopIds()
+    {
+        // The service runs commands through a shell: a plain id stays bare,
+        // anything else is single-quoted, its own quotes escaped.
+        QCOMPARE(ActionLibrary::appCommand("org.gnome.Nautilus.desktop"),
+                 QString("uwsm-app -- org.gnome.Nautilus.desktop"));
+        QCOMPARE(ActionLibrary::appCommand("c++_tool-2.desktop"), QString("uwsm-app -- c++_tool-2.desktop"));
+        QCOMPARE(ActionLibrary::appCommand("Google Maps.desktop"), QString("uwsm-app -- 'Google Maps.desktop'"));
+        QCOMPARE(ActionLibrary::appCommand("Baldur's Gate 3.desktop"),
+                 QString("uwsm-app -- 'Baldur'\\''s Gate 3.desktop'"));
+        QCOMPARE(ActionLibrary::appCommand("a$(rm -rf x);b.desktop"), QString("uwsm-app -- 'a$(rm -rf x);b.desktop'"));
+    }
+
+    void libraryQuotesAppIdsWithSpaces()
+    {
+        // The library's app rows use the quoted command; the icon keeps the
+        // id as its file name.
+        QTemporaryDir dir;
+        appsFixture(dir);
+        write(dir.filePath("data/applications/Google Maps.desktop"),
+              "[Desktop Entry]\nType=Application\nName=Maps\nExec=maps\nIcon=firefox\n");
+        QDir().mkpath(dir.filePath("set"));
+        AppCatalog catalog({dir.filePath("data/applications")}, {dir.filePath("data/icons")}, "hicolor",
+                           dir.filePath("cache"));
+        FakeEnv env;
+        Driver driver(fake());
+        SetList list(&driver);
+        ActionLibrary lib(&list);
+        lib.setApps(&catalog);
+        loadApps(catalog);
+        lib.setQuery("maps");
+        QCOMPARE(lib.rowCount(), 1);
+        QCOMPARE(lib.entry(0).value("value").toString(), QString("uwsm-app -- 'Google Maps.desktop'"));
+        QCOMPARE(lib.entry(0).value("desktopId").toString(), QString("Google Maps.desktop"));
+        QCOMPARE(catalog.exportIcon("Google Maps.desktop", dir.filePath("set")), QString("icons/Google Maps.desktop.png"));
+    }
+
     void deckAppliesAnInstalledApp()
     {
         QTemporaryDir dir;
@@ -3090,6 +3127,123 @@ private slots:
         QCOMPARE(readLines(dir.filePath("args")),
                  (QStringList{"render-key", "--json", "{\"live\":\"clock\"}", "--out", "/tmp/out.png", "--sets",
                               "/some/root", "--set", "daily", "--live", "clock"}));
+    }
+
+    void driverProbesLiveScreens()
+    {
+        // render-key --help names --live and --icon-image on a service that
+        // draws live screens and app icons; an older one does not.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_ARGS", dir.filePath("args").toUtf8());
+        Driver driver(fake(), "/some/root");
+        QSignalSpy probed(&driver, &Driver::liveScreensProbed);
+        QSignalSpy finished(&driver, &Driver::finished), failed(&driver, &Driver::failed);
+        driver.probeLiveScreens();
+        QVERIFY(probed.wait(5000));
+        QCOMPARE(probed.takeFirst().at(0).toBool(), true);
+        QCOMPARE(readLines(dir.filePath("args")), (QStringList{"render-key", "--help"}));
+        env.set("FAKE_NO_LIVE", "1");
+        driver.probeLiveScreens();
+        QVERIFY(probed.wait(5000));
+        QCOMPARE(probed.takeFirst().at(0).toBool(), false);
+        // A CLI that does not run says nothing either way.
+        Driver missing(dir.filePath("no-such-streamdock"));
+        QSignalSpy missingProbed(&missing, &Driver::liveScreensProbed);
+        missing.probeLiveScreens();
+        QTest::qWait(500);
+        QCOMPARE(missingProbed.count(), 0);
+        // The probe is not an op: no finished/failed, no lastError.
+        QCOMPARE(finished.count() + failed.count(), 0);
+        QCOMPARE(missing.lastError(), QString());
+    }
+
+    void deckOnAnOlderService()
+    {
+        // The service predates live screens and app icons: an installed app
+        // is applied without its icon, live screens are refused, and no
+        // preview asks for --live or --icon-image. Asked once only.
+        QTemporaryDir dir;
+        appsFixture(dir);
+        QDir().mkpath(dir.filePath("root/sets/deck"));
+        AppCatalog catalog({dir.filePath("data/applications")}, {dir.filePath("data/icons")}, "hicolor",
+                           dir.filePath("cache"));
+        loadApps(catalog);
+        FakeEnv env;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        env.set("FAKE_NO_LIVE", "1");
+        Driver driver(fake(), dir.filePath("root"));
+        DeckModel model(&driver);
+        model.setSetsRoot(dir.filePath("root"));
+        model.setAppCatalog(&catalog);
+        QVERIFY(model.liveScreens());
+        QSignalSpy changed(&model, &DeckModel::liveScreensChanged);
+        model.checkLiveScreens();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.liveScreens(), 5000);
+        QCOMPARE(changed.count(), 1);
+        model.checkLiveScreens();
+        loadDeck(model);
+        QSignalSpy failed(&model, &DeckModel::failed);
+        model.applyAction(4, QVariantMap{{"title", "Files"}, {"icon", "monitor"}, {"color", ""}, {"kind", "command"},
+                                         {"value", "uwsm-app -- org.gnome.Nautilus.desktop"},
+                                         {"desktopId", "org.gnome.Nautilus.desktop"}});
+        const QVariantMap item = model.item(4);
+        QCOMPARE(item.value("command").toString(), QString("uwsm-app -- org.gnome.Nautilus.desktop"));
+        QCOMPARE(item.value("label").toString(), QString("Files"));
+        QCOMPARE(item.value("icon").toString(), QString("monitor"));
+        QCOMPARE(item.value("iconImage").toString(), QString());
+        QVERIFY(!QFile::exists(dir.filePath("root/sets/deck/icons/org.gnome.Nautilus.desktop.png")));
+        model.setLive(5, "clock");
+        QCOMPARE(model.item(5).value("live").toString(), QString());
+        QSignalSpy ready(&model, &DeckModel::previewReady);
+        QTRY_VERIFY_WITH_TIMEOUT(!ready.isEmpty(), 5000);
+        QTest::qWait(300);
+        const QStringList calls = callsLogged(dir.filePath("log"));
+        QCOMPARE(calls.filter("render-key --help").size(), 1);
+        QVERIFY(!calls.join('\n').contains("--icon-image"));
+        QVERIFY(!calls.join('\n').contains("--live"));
+        QCOMPARE(failed.count(), 0);
+    }
+
+    void modelSaveKeepsAnUnknownLive()
+    {
+        // A hand-written live kind Berth does not know survives a save with
+        // an unrelated edit: the set written is the set read, but for it.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{
+            {"settings", QJsonObject{{"name", "Weather"}}},
+            {"pages", QJsonArray{QJsonObject{{"name", "main"},
+                                             {"keys", QJsonArray{QJsonObject{{"position", 0},
+                                                                             {"label", "Sky"},
+                                                                             {"icon", "globe"},
+                                                                             {"live", "weather"}},
+                                                                 QJsonObject{{"position", 1}, {"label", "Other"}}}}}}}};
+        write(dir.filePath("show/weather.json"), QJsonDocument(set).toJson());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.load("weather");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "weather", 5000);
+        QCOMPARE(model.item(0).value("live").toString(), QString("weather"));
+        model.setFace(1, "bell", "Bell", "");
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        QJsonObject expected = set;
+        {
+            QJsonArray pages = expected.value("pages").toArray();
+            QJsonObject main = pages[0].toObject();
+            QJsonArray keys = main.value("keys").toArray();
+            keys[1] = QJsonObject{{"position", 1}, {"label", "Bell"}, {"icon", "bell"}};
+            main.insert("keys", keys);
+            pages[0] = main;
+            expected.insert("pages", pages);
+        }
+        QCOMPARE(QJsonDocument::fromJson(out.readAll()).object(), expected);
     }
 };
 

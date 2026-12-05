@@ -35,6 +35,11 @@ public:
     QString query() const { return m_query; }
     void setQuery(const QString &query);
 
+    // The command that starts an installed app the way Omarchy does:
+    // `uwsm-app -- <desktop id>`. The service runs it through a shell, so an
+    // id with anything but letters, digits and ._+- is single-quoted.
+    static QString appCommand(const QString &desktopId);
+
     Q_INVOKABLE QVariantMap entry(int row) const;
     // The entry, shown or not, whose action is `kind` + `value`, or an empty
     // map. An empty value matches nothing.

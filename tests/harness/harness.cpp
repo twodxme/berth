@@ -464,6 +464,9 @@ int main(int argc, char *argv[])
     qputenv("FAKE_LIVE_DIR", (root + "/livefaces").toUtf8());
     if (scenario == "h")
         qputenv("FAKE_WRITE_FAIL", "1");
+    // A pad service from before live screens and app icons.
+    if (scenario == "key-live-oldservice")
+        qputenv("FAKE_NO_LIVE", "1");
     // A streamdock that predates `sets`: every call fails as too old.
     if (scenario == "status-tooold" || scenario == "pad-tooold")
         qputenv("FAKE_OLD", "1");
@@ -577,6 +580,8 @@ int main(int argc, char *argv[])
     AppCatalog appCatalog({appsDir}, {iconsDir}, "hicolor", root + "/appicons");
     library.setApps(&appCatalog);
     deck.setAppCatalog(&appCatalog);
+    // Whether the service draws live screens and app icons, asked once.
+    deck.checkLiveScreens();
     StatusHelper statusHelper;
     LiveView::Commands commands;
     commands.isActive = QStringList{scenario == "c" || scenario == "l" || scenario == "status-stopped"
@@ -2597,6 +2602,40 @@ int main(int argc, char *argv[])
             QQuickItem *it = editor ? findItem(editor, name) : nullptr;
             return it && it->isEnabled();
         };
+        // What is wrong with the named items in `editor`: missing, outside it,
+        // cut short, overflowing or overlapping each other; "" when nothing.
+        auto problems = [&](QQuickItem *editor, const QStringList &names) {
+            QStringList bad;
+            if (!editor)
+                return QString("no editor");
+            const QRectF box = editor->mapRectToScene(QRectF(0, 0, editor->width(), editor->height()));
+            QList<QPair<QString, QRectF>> rects;
+            for (const QString &name : names) {
+                QQuickItem *it = findItem(editor, name);
+                if (!it || !shown(it)) {
+                    bad << name + " missing";
+                    continue;
+                }
+                const QRectF r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height()));
+                if (!box.contains(r))
+                    bad << name + " outside";
+                if (r.width() < 1 || r.height() < 1)
+                    bad << name + " empty";
+                // Text cut short: its own, or its content's.
+                QQuickItem *text = it->property("contentItem").value<QQuickItem *>();
+                for (QQuickItem *t : {it, text})
+                    if (t && t->property("truncated").toBool())
+                        bad << name + " truncated";
+                // Wrapped text taller than the room it sits in.
+                if (it->property("wrapMode").isValid() && it->parentItem() && it->height() > it->parentItem()->height())
+                    bad << name + " overflows";
+                for (const auto &[other, o] : rects)
+                    if (r.intersects(o))
+                        bad << name + " overlaps " + other;
+                rects.append({name, r});
+            }
+            return bad.join(", ");
+        };
         if (scenario == "key-live") {
             // Strip cell 16 (under round button 1) shows the clock.
             deck.setSelected(15);
@@ -2678,6 +2717,69 @@ int main(int argc, char *argv[])
             QTest::qWait(300);
             report("key-live-off: undo live=%s %s\n", qPrintable(deck.item(6).value("live").toString()),
                    deck.item(6).value("live") == "media" ? "OK" : "FAILED");
+        } else if (scenario == "key-live-oldservice") {
+            // The pad service predates live screens and app icons: Shows and
+            // App icons are off, a note says why, and an installed app comes
+            // without its icon; nothing asks the service for either option.
+            deck.setSelected(4);
+            QTest::qWait(600);
+            QQuickItem *note = keyEditor ? findItem(keyEditor, "liveScreensNote") : nullptr;
+            const bool showsOn = enabledIn(keyEditor, "keyShows"), appsOn = enabledIn(keyEditor, "appIconsButton");
+            const QString noteText = note && shown(note) ? note->property("text").toString() : QString();
+            const QString bad = problems(keyEditor, {"keyShows", "faceSwitch", "iconSearch", "titleField",
+                                                     "swatch-foreground", "appIconsButton", "liveScreensNote",
+                                                     "actionChip-4"});
+            report("key-live-oldservice: live screens=%d shows enabled=%d app icons enabled=%d note='%s' problems=[%s] %s\n",
+                   deck.liveScreens(), showsOn, appsOn, qPrintable(noteText), qPrintable(bad),
+                   !deck.liveScreens() && !showsOn && !appsOn
+                           && noteText == "Update the pad service to use live screens and app icons." && bad.isEmpty()
+                       ? "OK" : "FAILED");
+            // The installed Files app from the library: its command, name and
+            // the built-in icon, no icon file.
+            auto *panel = item("actionLibrary");
+            if (panel)
+                QMetaObject::invokeMethod(panel, "focusSearch");
+            QTest::qWait(100);
+            for (QChar ch : QString("files"))
+                QTest::keyClick(window, ch.toLatin1());
+            QTest::qWait(200);
+            key(Qt::Key_Down);
+            key(Qt::Key_Return);
+            QTest::qWait(1000);
+            const QVariantMap files = deck.item(4);
+            report("key-live-oldservice: key 5 command='%s' label=%s icon=%s iconImage='%s' icon file=%d %s\n",
+                   qPrintable(files.value("command").toString()), qPrintable(files.value("label").toString()),
+                   qPrintable(files.value("icon").toString()), qPrintable(files.value("iconImage").toString()),
+                   int(QFile::exists(setsRoot + "/sets/daily/icons/org.gnome.Nautilus.desktop.png")),
+                   files.value("command") == "uwsm-app -- org.gnome.Nautilus.desktop" && files.value("label") == "Files"
+                           && files.value("icon") == "monitor" && files.value("iconImage").toString().isEmpty()
+                           && !QFile::exists(setsRoot + "/sets/daily/icons/org.gnome.Nautilus.desktop.png")
+                       ? "OK" : "FAILED");
+            key(Qt::Key_Escape);
+            QTest::qWait(300);
+            grab("key-live-oldservice");
+            // German at the smallest window: the note still fits on its line.
+            writeFile(root + "/lang/language", "de\n");
+            window->resize(900, 640);
+            QTest::qWait(1200);
+            const QString smallText = note && shown(note) ? note->property("text").toString() : QString();
+            const QString smallBad = problems(keyEditor, {"keyShows", "faceSwitch", "iconSearch", "titleField",
+                                                          "swatch-foreground", "appIconsButton", "liveScreensNote",
+                                                          "actionChip-4"});
+            report("key-live-oldservice: small German note='%s' problems=[%s] %s\n", qPrintable(smallText),
+                   qPrintable(smallBad),
+                   smallText == "Aktualisiere den Pad-Dienst für Live-Bildschirme und App-Symbole." && smallBad.isEmpty()
+                       ? "OK" : "FAILED");
+            grab("key-live-oldservice-small");
+            const QString log = cliLog();
+            auto *banner = item("problemBanner");
+            const bool bannerShown = banner && !banner->property("text").toString().isEmpty();
+            report("key-live-oldservice: probes=%d --live=%d --icon-image=%d error banner=%d %s\n",
+                   int(log.count("render-key --help")), int(log.contains("--live")), int(log.contains("--icon-image")),
+                   bannerShown,
+                   log.count("render-key --help") == 1 && !log.contains("--live") && !log.contains("--icon-image")
+                           && !bannerShown
+                       ? "OK" : "FAILED");
         } else {
             // German at the smallest window: Shows, the face switch, the note
             // and the action all fit, nothing cut short; the list too.
@@ -2685,38 +2787,6 @@ int main(int argc, char *argv[])
             QTest::qWait(300);
             deck.setSelected(6);
             QTest::qWait(400);
-            auto problems = [&](QQuickItem *editor, const QStringList &names) {
-                QStringList bad;
-                if (!editor)
-                    return QString("no editor");
-                const QRectF box = editor->mapRectToScene(QRectF(0, 0, editor->width(), editor->height()));
-                QList<QPair<QString, QRectF>> rects;
-                for (const QString &name : names) {
-                    QQuickItem *it = findItem(editor, name);
-                    if (!it || !shown(it)) {
-                        bad << name + " missing";
-                        continue;
-                    }
-                    const QRectF r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height()));
-                    if (!box.contains(r))
-                        bad << name + " outside";
-                    if (r.width() < 1 || r.height() < 1)
-                        bad << name + " empty";
-                    // Text cut short: its own, or its content's.
-                    QQuickItem *text = it->property("contentItem").value<QQuickItem *>();
-                    for (QQuickItem *t : {it, text})
-                        if (t && t->property("truncated").toBool())
-                            bad << name + " truncated";
-                    // Wrapped text taller than the room it sits in.
-                    if (it->property("wrapMode").isValid() && it->parentItem() && it->height() > it->parentItem()->height())
-                        bad << name + " overflows";
-                    for (const auto &[other, o] : rects)
-                        if (r.intersects(o))
-                            bad << name + " overlaps " + other;
-                    rects.append({name, r});
-                }
-                return bad.join(", ");
-            };
             // Its own picture first: Shows and the face switch side by side.
             // German at 900 px: the caption gives way and titles the list.
             QQuickItem *caption = keyEditor ? findItem(keyEditor, "keyShowsCaption") : nullptr;

@@ -64,8 +64,15 @@ public:
     void renderKey(const QJsonObject &key, const QString &folder, const QString &outPath,
                    const QString &iconImage = {}, const QString &live = {});
 
+    // Asks `render-key --help` whether this streamdock draws live screens
+    // and app icons (it names --live and --icon-image). Not an op: the
+    // answer comes as liveScreensProbed only, and a CLI that fails or does
+    // not answer says nothing (no failed, no lastError).
+    void probeLiveScreens();
+
 signals:
     void finished(const QString &op, const QJsonValue &result);
+    void liveScreensProbed(bool supported);
     void failed(const QString &op, const QString &message);
     void lastErrorChanged();
 

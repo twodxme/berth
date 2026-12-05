@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 
 ActionLibrary::ActionLibrary(SetList *sets, const QString &jsonPath, QObject *parent)
     : QAbstractListModel(parent), m_sets(sets)
@@ -98,6 +99,15 @@ QVariantMap ActionLibrary::entryFor(const QString &kind, const QString &value) c
     return {};
 }
 
+QString ActionLibrary::appCommand(const QString &desktopId)
+{
+    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9._+-]+$"));
+    const QString id = plain.match(desktopId).hasMatch()
+        ? desktopId
+        : "'" + QString(desktopId).replace("'", "'\\''") + "'";
+    return "uwsm-app -- " + id;
+}
+
 static QString translated(const QString &source)
 {
     return QCoreApplication::translate("actions", source.toUtf8().constData());
@@ -125,7 +135,7 @@ void ActionLibrary::rebuild()
         for (int i = 0; i < m_apps->rowCount(); ++i) {
             const QModelIndex ix = m_apps->index(i);
             const QString id = ix.data(AppCatalog::DesktopIdRole).toString();
-            all.append({ix.data(AppCatalog::NameRole).toString(), "monitor", "", "command", "uwsm-app -- " + id, apps, id,
+            all.append({ix.data(AppCatalog::NameRole).toString(), "monitor", "", "command", appCommand(id), apps, id,
                         ix.data(AppCatalog::IconUrlRole).toUrl()});
         }
     }

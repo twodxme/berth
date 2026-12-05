@@ -100,6 +100,39 @@ void Driver::renderKey(const QJsonObject &key, const QString &folder, const QStr
     run("renderKey", args);
 }
 
+void Driver::probeLiveScreens()
+{
+    auto *process = new QProcess(this);
+    // Killed when it hangs; reaped and deleted once it is really gone.
+    auto *timer = new QTimer(process);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, this, [this, process] {
+        process->disconnect(this);
+        connect(process, &QProcess::finished, process, &QObject::deleteLater);
+        process->kill();
+    });
+    timer->start(m_timeoutMs);
+    connect(process, &QProcess::errorOccurred, process, [process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            process->deleteLater();
+    });
+    connect(process, &QProcess::finished, this, [this, process](int exitCode, QProcess::ExitStatus status) {
+        process->deleteLater();
+        if (status != QProcess::NormalExit || exitCode != 0)
+            return;
+        const QString help = QString::fromUtf8(process->readAllStandardOutput());
+        emit liveScreensProbed(help.contains("--live") && help.contains("--icon-image"));
+    });
+    // Plain text, unwrapped: no colour codes or line breaks inside an option.
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.remove("FORCE_COLOR");
+    env.insert("NO_COLOR", "1");
+    env.insert("COLUMNS", "200");
+    process->setProcessEnvironment(env);
+    process->start(m_program, {"render-key", "--help"});
+    process->closeWriteChannel();
+}
+
 void Driver::setsCall(const QString &op, const QString &cliOp, const QStringList &positional, const QByteArray &input)
 {
     QStringList args{"sets", cliOp};

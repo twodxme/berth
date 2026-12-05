@@ -86,8 +86,10 @@ Item {
     }
     // The live screen it shows ("volume", "media", "clock", "system"), or ""
     // for its own face. While live, only its colour and its action apply.
+    // A kind the service does not know, or a picture (which wins), shows
+    // the face editor, as the pad then shows its own face or the picture.
     readonly property string liveKind: info.live || ""
-    readonly property bool isLive: liveKind !== ""
+    readonly property bool isLive: ["volume", "media", "clock", "system"].includes(liveKind) && !info.image
     // What Shows offers.
     readonly property var showsChoices: [
         {kind: "", text: qsTr("Its own picture")},
@@ -96,7 +98,9 @@ Item {
         {kind: "clock", text: qsTr("Clock")},
         {kind: "system", text: qsTr("CPU and memory")}
     ]
-    readonly property int showsIndex: Math.max(0, showsChoices.findIndex(c => c.kind === liveKind))
+    // The live screen the pad draws: none for an unknown kind or under a picture.
+    readonly property string shownLive: isLive ? liveKind : ""
+    readonly property int showsIndex: Math.max(0, showsChoices.findIndex(c => c.kind === shownLive))
     // A live screen's name inside a sentence.
     function liveName(kind) {
         return kind === "volume" ? qsTr("the volume") : kind === "media" ? qsTr("the song playing")
@@ -105,7 +109,7 @@ Item {
     function applyLive(kind) {
         // A title typed and not applied yet goes in first.
         commit()
-        if (editable && kind !== liveKind)
+        if (editable && kind !== shownLive)
             deck.setLive(index, kind)
     }
     // The built-in icon the key shows: none while an app's icon is shown.
@@ -469,6 +473,8 @@ Item {
                     objectName: "keyShows"
                     model: inspector.showsChoices
                     titled: !showsRow.captionFits
+                    // An older pad service draws no live screens.
+                    enabled: deck.liveScreens
                     currentIndex: inspector.showsIndex
                     onActivated: (choice) => {
                         inspector.applyLive(inspector.showsChoices[choice].kind)
@@ -566,7 +572,7 @@ Item {
                             unit: inspector.unit
                             leftPadding: inspector.info.iconImageUrl ? inspector.unit * 4 : inspector.unit * 1.5
                             text: qsTr("App icons")
-                            enabled: !inspector.isLive
+                            enabled: !inspector.isLive && deck.liveScreens
                             opacity: enabled ? 1 : 0.4
                             onClicked: appIcons.opened ? appIcons.close() : appIcons.open()
 
@@ -697,5 +703,22 @@ Item {
             text: qsTr("Done")
             onClicked: inspector.done()
         }
+    }
+
+    // An older pad service drops live screens and app icons: a footnote in
+    // the margin under the editors, from the face column to the right edge.
+    Text {
+        objectName: "liveScreensNote"
+        visible: !deck.liveScreens
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: inspector.unit * 13
+        anchors.rightMargin: inspector.unit * 2
+        anchors.bottomMargin: 1
+        elide: Text.ElideRight
+        text: qsTr("Update the pad service to use live screens and app icons.")
+        color: "#8e8e93"
+        font.pixelSize: 11
     }
 }

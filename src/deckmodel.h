@@ -38,6 +38,10 @@ class DeckModel : public QObject {
     Q_PROPERTY(int controlBase READ controlBase CONSTANT)
     // `selected` when the pad itself is selected (its settings, not a set item).
     Q_PROPERTY(int padIndex READ padIndex CONSTANT)
+    // The pad service draws live screens and app icons (icon_image). An
+    // older one drops both fields when a set is written, so then Berth
+    // offers neither. True until checkLiveScreens() learns otherwise.
+    Q_PROPERTY(bool liveScreens READ liveScreens NOTIFY liveScreensChanged)
 
 public:
     explicit DeckModel(Driver *driver, QObject *parent = nullptr);
@@ -49,6 +53,11 @@ public:
     // (one with a `desktopId`) is applied; without it the key keeps the
     // entry's built-in icon only.
     void setAppCatalog(AppCatalog *apps) { m_apps = apps; }
+
+    bool liveScreens() const { return m_liveScreens; }
+    // Ask the service once whether it draws live screens and app icons;
+    // later calls do nothing.
+    void checkLiveScreens();
 
     QString folder() const { return m_folder; }
     QString name() const;
@@ -90,8 +99,9 @@ public:
     // What a screen shows: `kind` is a live screen ("volume", "media",
     // "clock" or "system") drawn by the service over its colour, or "" for
     // its own face again (kept underneath meanwhile). A picture would hide a
-    // live screen, so choosing one drops the picture. Any other kind, or an
-    // index without a screen, changes nothing.
+    // live screen, so choosing one drops the picture. Any other kind, an
+    // index without a screen, or a live screen on a service without them
+    // (see liveScreens), changes nothing.
     Q_INVOKABLE void setLive(int index, const QString &kind);
     Q_INVOKABLE void setAction(int index, const QString &kind, const QString &value);
     // One undo step: give `index` the library entry's action ({title, icon,
@@ -99,7 +109,7 @@ public:
     // beside a round button or knob), its face too, unless it shows a picture.
     // A strip index means its paired control. An installed app's entry (with
     // `desktopId`) also puts the app's icon into the set folder, as the
-    // face's icon_image.
+    // face's icon_image, where the service draws app icons (liveScreens).
     Q_INVOKABLE void applyAction(int index, const QVariantMap &entry);
     // One undo step: empty a key or strip, or clear a control's action and
     // the strip it labels (the knob's three controls go together).
@@ -114,6 +124,7 @@ public:
 
 signals:
     void changed();
+    void liveScreensChanged();
     void itemChanged(int index);
     void previewReady(int index);
     // A save reached the disk.
@@ -144,6 +155,8 @@ private:
 
     Driver *m_driver;
     AppCatalog *m_apps = nullptr;
+    bool m_liveScreens = true;
+    bool m_liveScreensAsked = false;
     QString m_folder, m_setsRoot;
     QJsonObject m_set, m_saved;
     QList<QJsonObject> m_undo, m_redo;

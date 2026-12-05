@@ -160,6 +160,22 @@ DeckModel::DeckModel(Driver *driver, QObject *parent) : QObject(parent), m_drive
     connect(driver, &Driver::failed, this, &DeckModel::onFailed);
 }
 
+void DeckModel::checkLiveScreens()
+{
+    if (m_liveScreensAsked)
+        return;
+    m_liveScreensAsked = true;
+    connect(m_driver, &Driver::liveScreensProbed, this, [this](bool supported) {
+        if (supported == m_liveScreens)
+            return;
+        m_liveScreens = supported;
+        emit liveScreensChanged();
+        // Previews asked for before now may have used options it lacks.
+        rerenderPreviews();
+    }, Qt::SingleShotConnection);
+    m_driver->probeLiveScreens();
+}
+
 void DeckModel::setSetsRoot(const QString &root)
 {
     m_setsRoot = root;
@@ -326,7 +342,7 @@ void DeckModel::setImage(int index, const QString &relativePath)
 
 void DeckModel::setLive(int index, const QString &kind)
 {
-    if (!isScreen(index) || !(kind.isEmpty() || LiveKinds.contains(kind)))
+    if (!isScreen(index) || !(kind.isEmpty() || (m_liveScreens && LiveKinds.contains(kind))))
         return;
     edit(index, [&](QJsonObject &json) {
         put(json, "live", kind);
@@ -367,7 +383,7 @@ void DeckModel::applyAction(int index, const QVariantMap &entry)
     });
     QString iconImage;
     const QString desktopId = entry.value("desktopId").toString();
-    if (m_apps && !desktopId.isEmpty() && takesFace) {
+    if (m_apps && m_liveScreens && !desktopId.isEmpty() && takesFace) {
         iconImage = m_apps->exportIcon(desktopId, folderPath());
         if (!iconImage.isEmpty())
             keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"icon_image", iconImage}}}}}, folderPath());
@@ -641,11 +657,13 @@ void DeckModel::renderPreview(int index)
         QStringLiteral("preview-%1-%2.png").arg(index, 2, 10, QLatin1Char('0')).arg(++m_renderCounter));
     m_pendingRenders.insert(path, index);
     m_latestPath[index] = path;
-    const QString iconImage = key.value("icon_image").toString();
+    // An older service knows neither option (and draws neither field).
+    const QString iconImage = m_liveScreens ? key.value("icon_image").toString() : QString();
     m_renderQueue.append({path, index, key, m_folder,
                           iconImage.isEmpty() || folderPath().isEmpty() ? QString() : QDir(folderPath()).filePath(iconImage),
                           // Only a kind the service knows; a picture hides it anyway.
-                          key.value("image").toString().isEmpty() && LiveKinds.contains(key.value("live").toString())
+                          m_liveScreens && key.value("image").toString().isEmpty()
+                                  && LiveKinds.contains(key.value("live").toString())
                               ? key.value("live").toString() : QString()});
     startRenders();
 }

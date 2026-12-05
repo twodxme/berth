@@ -285,6 +285,19 @@ ERR
     done
     echo "[$out]" ;;
 "render-key "*)
+    # --help names --live and --icon-image, unless FAKE_NO_LIVE=1: a service
+    # from before live screens and app icons, which also refuses both options.
+    if [ "$2" = --help ]; then
+        echo "Usage: streamdock render-key [OPTIONS]"
+        echo "  --json TEXT  --out PATH  --sets TEXT  --set TEXT  --style TEXT"
+        [ "${FAKE_NO_LIVE:-}" = 1 ] || echo "  --icon-image PATH  --live TEXT"
+        exit 0
+    fi
+    if [ "${FAKE_NO_LIVE:-}" = 1 ]; then
+        for arg in "$@"; do
+            case "$arg" in --live | --icon-image) no_such "option: $arg" ;; esac
+        done
+    fi
     # Success prints nothing; failure is a message on stderr and exit 1.
     if [ "${FAKE_RENDER_FAIL:-}" = 1 ]; then
         echo "cannot render key" >&2
