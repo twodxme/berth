@@ -85,8 +85,9 @@ int main(int argc, char *argv[]) {
     AppCatalog apps;
     library.setApps(&apps);
     deck.setAppCatalog(&apps);
-    // Whether the service draws live screens and app icons, asked once.
-    deck.checkLiveScreens();
+    // What the service can do (live screens, app icons, its features), asked once.
+    wireFeatures(deck, library);
+    deck.checkService();
     IconCatalog icons(&iconDriver);
     LiveView live(liveDir);
     ImageImport::liftReaderLimit();

@@ -25,12 +25,14 @@ FocusScope {
     readonly property bool editable: deck.folder !== ""
     property var info: deck.item(index)
     readonly property var match: info.action === "command" ? library.entryFor("command", info.command)
-                               : info.action === "set" ? library.entryFor("set", info.target) : ({})
+                               : info.action === "set" ? library.entryFor("set", info.target)
+                               : info.action === "other" ? library.entryFor("action", info.other) : ({})
     readonly property string title: {
         if (info.action === "none")
             return qsTr("No action")
+        // A built-in service action the library knows ("pad:brighter") by name.
         if (info.action === "other")
-            return qsTr("Other: %1 (kept)").arg(info.other)
+            return match.title || qsTr("Other: %1 (kept)").arg(info.other)
         if (match.title)
             return match.title
         return info.action === "set" ? qsTr("Switch to %1").arg(info.target) : qsTr("Command")

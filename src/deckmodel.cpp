@@ -110,6 +110,10 @@ void putAction(QJsonObject &json, const QString &kind, const QString &value)
     } else if (kind == "set") {
         json.insert("action", SetPrefix + value);
         json.remove("command");
+    } else if (kind == "action") {
+        // A built-in service action ("pad:brighter").
+        put(json, "action", value);
+        json.remove("command");
     } else if (kind == "none") {
         json.remove("command");
         json.remove("action");
@@ -152,19 +156,47 @@ QJsonObject baseItem(int index)
     const Slot slot = slotFor(index);
     return QJsonObject{{slot.matchKey, slot.matchValue}};
 }
+
+int controlIndex(const char *id)
+{
+    for (int i = 0; i < ControlCount; ++i)
+        if (qstrcmp(PadLayout::Controls[i].id, id) == 0)
+            return ControlBase + i;
+    return -1;
+}
+// The knob's moves in the order a preset lists them: knob_ccw (the hand's
+// turn right, see PadLayout), knob_cw (turn left), knob_press.
+const int KnobMoves[3] = {controlIndex("knob_ccw"), controlIndex("knob_cw"), controlIndex("knob_press")};
+
+// What "Knob does" offers. Each move is a putAction kind and value; knob_ccw
+// raises, as the knob always has.
+struct KnobPreset {
+    const char *name;
+    struct Move {
+        QString kind, value;
+    } moves[3];
+};
+const KnobPreset KnobPresets[] = {
+    {"volume", {{"command", "omarchy-audio-output-volume raise"}, {"command", "omarchy-audio-output-volume lower"},
+                {"command", "omarchy-audio-output-volume mute-toggle"}}},
+    {"screen", {{"command", "omarchy-brightness-display +5%"}, {"command", "omarchy-brightness-display 5%-"},
+                {"none", ""}}},
+    {"pad", {{"action", "pad:brighter"}, {"action", "pad:dimmer"}, {"none", ""}}},
+};
 }  // namespace
 
 DeckModel::DeckModel(Driver *driver, QObject *parent) : QObject(parent), m_driver(driver)
 {
     connect(driver, &Driver::finished, this, &DeckModel::onFinished);
     connect(driver, &Driver::failed, this, &DeckModel::onFailed);
+    connect(driver, &Driver::featuresChanged, this, &DeckModel::featuresChanged);
 }
 
-void DeckModel::checkLiveScreens()
+void DeckModel::checkService()
 {
-    if (m_liveScreensAsked)
+    if (m_serviceAsked)
         return;
-    m_liveScreensAsked = true;
+    m_serviceAsked = true;
     connect(m_driver, &Driver::liveScreensProbed, this, [this](bool supported) {
         if (supported == m_liveScreens)
             return;
@@ -173,7 +205,39 @@ void DeckModel::checkLiveScreens()
         // Previews asked for before now may have used options it lacks.
         rerenderPreviews();
     }, Qt::SingleShotConnection);
-    m_driver->probeLiveScreens();
+    m_driver->probeFeatures();
+}
+
+QStringList DeckModel::features() const { return m_driver->features(); }
+bool DeckModel::hasFeature(const QString &name) const { return m_driver->hasFeature(name); }
+
+QString DeckModel::knobPreset() const
+{
+    for (const KnobPreset &preset : KnobPresets) {
+        bool same = true;
+        for (int move = 0; move < 3 && same; ++move) {
+            const QJsonObject json = itemAt(m_set, KnobMoves[move]);
+            QJsonObject wanted;
+            putAction(wanted, preset.moves[move].kind, preset.moves[move].value);
+            same = json.value("command").toString().simplified() == wanted.value("command").toString()
+                && json.value("action").toString().trimmed() == wanted.value("action").toString();
+        }
+        if (same)
+            return preset.name;
+    }
+    return QStringLiteral("custom");
+}
+
+void DeckModel::setKnobPreset(const QString &preset)
+{
+    const auto found = std::find_if(std::cbegin(KnobPresets), std::cend(KnobPresets),
+                                    [&](const KnobPreset &p) { return preset == p.name; });
+    if (found == std::cend(KnobPresets) || (preset == "pad" && !hasFeature("pad-actions")))
+        return;
+    editMany({KnobMoves[0], KnobMoves[1], KnobMoves[2]}, [&](int index, QJsonObject &json) {
+        const int move = int(std::find(std::cbegin(KnobMoves), std::cend(KnobMoves), index) - std::cbegin(KnobMoves));
+        putAction(json, found->moves[move].kind, found->moves[move].value);
+    });
 }
 
 void DeckModel::setSetsRoot(const QString &root)

@@ -3158,6 +3158,180 @@ private slots:
         QCOMPARE(missing.lastError(), QString());
     }
 
+    void driverProbesFeatures()
+    {
+        // `features --json` lists what the service can do; one that answers
+        // draws live screens too, so render-key --help is not asked.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        env.set("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles,info");
+        Driver driver(fake(), "/some/root");
+        QSignalSpy changed(&driver, &Driver::featuresChanged), probed(&driver, &Driver::liveScreensProbed);
+        QSignalSpy finished(&driver, &Driver::finished), failed(&driver, &Driver::failed);
+        QCOMPARE(driver.features(), QStringList());
+        QVERIFY(!driver.hasFeature("pad-actions"));
+        driver.probeFeatures();
+        QVERIFY(probed.wait(5000));
+        QCOMPARE(probed.takeFirst().at(0).toBool(), true);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(driver.features(), (QStringList{"timer", "agents", "folders", "pad-actions", "toggles", "info"}));
+        QVERIFY(driver.hasFeature("pad-actions"));
+        QVERIFY(!driver.hasFeature("weather"));
+        QCOMPARE(callsLogged(dir.filePath("log")), QStringList{"features --json"});
+        // The same answer again changes nothing; a bare list is read too.
+        driver.probeFeatures();
+        QVERIFY(probed.wait(5000));
+        QCOMPARE(changed.count(), 1);
+        env.set("FAKE_FEATURES_RAW", R"(["folders"])");
+        driver.probeFeatures();
+        QVERIFY(probed.wait(5000));
+        QCOMPARE(driver.features(), QStringList{"folders"});
+        QCOMPARE(changed.count(), 2);
+        // Not an op: no finished/failed, no lastError.
+        QCOMPARE(finished.count() + failed.count(), 0);
+        QCOMPARE(driver.lastError(), QString());
+    }
+
+    void driverFeaturesFallBackOnAnOlderService()
+    {
+        // No `features` command: the render-key probe answers instead, and
+        // nothing new is listed.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake(), "/some/root");
+        QSignalSpy changed(&driver, &Driver::featuresChanged), probed(&driver, &Driver::liveScreensProbed);
+        QSignalSpy finished(&driver, &Driver::finished), failed(&driver, &Driver::failed);
+        driver.probeFeatures();
+        QVERIFY(probed.wait(5000));
+        QCOMPARE(probed.takeFirst().at(0).toBool(), true);
+        QCOMPARE(callsLogged(dir.filePath("log")), (QStringList{"features --json", "render-key --help"}));
+        env.set("FAKE_NO_LIVE", "1");
+        driver.probeFeatures();
+        QVERIFY(probed.wait(5000));
+        QCOMPARE(probed.takeFirst().at(0).toBool(), false);
+        // An answer that is no list falls back too.
+        env.set("FAKE_FEATURES_RAW", "nonsense");
+        driver.probeFeatures();
+        QVERIFY(probed.wait(5000));
+        QCOMPARE(probed.takeFirst().at(0).toBool(), false);
+        QCOMPARE(callsLogged(dir.filePath("log")).count("render-key --help"), 3);
+        QCOMPARE(driver.features(), QStringList());
+        QCOMPARE(changed.count(), 0);
+        QCOMPARE(finished.count() + failed.count(), 0);
+        QCOMPARE(driver.lastError(), QString());
+        // A CLI that does not run says nothing at all.
+        Driver missing(dir.filePath("no-such-streamdock"));
+        QSignalSpy missingProbed(&missing, &Driver::liveScreensProbed);
+        missing.probeFeatures();
+        QTest::qWait(500);
+        QCOMPARE(missingProbed.count(), 0);
+        QCOMPARE(missing.features(), QStringList());
+        QCOMPARE(missing.lastError(), QString());
+    }
+
+    void deckKnobPresets()
+    {
+        // Each preset writes all three knob moves exactly, as one undo step;
+        // knobPreset() names the preset the moves match, else "custom".
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "pad-actions");
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        QSignalSpy features(&model, &DeckModel::featuresChanged);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("pad-actions"), 5000);
+        QCOMPARE(features.count(), 1);
+        QCOMPARE(model.features(), QStringList{"pad-actions"});
+        loadDeck(model);
+        // The deck's knob only mutes on a press.
+        QCOMPARE(model.knobPreset(), QString("custom"));
+        auto moves = [&] {
+            QStringList out;
+            for (int index : {103, 104, 102}) {
+                const QVariantMap item = model.item(index);
+                out << item.value("action").toString() + ":" + item.value("command").toString()
+                           + item.value("other").toString();
+            }
+            return out;
+        };
+        const QStringList before = moves();
+
+        model.setKnobPreset("pad");
+        QCOMPARE(moves(), (QStringList{"other:pad:brighter", "other:pad:dimmer", "none:"}));
+        QCOMPARE(model.knobPreset(), QString("pad"));
+        model.undo();
+        QCOMPARE(moves(), before);
+        QVERIFY(!model.canUndo());
+
+        model.setKnobPreset("volume");
+        QCOMPARE(moves(), (QStringList{"command:omarchy-audio-output-volume raise",
+                                       "command:omarchy-audio-output-volume lower",
+                                       "command:omarchy-audio-output-volume mute-toggle"}));
+        QCOMPARE(model.knobPreset(), QString("volume"));
+        model.setKnobPreset("screen");
+        QCOMPARE(moves(), (QStringList{"command:omarchy-brightness-display +5%",
+                                       "command:omarchy-brightness-display 5%-", "none:"}));
+        QCOMPARE(model.knobPreset(), QString("screen"));
+        // "custom" and unknown names change nothing.
+        const QVariantMap screen = model.item(103);
+        model.setKnobPreset("custom");
+        model.setKnobPreset("lights");
+        QCOMPARE(model.item(103), screen);
+        model.undo();
+        QCOMPARE(model.knobPreset(), QString("volume"));
+        model.redo();
+        // One move changed by hand: custom.
+        model.setAction(102, "command", "notify-send hi");
+        QCOMPARE(model.knobPreset(), QString("custom"));
+        model.undo();
+        QCOMPARE(model.knobPreset(), QString("screen"));
+
+        // Saved as the service reads it: the knob's entries hold only those.
+        model.setKnobPreset("pad");
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        QJsonArray controls = QJsonDocument::fromJson(out.readAll()).object().value("controls").toArray();
+        QCOMPARE(controls, (QJsonArray{QJsonObject{{"name", "knob_press"}, {"label", "Mute"}},
+                                       QJsonObject{{"name", "knob_ccw"}, {"action", "pad:brighter"}},
+                                       QJsonObject{{"name", "knob_cw"}, {"action", "pad:dimmer"}}}));
+    }
+
+    void deckPadPresetNeedsPadActions()
+    {
+        // A service without "pad-actions" gets no Pad brightness: the preset
+        // changes nothing and the library hides the pad's own actions.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "folders");
+        Driver driver(fake());
+        DeckModel model(&driver);
+        SetList list(&driver);
+        ActionLibrary lib(&list);
+        wireFeatures(model, lib);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("folders"), 5000);
+        loadDeck(model);
+        model.setKnobPreset("pad");
+        QCOMPARE(model.item(103).value("action").toString(), QString("none"));
+        QVERIFY(!model.canUndo());
+        QVERIFY(lib.entryFor("action", "pad:brighter").isEmpty());
+        lib.setQuery("pad");
+        QCOMPARE(lib.rowCount(), 0);
+        // Once listed, they are offered (and named) like any other action.
+        lib.setFeatures({"folders", "pad-actions"});
+        QCOMPARE(lib.rowCount(), 2);
+        QCOMPARE(lib.entryFor("action", "pad:brighter").value("title").toString(), QString("Pad brighter"));
+        model.applyAction(103, lib.entryFor("action", "pad:dimmer"));
+        QCOMPARE(model.item(103).value("other").toString(), QString("pad:dimmer"));
+        QCOMPARE(model.item(103).value("command").toString(), QString());
+    }
+
     void deckOnAnOlderService()
     {
         // The service predates live screens and app icons: an installed app
@@ -3178,10 +3352,10 @@ private slots:
         model.setAppCatalog(&catalog);
         QVERIFY(model.liveScreens());
         QSignalSpy changed(&model, &DeckModel::liveScreensChanged);
-        model.checkLiveScreens();
+        model.checkService();
         QTRY_VERIFY_WITH_TIMEOUT(!model.liveScreens(), 5000);
         QCOMPARE(changed.count(), 1);
-        model.checkLiveScreens();
+        model.checkService();
         loadDeck(model);
         QSignalSpy failed(&model, &DeckModel::failed);
         model.applyAction(4, QVariantMap{{"title", "Files"}, {"icon", "monitor"}, {"color", ""}, {"kind", "command"},

@@ -125,6 +125,27 @@
     ]
   },
   {
+    "category": "Pad",
+    "entries": [
+      {
+        "title": "Pad brighter",
+        "icon": "plus",
+        "color": "orange",
+        "kind": "action",
+        "value": "pad:brighter",
+        "feature": "pad-actions"
+      },
+      {
+        "title": "Pad dimmer",
+        "icon": "minus",
+        "color": "orange",
+        "kind": "action",
+        "value": "pad:dimmer",
+        "feature": "pad-actions"
+      }
+    ]
+  },
+  {
     "category": "Deck",
     "entries": [
       {

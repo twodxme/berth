@@ -5,6 +5,8 @@
 #include <QObject>
 #include <QStringList>
 
+#include <functional>
+
 // The window's only door to the streamdock CLI. Every call starts one
 // QProcess with an argument list (never a shell string) and reports back
 // asynchronously, so the UI never blocks and calls may overlap.
@@ -24,12 +26,19 @@
 class Driver : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+    // What the pad service says it can do (`streamdock features --json`):
+    // "timer", "agents", "folders", "pad-actions", "toggles", "info", ...
+    // Empty until probeFeatures() hears back, and for a service too old to
+    // have the command.
+    Q_PROPERTY(QStringList features READ features NOTIFY featuresChanged)
 
 public:
     // An empty `root` leaves --root/--sets off so the CLI uses its own default.
     explicit Driver(QString program = "streamdock", QString root = {}, QObject *parent = nullptr);
 
     QString lastError() const { return m_lastError; }
+    QStringList features() const { return m_features; }
+    Q_INVOKABLE bool hasFeature(const QString &name) const { return m_features.contains(name); }
     // The CLI this Driver runs, for callers that need a call Driver does not wrap.
     QString program() const { return m_program; }
     // True for the message a streamdock without `sets` produces.
@@ -70,9 +79,18 @@ public:
     // not answer says nothing (no failed, no lastError).
     void probeLiveScreens();
 
+    // Asks `streamdock features --json` what the service can do (a list of
+    // names, or {"features": [...]}) and sets `features`. A service that
+    // answers draws live screens and app icons too, so liveScreensProbed(true)
+    // follows. One without the command (or with an answer that is not a
+    // list) falls back to probeLiveScreens() and keeps `features` empty.
+    // Not an op either: no finished, failed or lastError.
+    void probeFeatures();
+
 signals:
     void finished(const QString &op, const QJsonValue &result);
     void liveScreensProbed(bool supported);
+    void featuresChanged();
     void failed(const QString &op, const QString &message);
     void lastErrorChanged();
 
@@ -82,7 +100,13 @@ private:
     void setsCall(const QString &op, const QString &cliOp, const QStringList &positional,
                   const QByteArray &input = {});
     void fail(const QString &op, const QString &message);
+    // A quiet question to the CLI, outside the ops: `done` gets its stdout
+    // when it exits 0; `failed`, when given, hears any other end (an exit
+    // code, a crash, a hang, which is killed, or a failed start).
+    void ask(const QStringList &cliArgs, const std::function<void(const QByteArray &)> &done,
+             const std::function<void()> &failed = {});
 
     QString m_program, m_root, m_lastError;
+    QStringList m_features;
     int m_timeoutMs = 30000;
 };

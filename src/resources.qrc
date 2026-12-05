@@ -21,6 +21,7 @@
         <file alias="ShortcutsOverlay.qml">ShortcutsOverlay.qml</file>
         <file alias="StatusPill.qml">StatusPill.qml</file>
         <file alias="ActionChip.qml">ActionChip.qml</file>
+        <file alias="ChoicePicker.qml">ChoicePicker.qml</file>
         <file alias="ColorSwatches.qml">ColorSwatches.qml</file>
         <file alias="ControlInspector.qml">ControlInspector.qml</file>
         <file alias="IconGrid.qml">IconGrid.qml</file>

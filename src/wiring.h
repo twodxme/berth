@@ -4,6 +4,7 @@
 
 #include <QObject>
 
+#include "actionlibrary.h"
 #include "deckmodel.h"
 #include "liveview.h"
 #include "setlist.h"
@@ -66,4 +67,12 @@ inline void wireBerth(LiveView &live, DeckModel &deck, SetList &sets)
     sets.setLiveFolder(pickedSet(live));
     sets.refresh();
     openLive();
+}
+
+// The library offers the service's built-in actions only where it has them.
+inline void wireFeatures(DeckModel &deck, ActionLibrary &library)
+{
+    library.setFeatures(deck.features());
+    QObject::connect(&deck, &DeckModel::featuresChanged, &library,
+                     [&deck, &library] { library.setFeatures(deck.features()); });
 }

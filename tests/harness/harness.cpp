@@ -467,6 +467,10 @@ int main(int argc, char *argv[])
     // A pad service from before live screens and app icons.
     if (scenario == "key-live-oldservice")
         qputenv("FAKE_NO_LIVE", "1");
+    // A pad service that lists its features, the pad's own brightness
+    // actions among them; knob-preset-small's service predates the list.
+    if (scenario == "knob-preset")
+        qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles,info");
     // A streamdock that predates `sets`: every call fails as too old.
     if (scenario == "status-tooold" || scenario == "pad-tooold")
         qputenv("FAKE_OLD", "1");
@@ -558,8 +562,10 @@ int main(int argc, char *argv[])
 
     QQuickStyle::setStyle("Material");
     // Language: English unless the scenario starts with "de".
-    // key-live-small is German too: the longest words at the smallest window.
-    writeFile(root + "/lang/language", scenario.startsWith("de") || scenario == "key-live-small" ? "de\n" : "en\n");
+    // key-live-small and knob-preset-small are German too: the longest words
+    // at the smallest window.
+    writeFile(root + "/lang/language", scenario.startsWith("de") || scenario == "key-live-small" || scenario == "knob-preset-small"
+                                             ? "de\n" : "en\n");
     const QString catalogs = QString(HARNESS_DIR) + "/i18n";
     Translator translator(root + "/lang/language", catalogs);
     app.installTranslator(&translator);
@@ -580,8 +586,9 @@ int main(int argc, char *argv[])
     AppCatalog appCatalog({appsDir}, {iconsDir}, "hicolor", root + "/appicons");
     library.setApps(&appCatalog);
     deck.setAppCatalog(&appCatalog);
-    // Whether the service draws live screens and app icons, asked once.
-    deck.checkLiveScreens();
+    // What the service can do (live screens, app icons, its features), asked once.
+    wireFeatures(deck, library);
+    deck.checkService();
     StatusHelper statusHelper;
     LiveView::Commands commands;
     commands.isActive = QStringList{scenario == "c" || scenario == "l" || scenario == "status-stopped"
@@ -2846,6 +2853,123 @@ int main(int argc, char *argv[])
                    qPrintable(stripBad), deck.item(16).value("live") == "volume" && stripBad.isEmpty() ? "OK" : "FAILED");
             grab("key-live-small-strip");
         }
+    } else if (scenario.startsWith("knob-preset")) {
+        // "Knob does" on the knob: Daily's knob (pamixer) is Custom; Screen
+        // brightness fills all three moves, and Save writes them. knob-preset-small:
+        // German at the smallest window, on a service without "pad-actions",
+        // so Pad brightness is not offered.
+        const bool small = scenario == "knob-preset-small";
+        if (small)
+            window->resize(900, 640);
+        auto shown = [&](QQuickItem *it) {
+            for (QQuickItem *p = it; p; p = p->parentItem())
+                if (!p->isVisible() || p->opacity() < 0.99)
+                    return false;
+            return it != nullptr;
+        };
+        auto overlay = [&] {
+            return window->contentItem()->parentItem() ? window->contentItem()->parentItem() : window->contentItem();
+        };
+        auto rectOf = [](QQuickItem *it) { return it->mapRectToScene(QRectF(0, 0, it->width(), it->height())); };
+        deck.setSelected(102);
+        QTest::qWait(600);
+        QQuickItem *editor = findItem(window->contentItem(), "controlInspector");
+        QQuickItem *picker = editor ? findItem(editor, "knobDoes") : nullptr;
+        const QString shownText = picker ? picker->property("displayText").toString() : QString();
+        const QString custom = small ? "Eigene" : "Custom";
+        report("%s: knob does shown=%d says='%s' preset=%s %s\n", qPrintable(scenario), shown(picker),
+               qPrintable(shownText), qPrintable(deck.knobPreset()),
+               shown(picker) && shownText == custom && deck.knobPreset() == "custom" ? "OK" : "FAILED");
+        // Nothing in the knob's editor cut short, outside it or overlapping.
+        QStringList bad;
+        if (editor) {
+            const QRectF box = rectOf(editor);
+            QList<QPair<QString, QRectF>> rects;
+            for (const QString &name : {QString("knobDoes"), QString("controlRow-103"), QString("controlRow-104"),
+                                        QString("controlRow-102"), QString("labelPictureRow"), QString("clearItem")}) {
+                QQuickItem *it = findItem(editor, name);
+                if (!shown(it)) {
+                    bad << name + " missing";
+                    continue;
+                }
+                const QRectF r = rectOf(it);
+                if (!box.contains(r))
+                    bad << name + " outside";
+                QQuickItem *text = it->property("contentItem").value<QQuickItem *>();
+                for (QQuickItem *t : {it, text})
+                    if (t && t->property("truncated").toBool())
+                        bad << name + " truncated";
+                for (const auto &[other, o] : rects)
+                    if (r.intersects(o))
+                        bad << name + " overlaps " + other;
+                rects.append({name, r});
+            }
+        } else {
+            bad << "no editor";
+        }
+        report("%s: layout problems=[%s] %s\n", qPrintable(scenario), qPrintable(bad.join(", ")),
+               bad.isEmpty() ? "OK" : "FAILED");
+        // The list: Pad brightness only where the service has pad actions;
+        // every entry inside the window, none cut short.
+        if (picker)
+            clickItem(picker);
+        QTest::qWait(400);
+        QStringList offered, listBad;
+        const QRectF win(0, 0, window->width(), window->height());
+        for (const QString &kind : {QString("volume"), QString("screen"), QString("pad"), QString("custom")}) {
+            QQuickItem *entry = findItem(overlay(), "knobDoes-" + kind);
+            if (!shown(entry))
+                continue;
+            offered << kind;
+            if (!win.contains(rectOf(entry)))
+                listBad << kind + " outside";
+            QQuickItem *row = entry->property("contentItem").value<QQuickItem *>();
+            for (QQuickItem *t : row ? row->childItems() : QList<QQuickItem *>())
+                if (t->property("truncated").toBool())
+                    listBad << kind + " truncated";
+        }
+        const QStringList expected = small ? QStringList{"volume", "screen", "custom"}
+                                           : QStringList{"volume", "screen", "pad", "custom"};
+        report("%s: offered=[%s] problems=[%s] %s\n", qPrintable(scenario), qPrintable(offered.join(", ")),
+               qPrintable(listBad.join(", ")), offered == expected && listBad.isEmpty() ? "OK" : "FAILED");
+        grab(scenario + "-menu");
+        if (QQuickItem *screen = findItem(overlay(), "knobDoes-screen"))
+            clickItem(screen);
+        QTest::qWait(600);
+        const QString after = picker ? picker->property("displayText").toString() : QString();
+        auto commandOf = [&](int index) { return deck.item(index).value("command").toString(); };
+        report("%s: chose screen: says='%s' preset=%s right='%s' left='%s' press='%s' %s\n", qPrintable(scenario),
+               qPrintable(after), qPrintable(deck.knobPreset()), qPrintable(commandOf(103)), qPrintable(commandOf(104)),
+               qPrintable(commandOf(102)),
+               after == (small ? "Bildschirmhelligkeit" : "Screen brightness") && deck.knobPreset() == "screen"
+                       && commandOf(103) == "omarchy-brightness-display +5%"
+                       && commandOf(104) == "omarchy-brightness-display 5%-" && commandOf(102).isEmpty()
+                   ? "OK" : "FAILED");
+        grab(scenario);
+        // Saved: the knob's three entries, exactly.
+        deck.save();
+        QTest::qWait(800);
+        QMap<QString, QJsonObject> saved;
+        for (const QJsonValue &c : QJsonDocument::fromJson(written()).object().value("controls").toArray())
+            saved.insert(c.toObject().value("name").toString(), c.toObject());
+        const QJsonObject right = saved.value("knob_ccw"), left = saved.value("knob_cw");
+        report("%s: saved knob_ccw=%s knob_cw=%s knob_press=%d %s\n", qPrintable(scenario),
+               QJsonDocument(right).toJson(QJsonDocument::Compact).constData(),
+               QJsonDocument(left).toJson(QJsonDocument::Compact).constData(), int(saved.contains("knob_press")),
+               right == QJsonObject{{"name", "knob_ccw"}, {"command", "omarchy-brightness-display +5%"}}
+                       && left == QJsonObject{{"name", "knob_cw"}, {"command", "omarchy-brightness-display 5%-"}}
+                       && !saved.contains("knob_press") && !deck.dirty()
+                   ? "OK" : "FAILED");
+        // One Ctrl+Z (the keyboard on the pad) brings all three moves back.
+        key(Qt::Key_Escape);
+        key(Qt::Key_Z, Qt::ControlModifier);
+        QTest::qWait(300);
+        report("%s: undo preset=%s right='%s' left='%s' press='%s' %s\n", qPrintable(scenario),
+               qPrintable(deck.knobPreset()), qPrintable(commandOf(103)), qPrintable(commandOf(104)),
+               qPrintable(commandOf(102)),
+               deck.knobPreset() == "custom" && commandOf(103) == "pamixer -i 5" && commandOf(104) == "pamixer -d 5"
+                       && commandOf(102) == "pamixer -t"
+                   ? "OK" : "FAILED");
     } else if (scenario == "keys-nav") {
         // Up from the top row goes to the pair above that column; Down comes back.
         deck.setSelected(0);

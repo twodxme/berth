@@ -348,6 +348,30 @@ ERR
             cp "$FAKE_RENDER_IMAGE" "$5"
         fi
     fi ;;
+"features --json")
+    # FAKE_FEATURES (names separated by commas, maybe none) is what the
+    # service can do, printed as the real tool does; FAKE_FEATURES_RAW is
+    # printed as it is instead. With neither the command is missing, as on a
+    # service from before it.
+    if [ -n "${FAKE_FEATURES_RAW+set}" ]; then
+        printf '%s\n' "$FAKE_FEATURES_RAW"
+        exit 0
+    fi
+    if [ -z "${FAKE_FEATURES+set}" ]; then
+        cat >&2 <<'ERR'
+Usage: streamdock [OPTIONS] COMMAND [ARGS]...
+Try 'streamdock --help' for help.
+╭─ Error ──────────────────────────────────────╮
+│ No such command 'features'.                  │
+╰──────────────────────────────────────────────╯
+ERR
+        exit 2
+    fi
+    out=
+    for name in $(printf '%s' "$FAKE_FEATURES" | tr ',' ' '); do
+        out="$out${out:+, }\"$name\""
+    done
+    echo "{\"features\": [$out]}" ;;
 *)
     echo "fake-streamdock: unexpected: $*" >&2
     exit 2 ;;

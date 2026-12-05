@@ -102,26 +102,72 @@ void Driver::renderKey(const QJsonObject &key, const QString &folder, const QStr
 
 void Driver::probeLiveScreens()
 {
+    ask({"render-key", "--help"}, [this](const QByteArray &out) {
+        const QString help = QString::fromUtf8(out);
+        emit liveScreensProbed(help.contains("--live") && help.contains("--icon-image"));
+    });
+}
+
+void Driver::probeFeatures()
+{
+    auto fallBack = [this] { probeLiveScreens(); };
+    ask({"features", "--json"}, [this, fallBack](const QByteArray &out) {
+        const QJsonDocument doc = QJsonDocument::fromJson(out);
+        const QJsonValue list = doc.isObject() ? doc.object().value("features")
+                              : doc.isArray()  ? QJsonValue(doc.array())
+                                               : QJsonValue();
+        if (!list.isArray())
+            return fallBack();
+        QStringList names;
+        for (const QJsonValue &name : list.toArray())
+            if (name.isString() && !names.contains(name.toString()))
+                names << name.toString();
+        if (names != m_features) {
+            m_features = names;
+            emit featuresChanged();
+        }
+        emit liveScreensProbed(true);
+    }, fallBack);
+}
+
+void Driver::ask(const QStringList &cliArgs, const std::function<void(const QByteArray &)> &done,
+                 const std::function<void()> &failed)
+{
     auto *process = new QProcess(this);
+    // Exactly one end is heard, whichever comes first.
+    auto over = std::make_shared<bool>(false);
+    auto fail = [over, failed] {
+        if (*over)
+            return;
+        *over = true;
+        if (failed)
+            failed();
+    };
     // Killed when it hangs; reaped and deleted once it is really gone.
     auto *timer = new QTimer(process);
     timer->setSingleShot(true);
-    connect(timer, &QTimer::timeout, this, [this, process] {
+    connect(timer, &QTimer::timeout, this, [this, process, fail] {
         process->disconnect(this);
         connect(process, &QProcess::finished, process, &QObject::deleteLater);
         process->kill();
+        fail();
     });
     timer->start(m_timeoutMs);
-    connect(process, &QProcess::errorOccurred, process, [process](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart)
-            process->deleteLater();
+    connect(process, &QProcess::errorOccurred, this, [process, fail](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        process->deleteLater();
+        fail();
     });
-    connect(process, &QProcess::finished, this, [this, process](int exitCode, QProcess::ExitStatus status) {
+    connect(process, &QProcess::finished, this,
+            [process, over, done, fail](int exitCode, QProcess::ExitStatus status) {
         process->deleteLater();
         if (status != QProcess::NormalExit || exitCode != 0)
+            return fail();
+        if (*over)
             return;
-        const QString help = QString::fromUtf8(process->readAllStandardOutput());
-        emit liveScreensProbed(help.contains("--live") && help.contains("--icon-image"));
+        *over = true;
+        done(process->readAllStandardOutput());
     });
     // Plain text, unwrapped: no colour codes or line breaks inside an option.
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -129,7 +175,7 @@ void Driver::probeLiveScreens()
     env.insert("NO_COLOR", "1");
     env.insert("COLUMNS", "200");
     process->setProcessEnvironment(env);
-    process->start(m_program, {"render-key", "--help"});
+    process->start(m_program, cliArgs);
     process->closeWriteChannel();
 }
 

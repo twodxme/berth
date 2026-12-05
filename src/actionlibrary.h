@@ -14,7 +14,9 @@ class SetList;
 // and last the installed apps, which follow the AppCatalog. Rows: roles
 // `title`, `icon`, `color`, `kind`, `value`, `category`, and for an app
 // `desktopId` and `iconUrl` (its own icon; `icon` is the built-in stand-in).
-// `query` filters on title and category, case-insensitively.
+// `query` filters on title and category, case-insensitively. A bundled entry
+// naming a `feature` (kind "action": a built-in service action such as
+// "pad:brighter") is listed only while the pad service has that feature.
 class ActionLibrary : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
@@ -34,6 +36,9 @@ public:
 
     QString query() const { return m_query; }
     void setQuery(const QString &query);
+
+    // What the pad service can do (Driver::features); none until told.
+    void setFeatures(const QStringList &features);
 
     // The command that starts an installed app the way Omarchy does:
     // `uwsm-app -- <desktop id>`. The service runs it through a shell, so an
@@ -57,6 +62,8 @@ private:
         QString title, icon, color, kind, value, category;
         QString desktopId;
         QUrl iconUrl;
+        // The service feature it needs, or "".
+        QString feature;
     };
 
     void rebuild();
@@ -68,4 +75,5 @@ private:
     QList<Item> m_all;         // translated, with switches, unfiltered
     QList<Item> m_items;       // what is served: m_all, filtered
     QString m_query;
+    QStringList m_features;
 };

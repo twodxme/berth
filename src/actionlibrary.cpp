@@ -21,7 +21,7 @@ ActionLibrary::ActionLibrary(SetList *sets, const QString &jsonPath, QObject *pa
             for (const QJsonValue &v : g.toObject().value("entries").toArray()) {
                 const QJsonObject o = v.toObject();
                 m_bundled.append({o.value("title").toString(), o.value("icon").toString(), o.value("color").toString(), o.value("kind").toString(),
-                                  o.value("value").toString(), category, {}, {}});
+                                  o.value("value").toString(), category, {}, {}, o.value("feature").toString()});
             }
         }
     }
@@ -64,6 +64,14 @@ void ActionLibrary::setApps(AppCatalog *apps)
     m_apps = apps;
     if (m_apps)
         connect(m_apps, &QAbstractItemModel::modelReset, this, &ActionLibrary::rebuild);
+    rebuild();
+}
+
+void ActionLibrary::setFeatures(const QStringList &features)
+{
+    if (features == m_features)
+        return;
+    m_features = features;
     rebuild();
 }
 
@@ -126,7 +134,7 @@ void ActionLibrary::rebuild()
         for (int i = 0; i < m_sets->rowCount(); ++i) {
             const QModelIndex ix = m_sets->index(i);
             all.insert(setsAt + i, {QCoreApplication::translate("actions", "Switch to %1").arg(ix.data(SetList::NameRole).toString()),
-                                    "cycle", "blue", "set", ix.data(SetList::FolderRole).toString(), "Deck", {}, {}});
+                                    "cycle", "blue", "set", ix.data(SetList::FolderRole).toString(), "Deck", {}, {}, {}});
         }
     }
     // The apps come last, launched the way Omarchy launches them.
@@ -136,7 +144,7 @@ void ActionLibrary::rebuild()
             const QModelIndex ix = m_apps->index(i);
             const QString id = ix.data(AppCatalog::DesktopIdRole).toString();
             all.append({ix.data(AppCatalog::NameRole).toString(), "monitor", "", "command", appCommand(id), apps, id,
-                        ix.data(AppCatalog::IconUrlRole).toUrl()});
+                        ix.data(AppCatalog::IconUrlRole).toUrl(), {}});
         }
     }
     const QString q = m_query.trimmed();
@@ -144,6 +152,8 @@ void ActionLibrary::rebuild()
     m_all.clear();
     m_items.clear();
     for (Item e : all) {
+        if (!e.feature.isEmpty() && !m_features.contains(e.feature))
+            continue;
         // Bundled rows hold English source strings; the switch and app rows
         // are translated (or named) already.
         if (e.kind != "set" && e.desktopId.isEmpty())

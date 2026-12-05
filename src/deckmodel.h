@@ -40,8 +40,14 @@ class DeckModel : public QObject {
     Q_PROPERTY(int padIndex READ padIndex CONSTANT)
     // The pad service draws live screens and app icons (icon_image). An
     // older one drops both fields when a set is written, so then Berth
-    // offers neither. True until checkLiveScreens() learns otherwise.
+    // offers neither. True until checkService() learns otherwise.
     Q_PROPERTY(bool liveScreens READ liveScreens NOTIFY liveScreensChanged)
+    // What the pad service can do beyond that (Driver::features): Berth
+    // offers each feature only when it is listed.
+    Q_PROPERTY(QStringList features READ features NOTIFY featuresChanged)
+    // What the knob's three moves do together: "volume", "screen", "pad"
+    // (see setKnobPreset), or "custom" for anything else.
+    Q_PROPERTY(QString knobPreset READ knobPreset NOTIFY changed)
 
 public:
     explicit DeckModel(Driver *driver, QObject *parent = nullptr);
@@ -55,9 +61,21 @@ public:
     void setAppCatalog(AppCatalog *apps) { m_apps = apps; }
 
     bool liveScreens() const { return m_liveScreens; }
-    // Ask the service once whether it draws live screens and app icons;
-    // later calls do nothing.
-    void checkLiveScreens();
+    QStringList features() const;
+    Q_INVOKABLE bool hasFeature(const QString &name) const;
+    // Ask the service once what it can do (its features, and whether it
+    // draws live screens and app icons); later calls do nothing.
+    void checkService();
+
+    QString knobPreset() const;
+    // One undo step: give the knob's three moves (knob_ccw, which is the
+    // hand's turn right, then knob_cw and knob_press) a ready-made meaning:
+    //   "volume": omarchy-audio-output-volume raise / lower / mute-toggle;
+    //   "screen": omarchy-brightness-display +5% / 5%- / nothing;
+    //   "pad":    action pad:brighter / pad:dimmer / nothing (only on a
+    //             service listing "pad-actions").
+    // Anything else ("custom" included) changes nothing.
+    Q_INVOKABLE void setKnobPreset(const QString &preset);
 
     QString folder() const { return m_folder; }
     QString name() const;
@@ -125,6 +143,7 @@ public:
 signals:
     void changed();
     void liveScreensChanged();
+    void featuresChanged();
     void itemChanged(int index);
     void previewReady(int index);
     // A save reached the disk.
@@ -156,7 +175,7 @@ private:
     Driver *m_driver;
     AppCatalog *m_apps = nullptr;
     bool m_liveScreens = true;
-    bool m_liveScreensAsked = false;
+    bool m_serviceAsked = false;
     QString m_folder, m_setsRoot;
     QJsonObject m_set, m_saved;
     QList<QJsonObject> m_undo, m_redo;

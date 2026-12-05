@@ -207,5 +207,12 @@
 "the song playing": "den laufenden Song",
 "the clock": "die Uhr",
 "This screen shows %1 live.": "Dieser Bildschirm zeigt %1 live.",
-"Update the pad service to use live screens and app icons.": "Aktualisiere den Pad-Dienst für Live-Bildschirme und App-Symbole."
+"Update the pad service to use live screens and app icons.": "Aktualisiere den Pad-Dienst für Live-Bildschirme und App-Symbole.",
+"Knob does": "Drehknopf steuert",
+"Screen brightness": "Bildschirmhelligkeit",
+"Pad brightness": "Pad-Helligkeit",
+"Custom": "Eigene",
+"Pad": "Pad",
+"Pad brighter": "Pad heller",
+"Pad dimmer": "Pad dunkler"
 }

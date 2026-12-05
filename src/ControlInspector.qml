@@ -5,7 +5,8 @@ import QtQuick.Layouts
 // Edits a control and the strip cell under it as one unit: a row per input
 // (the knob's Turn right, Turn left and Press; a round button's Press), each
 // a chip that takes a dropped library action, and a row for the label
-// picture, which opens the cell's face editor in place.
+// picture, which opens the cell's face editor in place. The knob also gets
+// "Knob does": one choice that fills all three of its rows.
 Item {
     id: inspector
 
@@ -31,6 +32,8 @@ Item {
     // The row names' column: as wide as the longest name, within reason.
     readonly property real labelWidth: {
         let widest = metrics.advanceWidth(qsTr("Label picture"))
+        if (knob)
+            widest = Math.max(widest, metrics.advanceWidth(qsTr("Knob does")))
         for (const index of inputs)
             widest = Math.max(widest, metrics.advanceWidth(inputName(index)))
         return Math.ceil(Math.min(unit * 18, Math.max(unit * 10, widest + 2)))
@@ -38,6 +41,27 @@ Item {
     FontMetrics {
         id: metrics
         font.pixelSize: 13
+    }
+
+    // What "Knob does" offers: Pad brightness only on a service with the
+    // pad's own brightness actions; Custom is the rows as they are.
+    readonly property var knobChoices: {
+        const choices = [{kind: "volume", text: qsTr("Volume")}, {kind: "screen", text: qsTr("Screen brightness")}]
+        if ((deck.features, deck.hasFeature("pad-actions")))
+            choices.push({kind: "pad", text: qsTr("Pad brightness")})
+        choices.push({kind: "custom", text: qsTr("Custom")})
+        return choices
+    }
+    // The choice the three moves match; Custom when none is offered.
+    readonly property int knobIndex: {
+        const at = knobChoices.findIndex(c => c.kind === deck.knobPreset)
+        return at >= 0 ? at : knobChoices.length - 1
+    }
+    function applyKnobPreset(kind) {
+        // A command typed and not applied yet goes in first.
+        commit()
+        if (kind !== "custom" && kind !== deck.knobPreset)
+            deck.setKnobPreset(kind)
     }
 
     readonly property bool uncommitted: label.uncommitted || rowsUncommitted()
@@ -196,6 +220,38 @@ Item {
                 Layout.alignment: Qt.AlignTop
                 Layout.fillWidth: true
                 spacing: inspector.unit / 2
+
+                // What the knob does as a whole.
+                RowLayout {
+                    visible: inspector.knob
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: inspector.unit / 2
+                    spacing: inspector.unit * 2
+                    Text {
+                        Layout.preferredWidth: inspector.labelWidth
+                        text: qsTr("Knob does")
+                        color: "#8e8e93"
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
+                    }
+                    ChoicePicker {
+                        id: knobDoes
+                        objectName: "knobDoes"
+                        Layout.maximumWidth: implicitWidth
+                        Layout.fillWidth: true
+                        unit: inspector.unit
+                        title: qsTr("Knob does")
+                        choices: inspector.knobChoices
+                        currentIndex: inspector.knobIndex
+                        onActivated: (choice) => {
+                            inspector.applyKnobPreset(inspector.knobChoices[choice].kind)
+                            currentIndex = Qt.binding(() => inspector.knobIndex)
+                        }
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                    }
+                }
 
                 Repeater {
                     id: rows

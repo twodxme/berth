@@ -20,9 +20,11 @@ Item {
     signal rulesRequested()
 
     // The height the window gives the inspector: the pad's settings are
-    // taller than the rest and get the room they need, on the grid.
+    // taller than the rest and get the room they need, on the grid; the
+    // knob's editor has "Knob does" over its three rows.
     readonly property int wantedHeight: isPad ? Math.max(unit * 21, Math.ceil(padEditor.implicitHeight / unit) * unit)
-                                              : unit * 21
+                                      : isControl && controlEditor.knob ? unit * 24
+                                      : unit * 21
 
     readonly property int index: deck.selected
     readonly property bool isScreen: index >= 0 && index < deck.gridCount + deck.stripCount
