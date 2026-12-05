@@ -136,16 +136,28 @@ JSON
     clear=$(field clear_on_exit)
     shift 2
     changing=
+    clearflag=
     while [ $# -gt 0 ]; do
         case "$1" in
         --brightness) brightness=$2; changing=1; shift ;;
         --style) style=$2; changing=1; shift ;;
-        --clear-on-exit) clear=true; changing=1 ;;
-        --no-clear-on-exit) clear=false; changing=1 ;;
+        --clear-on-exit) clear=true; changing=1; clearflag=1 ;;
+        --no-clear-on-exit) clear=false; changing=1; clearflag=1 ;;
         --root) shift ;;
         esac
         shift
     done
+    # FAKE_NO_CLEAR_OPTION=1 predates --clear-on-exit: typer's "No such option".
+    if [ "${FAKE_NO_CLEAR_OPTION:-}" = 1 ] && [ "$clearflag" = 1 ]; then
+        cat >&2 <<'ERR'
+Usage: streamdock sets pad [OPTIONS]
+Try 'streamdock sets pad --help' for help.
+╭─ Error ──────────────────────────────────────╮
+│ No such option: --no-clear-on-exit           │
+╰──────────────────────────────────────────────╯
+ERR
+        exit 2
+    fi
     if [ -n "$changing" ] && [ "${FAKE_PAD_WRITE_FAIL:-}" = 1 ]; then
         echo '{"error":"pad.yaml is read-only"}'
         exit 1
@@ -162,6 +174,11 @@ JSON
     if [ -n "${FAKE_PAD_FILE:-}" ]; then
         printf '%s\n' "$state" > "$FAKE_PAD_FILE.tmp"
         mv "$FAKE_PAD_FILE.tmp" "$FAKE_PAD_FILE"
+    fi
+    # FAKE_PAD_YAML=1: a change also replaces <root>/pad.yaml, as the real tool.
+    if [ -n "$changing" ] && [ "${FAKE_PAD_YAML:-}" = 1 ] && [ -n "$root" ]; then
+        printf 'brightness: %s\n' "$brightness" > "$root/pad.yaml.tmp"
+        mv "$root/pad.yaml.tmp" "$root/pad.yaml"
     fi
     echo "$state" ;;
 "render-key "*)

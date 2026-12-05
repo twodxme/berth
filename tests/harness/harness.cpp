@@ -1093,6 +1093,17 @@ int main(int argc, char *argv[])
             }
             report("pad-select: strip gap click selected=%d %s\n", deck.selected(),
                    cell0 && cell1 && deck.selected() == deck.padIndex() ? "OK" : "FAILED");
+            // Between two keys: also a near miss, the selection stays.
+            deck.setSelected(deck.padIndex());
+            auto *k0 = item("padKey0"), *k1 = item("padKey1");
+            if (k0 && k1) {
+                const QPointF a = k0->mapToScene(QPointF(k0->width(), k0->height() / 2));
+                const QPointF b = k1->mapToScene(QPointF(0, k1->height() / 2));
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, ((a + b) / 2).toPoint());
+                QTest::qWait(100);
+            }
+            report("pad-select: key gap click selected=%d %s\n", deck.selected(),
+                   k0 && k1 && deck.selected() == deck.padIndex() ? "OK" : "FAILED");
             // Keys and the knob keep their own clicks.
             if (auto *key4 = item("padKey4"))
                 clickItem(key4);
@@ -1160,6 +1171,21 @@ int main(int argc, char *argv[])
                    padState().value("style") == "neon" && neon->property("selected").toBool() && shown == accent
                        && other != accent && deck.unsavedCount() == 0 ? "OK" : "FAILED");
             grab("pad-style");
+            // The segments are radio buttons: Left and Right move and apply the choice.
+            QMetaObject::invokeMethod(neon, "forceActiveFocus");
+            QTest::qWait(100);
+            key(Qt::Key_Left);
+            QTest::qWait(500);
+            const bool left = padState().value("style") == "slate" && item("padStyle-slate")->property("selected").toBool()
+                              && item("padStyle-slate")->hasActiveFocus();
+            key(Qt::Key_Right);
+            key(Qt::Key_Right);
+            QTest::qWait(500);
+            const bool right = padState().value("style") == "vivid" && item("padStyle-vivid")->property("selected").toBool();
+            key(Qt::Key_Right);   // at the end: stays
+            QTest::qWait(300);
+            report("pad-style: Left -> slate=%d, Right Right -> vivid=%d, end stays=%d %s\n", left, right,
+                   padState().value("style") == "vivid", left && right && padState().value("style") == "vivid" ? "OK" : "FAILED");
         }
     } else if (scenario == "pad-follow") {
         // pad.yaml changed elsewhere (the Appearance panel): the slider and
@@ -1202,6 +1228,9 @@ int main(int argc, char *argv[])
     } else if (scenario == "pad-keys") {
         // Esc then P selects the pad; Enter and the arrows reach its slider;
         // Delete, Ctrl+O and Space do nothing to the set; Down goes to key 0.
+        // Opened on a set that is not live, where Space would otherwise activate.
+        deck.load("work");
+        QTest::qWait(1200);
         deck.setSelected(0);
         QTest::qWait(200);
         key(Qt::Key_Escape);

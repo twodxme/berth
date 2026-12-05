@@ -175,6 +175,9 @@ void PadSettings::onFinished(const QString &op, const QJsonValue &result)
     if (op != "pad")
         return;
     m_busy = false;
+    // Our own write replaced pad.yaml; the watcher must not read it again.
+    if (m_busyWriting)
+        m_fileSeen = readFile(m_padFile);
     apply(result.toObject(), m_busyWriting);
     sendNext();
 }

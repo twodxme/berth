@@ -149,7 +149,7 @@ void Driver::run(const QString &op, QStringList cliArgs, const QByteArray &input
         auto message = [&] {
             if (!cliError.isEmpty())
                 return cliError;
-            if (err.contains("No such command"))
+            if (err.contains("No such command") || err.contains("No such option"))
                 return tooOld;
             const QString line = lastLine(err);
             return !line.isEmpty() ? line : notInstalled;

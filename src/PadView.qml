@@ -179,6 +179,7 @@ FocusScope {
             // A click between its screens is a near miss, not the case.
             MouseArea {
                 anchors.fill: parent
+                hoverEnabled: true
                 onClicked: pad.forceActiveFocus()
             }
 
@@ -206,6 +207,17 @@ FocusScope {
                 x: Math.round(drawing.columnCentre(index) - width / 2)
                 y: Math.round(strip.y + (strip.height - height) / 2)
             }
+        }
+
+        // The gaps between the keys are near misses too, not the case.
+        MouseArea {
+            objectName: "gridGuard"
+            x: drawing.gridLeft
+            y: Math.round(drawing.w * pad.gridTopFrac)
+            width: drawing.gridWidth
+            height: pad.rows * drawing.keySize + (pad.rows - 1) * drawing.gap
+            hoverEnabled: true
+            onClicked: pad.forceActiveFocus()
         }
 
         Repeater {

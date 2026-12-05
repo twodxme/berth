@@ -577,6 +577,17 @@ private slots:
                  QString("This streamdock is too old for Berth. Update the pad service."));
     }
 
+    void driverOldCliOptionSaysUpdate()
+    {
+        FakeEnv env;
+        env.set("FAKE_NO_CLEAR_OPTION", "1");
+        Driver driver(fake());
+        QSignalSpy failed(&driver, &Driver::failed);
+        driver.pad(QJsonObject{{"clearOnExit", false}});
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.at(0).at(1).toString(), Driver::tooOldMessage());
+    }
+
     void driverReportsLastStderrLine()
     {
         FakeEnv env;
@@ -1365,6 +1376,26 @@ private slots:
         // Rendered after the style reached pad.yaml, so the preview shows it.
         const int write = calls.indexOf(QRegularExpression("^sets pad --style neon.*"));
         QVERIFY2(write >= 0 && write < calls.indexOf(QRegularExpression("^render-key.*")), qPrintable(calls.join("\n")));
+    }
+
+    void padSettingsOwnWriteCausesNoRead()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_PAD_YAML", "1");
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        writeAtomic(dir.filePath("pad.yaml"), "brightness: 80\n");
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QFile::remove(dir.filePath("log"));
+        pad.setBrightness(33);
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("brightness").toInt(), 33, 5000);
+        QTest::qWait(1000);
+        QCOMPARE(callsLogged(dir.filePath("log")).filter("sets pad").size(), 1);
+        QCOMPARE(pad.brightness(), 33);
     }
 
     void padSettingsReportsTooOld()

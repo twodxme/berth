@@ -276,6 +276,14 @@ Item {
                                     Accessible.name: text
                                     Accessible.checked: selected
                                     onClicked: padSettings.setStyle(modelData)
+                                    // Radio buttons: the arrows move the choice and apply it.
+                                    function step(by) {
+                                        const next = Math.max(0, Math.min(styles.names.length - 1, index + by))
+                                        padSettings.setStyle(styles.names[next])
+                                        buttons.children[next].forceActiveFocus(Qt.TabFocusReason)
+                                    }
+                                    Keys.onLeftPressed: step(-1)
+                                    Keys.onRightPressed: step(1)
                                     contentItem: Text {
                                         objectName: "padStyleLabel-" + segment.modelData
                                         text: segment.text
