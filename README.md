@@ -10,6 +10,7 @@ Edit what your Stream Dock N1 shows. Berth draws the pad as it is right now, let
 - **Pad** (middle): the N1 drawn front-on, as it sits on the desk. The two round buttons and the knob sit on top, each over one of the strip's three small screens; below them are the 3 x 5 keys. Each strip screen is the label of the control above it: the two round buttons carry their names underneath, and picking a button, the knob or its strip screen selects that control and its label together. Keys lift on hover; an empty key shows a faint "+".
 - **Action library** (right): ready-made actions (apps, media, volume, Omarchy, and your other sets), with a search field at the top. Drag one onto a key or control, or highlight it and press Enter to apply it to the selection.
 - **Inspector** (bottom): edits the selection. For a key, its picture or icon, title, colour and action; for a round button, its press and its label picture; for the knob, Turn right, Turn left, Press and its label picture.
+- **Pad settings**: click the pad's case (or press Esc, then P) and the inspector shows the pad's own settings: brightness, key style (Slate, Neon or Vivid), and whether the pad goes blank when the pad program stops. They change the pad at once and belong to the pad, not to a set, so they are not part of Save, Revert or undo.
 - Problems slide down in a banner under the toolbar; only questions that need an answer (unsaved edits, deleting a set) open a dialog.
 
 ## How it fits with the streamdock service
@@ -18,6 +19,7 @@ The `streamdock` service is what drives the pad. Berth never talks to the hardwa
 
 - **Editing:** Berth reads and writes sets in `~/.config/streamdock/sets` by calling the `streamdock` command (`streamdock sets ...`, `streamdock render-key`). It never edits those files itself.
 - **Seeing the pad:** the window shows a live mirror of the pad from `$XDG_RUNTIME_DIR/streamdock/live` (`state.json` and one picture per screen), which the service keeps up to date. If the service is not running, the screens are empty and a Start button appears.
+- **Pad settings:** read and changed with `streamdock sets pad`. Berth watches `~/.config/streamdock/pad.yaml` (which it never writes) and follows changes made elsewhere, such as Omarchy's Appearance panel.
 - **Going live:** the set you edit is not on the pad until you make it live (Space, or "Make live").
 
 ## Requirements
@@ -42,6 +44,7 @@ The same list is in the window: press `?`.
 | --- | --- |
 | ← ↑ → ↓ | Move between keys and controls |
 | Enter | Edit the selected item in the inspector |
+| P | Select the pad, to change its own settings |
 | Space | Make the open set live |
 | / | Search the actions |
 | Ctrl+O | Choose an image for the selected screen |

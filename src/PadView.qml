@@ -83,7 +83,8 @@ FocusScope {
     // (control and strip cell) above that column, and down comes back.
     function moveSelection(dx, dy) {
         const s = deck.selected
-        if (s < 0) {
+        // Nothing, or the pad itself: the arrows start at the first key.
+        if (s < 0 || s === deck.padIndex) {
             deck.selected = 0
             return
         }
@@ -149,11 +150,18 @@ FocusScope {
         function columnCentre(col) { return gridLeft + col * (keySize + gap) + keySize / 2 }
 
         PadBody {
+            objectName: "padBody"
             anchors.fill: parent
             radius: drawing.w * 0.095
             notchX: drawing.w * pad.knobXFrac
             notchY: drawing.w * pad.knobYFrac
             notchRadius: drawing.w * pad.knobFrac / 2 * 1.09
+            selected: deck.selected === deck.padIndex
+            // The case itself: the pad's own settings.
+            onClicked: {
+                pad.forceActiveFocus()
+                deck.selected = deck.padIndex
+            }
         }
 
         // The black strip, as wide as the grid.
@@ -167,6 +175,12 @@ FocusScope {
             color: "#050506"
             border.width: 1
             border.color: "#000000"
+
+            // A click between its screens is a near miss, not the case.
+            MouseArea {
+                anchors.fill: parent
+                onClicked: pad.forceActiveFocus()
+            }
 
             // Its lower lip catches a line of light.
             Rectangle {

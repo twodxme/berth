@@ -10,6 +10,7 @@
         <file alias="ErrorBanner.qml">ErrorBanner.qml</file>
         <file alias="Inspector.qml">Inspector.qml</file>
         <file alias="PadBody.qml">PadBody.qml</file>
+        <file alias="PadInspector.qml">PadInspector.qml</file>
         <file alias="PadKey.qml">PadKey.qml</file>
         <file alias="PadKnob.qml">PadKnob.qml</file>
         <file alias="PadRoundButton.qml">PadRoundButton.qml</file>

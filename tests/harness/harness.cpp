@@ -5,6 +5,7 @@
 // Usage: harness <scenario> <outdir>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QImage>
@@ -29,6 +30,7 @@
 #include "iconcatalog.h"
 #include "imageimport.h"
 #include "liveview.h"
+#include "padsettings.h"
 #include "setlist.h"
 #include "status.h"
 #include "theme.h"
@@ -392,8 +394,13 @@ int main(int argc, char *argv[])
     if (scenario == "h")
         qputenv("FAKE_WRITE_FAIL", "1");
     // A streamdock that predates `sets`: every call fails as too old.
-    if (scenario == "status-tooold")
+    if (scenario == "status-tooold" || scenario == "pad-tooold")
         qputenv("FAKE_OLD", "1");
+    // The pad's own settings, kept by the fake between calls.
+    const QString padFile = root + "/pad.json";
+    writeFile(padFile, QString(R"({"brightness": %1, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true})")
+                           .arg(scenario == "pad-brightness" ? 100 : 80).toUtf8() + "\n");
+    qputenv("FAKE_PAD_FILE", padFile.toUtf8());
     // pill-startup: every CLI answer takes 3 s, so the open set arrives late.
     if (scenario == "pill-startup")
         qputenv("FAKE_SLEEP", "3");
@@ -442,7 +449,8 @@ int main(int argc, char *argv[])
     IconCatalog icons(&iconDriver, root + "/icons");
     StatusHelper statusHelper;
     LiveView::Commands commands;
-    commands.isActive = QStringList{scenario == "c" || scenario == "l" || scenario == "status-stopped" ? "false" : "true"};
+    commands.isActive = QStringList{scenario == "c" || scenario == "l" || scenario == "status-stopped"
+                                            || scenario == "pad-stopped" || scenario == "de-pad-small" ? "false" : "true"};
     // v: the first service check takes 3 s and then says "not running".
     if (scenario == "v")
         commands.isActive = QStringList{"/bin/sh", "-c", "sleep 3; exit 3"};
@@ -452,6 +460,10 @@ int main(int argc, char *argv[])
     FakePicker picker;
     picker.path = photo;
     wireBerth(live, deck, sets);
+    Driver padDriver(program, setsRoot);
+    PadSettings padSettings(&padDriver, setsRoot);
+    QObject::connect(&padSettings, &PadSettings::styleApplied, &deck, &DeckModel::rerenderPreviews);
+    padSettings.refresh();
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &library, &ActionLibrary::retranslate);
@@ -467,6 +479,7 @@ int main(int argc, char *argv[])
     context->setContextProperty("sets", &sets);
     context->setContextProperty("images", &images);
     context->setContextProperty("picker", &picker);
+    context->setContextProperty("padSettings", &padSettings);
     // The README picture is 1280 x 800 from the start: offscreen, a window
     // that grows after it is shown keeps drawing at its first size.
     if (scenario == "screenshot")
@@ -562,6 +575,56 @@ int main(int argc, char *argv[])
     auto statusAction = [&] {
         auto *action = findItem(window->contentItem(), "statusAction");
         return action && action->isVisible() ? action->property("text").toString() : QString();
+    };
+
+    // The pad's settings as the fake keeps them.
+    auto padState = [&] {
+        QFile f(padFile);
+        return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    };
+    auto item = [&](const QString &name) { return findItem(window->contentItem(), name); };
+    // Drags the slider's handle to `value` in a few steps, as a hand would.
+    auto dragSlider = [&](QQuickItem *slider, int from, int to) {
+        auto *handle = slider->property("handle").value<QQuickItem *>();
+        const qreal hw = handle ? handle->width() : 0;
+        const qreal left = slider->property("leftPadding").toReal(), extent = slider->property("availableWidth").toReal() - hw;
+        auto at = [&](qreal v) {
+            return slider->mapToScene(QPointF(left + v / 100 * extent + hw / 2, slider->height() / 2)).toPoint();
+        };
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, at(from));
+        for (int step = 1; step <= 12; ++step) {
+            QTest::mouseMove(window, at(from + (to - from) * step / 12.0));
+            QTest::qWait(16);
+        }
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, at(to));
+    };
+    // Every control of Pad settings lies inside the inspector, none cut short.
+    auto padSettingsFit = [&] {
+        auto *area = item("inspectorArea");
+        if (!area)
+            return QString("no inspector");
+        const QRectF box = area->mapRectToScene(QRectF(0, 0, area->width(), area->height()));
+        QStringList bad;
+        for (const QString &name : {QString("padBrightness"), QString("padBrightnessValue"), QString("padStyle-slate"),
+                                    QString("padStyle-neon"), QString("padStyle-vivid"), QString("padClearOnExit"),
+                                    QString("padClearOnExitText"), QString("padSettingsNote"),
+                                    QString("padSettingsTitle")}) {
+            auto *it = item(name);
+            if (!it) {
+                bad << name + " missing";
+                continue;
+            }
+            if (!it->isVisible())
+                continue;
+            const QRectF r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height()));
+            if (!box.contains(r))
+                bad << name + " outside";
+            if (it->property("truncated").toBool())
+                bad << name + " truncated";
+            if (r.width() < 1 || r.height() < 1)
+                bad << name + " empty";
+        }
+        return bad.join(", ");
     };
 
     if (scenario == "q") {
@@ -976,6 +1039,213 @@ int main(int argc, char *argv[])
                    caption ? qPrintable(caption->property("text").toString()) : "?", fits, fits ? "OK" : "FAILED");
         }
         grab("pad-small");
+        // Pad settings at the smallest window: every control fits.
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(400);
+        const QString bad = padSettingsFit();
+        report("pad-small: pad settings problems=[%s] %s\n", qPrintable(bad), bad.isEmpty() ? "OK" : "FAILED");
+        grab("pad-small-settings");
+    } else if (scenario == "de-pad-small") {
+        // German at the smallest window, the service stopped: the longest
+        // words and the note all fit.
+        window->resize(900, 640);
+        QTest::qWait(300);
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(1200);
+        auto *note = item("padSettingsNote");
+        const QString bad = padSettingsFit();
+        report("de-pad-small: note='%s' problems=[%s] %s\n", note ? qPrintable(note->property("text").toString()) : "?",
+               qPrintable(bad), note && note->isVisible() && note->property("text").toString().startsWith("Pad-Dienst gestoppt")
+                       && bad.isEmpty() ? "OK" : "FAILED");
+        grab("de-pad-small");
+    } else if (scenario == "pad-select") {
+        // A click on the case, clear of every key, screen and control,
+        // selects the pad; a key's click still selects the key.
+        auto *body = item("padBody");
+        auto *padInspector = item("padInspector");
+        if (!body || !padInspector) {
+            report("pad-select: no pad body or inspector FAILED\n");
+        } else {
+            const QPoint beside = body->mapToScene(QPointF(body->width() * 0.06, body->height() * 0.7)).toPoint();
+            QTest::mouseMove(window, beside);
+            QTest::qWait(200);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, beside);
+            QTest::qWait(400);
+            report("pad-select: case click selected=%d padIndex=%d inspector visible=%d opacity=%g %s\n",
+                   deck.selected(), deck.padIndex(), padInspector->isVisible(), padInspector->opacity(),
+                   deck.selected() == deck.padIndex() && padInspector->isVisible() && padInspector->opacity() == 1
+                       ? "OK" : "FAILED");
+            grab("pad-select");
+            // The corner outside the rounded slab is not the case.
+            deck.setSelected(-1);
+            QTest::qWait(100);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, body->mapToScene(QPointF(1, body->height() - 1)).toPoint());
+            QTest::qWait(100);
+            report("pad-select: corner click selected=%d %s\n", deck.selected(), deck.selected() == -1 ? "OK" : "FAILED");
+            // Between two strip screens: a near miss, the selection stays.
+            deck.setSelected(deck.padIndex());
+            auto *cell0 = item("screen15"), *cell1 = item("screen16");
+            if (cell0 && cell1) {
+                const QPointF a = cell0->mapToScene(QPointF(cell0->width(), cell0->height() / 2));
+                const QPointF b = cell1->mapToScene(QPointF(0, cell1->height() / 2));
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, ((a + b) / 2).toPoint());
+                QTest::qWait(100);
+            }
+            report("pad-select: strip gap click selected=%d %s\n", deck.selected(),
+                   cell0 && cell1 && deck.selected() == deck.padIndex() ? "OK" : "FAILED");
+            // Keys and the knob keep their own clicks.
+            if (auto *key4 = item("padKey4"))
+                clickItem(key4);
+            QTest::qWait(400);
+            auto *keyInspector = item("keyInspector");
+            report("pad-select: key click selected=%d key editor=%d pad editor visible=%d %s\n", deck.selected(),
+                   keyInspector && keyInspector->isVisible() && keyInspector->opacity() == 1, padInspector->isVisible(),
+                   deck.selected() == 4 && keyInspector && keyInspector->opacity() == 1 && !padInspector->isVisible()
+                       ? "OK" : "FAILED");
+            if (auto *knob = item("padKnob"))
+                clickItem(knob);
+            QTest::qWait(200);
+            report("pad-select: knob click selected=%d %s\n", deck.selected(), deck.selected() == 102 ? "OK" : "FAILED");
+        }
+    } else if (scenario == "pad-brightness" || scenario == "pad-stopped") {
+        // Dragged from 100 (80 when stopped) to 40: the pad gets 40, and it is
+        // not a set edit. With the service stopped the change still lands and
+        // the note says when it shows.
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(600);
+        auto *slider = item("padBrightness");
+        const int from = scenario == "pad-brightness" ? 100 : 80;
+        if (!slider) {
+            report("%s: no slider FAILED\n", qPrintable(scenario));
+        } else {
+            report("%s: before value=%g enabled=%d %s\n", qPrintable(scenario), slider->property("value").toReal(),
+                   slider->isEnabled(), slider->property("value").toInt() == from && slider->isEnabled() ? "OK" : "FAILED");
+            QFile::remove(root + "/cli.log");
+            dragSlider(slider, from, 40);
+            QTest::qWait(800);
+            const QStringList writes = cliLog().split('\n').filter("sets pad --brightness");
+            auto *save = item("saveButton");
+            report("%s: fake=%d property=%d slider=%g writes=%lld unsaved=%d save enabled=%d %s\n", qPrintable(scenario),
+                   padState().value("brightness").toInt(), padSettings.brightness(), slider->property("value").toReal(),
+                   qint64(writes.size()), deck.unsavedCount(), save ? save->isEnabled() : -1,
+                   padState().value("brightness").toInt() == 40 && padSettings.brightness() == 40
+                       && slider->property("value").toInt() == 40 && writes.size() <= 6 && deck.unsavedCount() == 0
+                       && save && !save->isEnabled() ? "OK" : "FAILED");
+            if (scenario == "pad-stopped") {
+                auto *note = item("padSettingsNote");
+                const QString text = note ? note->property("text").toString() : QString();
+                report("pad-stopped: note='%s' %s\n", qPrintable(text),
+                       note && note->isVisible() && text.contains("stopped") ? "OK" : "FAILED");
+                grab("pad-stopped");
+            }
+        }
+    } else if (scenario == "pad-style") {
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(600);
+        auto *neon = item("padStyle-neon");
+        auto *neonLabel = item("padStyleLabel-neon"), *slateLabel = item("padStyleLabel-slate");
+        if (!neon || !neonLabel || !slateLabel) {
+            report("pad-style: no segments FAILED\n");
+        } else {
+            report("pad-style: before slate selected=%d %s\n", item("padStyle-slate")->property("selected").toBool(),
+                   item("padStyle-slate")->property("selected").toBool() ? "OK" : "FAILED");
+            clickItem(neon);
+            QTest::qWait(800);
+            const QColor accent(theme.property("accent").toString());
+            const QColor shown = neonLabel->property("color").value<QColor>();
+            const QColor other = slateLabel->property("color").value<QColor>();
+            report("pad-style: fake=%s selected=%d label=%s accent=%s slate label=%s unsaved=%d %s\n",
+                   qPrintable(padState().value("style").toString()), neon->property("selected").toBool(),
+                   qPrintable(shown.name()), qPrintable(accent.name()), qPrintable(other.name()), deck.unsavedCount(),
+                   padState().value("style") == "neon" && neon->property("selected").toBool() && shown == accent
+                       && other != accent && deck.unsavedCount() == 0 ? "OK" : "FAILED");
+            grab("pad-style");
+        }
+    } else if (scenario == "pad-follow") {
+        // pad.yaml changed elsewhere (the Appearance panel): the slider and
+        // the style follow within a second, and nothing is written back.
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(600);
+        QFile::remove(root + "/cli.log");
+        writeFile(padFile, R"({"brightness": 35, "style": "vivid", "keepalive_seconds": 2.0, "clear_on_exit": false})" "\n");
+        writeFile(setsRoot + "/pad.yaml", "brightness: 35\nstyle: vivid\nclear_on_exit: false\n");
+        auto *slider = item("padBrightness");
+        QElapsedTimer waited;
+        waited.start();
+        while (waited.elapsed() < 1000 && !(slider && slider->property("value").toInt() == 35))
+            QTest::qWait(20);
+        const qint64 ms = waited.elapsed();
+        QTest::qWait(300);
+        auto *vivid = item("padStyle-vivid");
+        auto *check = item("padClearOnExit");
+        const QString log = cliLog();
+        const bool wrote = log.contains("--brightness") || log.contains("--style") || log.contains("clear-on-exit");
+        report("pad-follow: slider=%g after %lld ms vivid=%d checked=%d wrote=%d %s\n",
+               slider ? slider->property("value").toReal() : -1, ms, vivid && vivid->property("selected").toBool(),
+               check && check->property("checked").toBool(), wrote,
+               slider && slider->property("value").toInt() == 35 && ms < 1000 && vivid
+                       && vivid->property("selected").toBool() && check && !check->property("checked").toBool() && !wrote
+                   ? "OK" : "FAILED");
+    } else if (scenario == "pad-tooold") {
+        // A service without `sets pad`: the controls are off and say why.
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(800);
+        QStringList on;
+        for (const QString &name : {QString("padBrightness"), QString("padStyle-neon"), QString("padClearOnExit")})
+            if (!item(name) || item(name)->isEnabled())
+                on << name;
+        auto *note = item("padSettingsNote");
+        const QString text = note ? note->property("text").toString() : QString();
+        report("pad-tooold: enabled=[%s] note='%s' %s\n", qPrintable(on.join(", ")), qPrintable(text),
+               on.isEmpty() && note && note->isVisible() && text == Driver::tooOldMessage() ? "OK" : "FAILED");
+        grab("pad-tooold");
+    } else if (scenario == "pad-keys") {
+        // Esc then P selects the pad; Enter and the arrows reach its slider;
+        // Delete, Ctrl+O and Space do nothing to the set; Down goes to key 0.
+        deck.setSelected(0);
+        QTest::qWait(200);
+        key(Qt::Key_Escape);
+        key(Qt::Key_P);
+        QTest::qWait(300);
+        report("pad-keys: Esc, P selected=%d %s\n", deck.selected(), deck.selected() == deck.padIndex() ? "OK" : "FAILED");
+        key(Qt::Key_Return);
+        auto *slider = item("padBrightness");
+        const bool sliderFocus = slider && slider->hasActiveFocus();
+        key(Qt::Key_Right);
+        QTest::qWait(400);
+        report("pad-keys: Enter focus slider=%d, Right -> brightness=%d fake=%d selected=%d %s\n", sliderFocus,
+               padSettings.brightness(), padState().value("brightness").toInt(), deck.selected(),
+               sliderFocus && padSettings.brightness() == 81 && padState().value("brightness").toInt() == 81
+                       && deck.selected() == deck.padIndex() ? "OK" : "FAILED");
+        key(Qt::Key_Escape);
+        QTest::qWait(100);
+        QFile::remove(root + "/cli.log");
+        const QVariantMap key0 = deck.item(0), knob = deck.item(102);
+        key(Qt::Key_Delete);
+        key(Qt::Key_O, Qt::ControlModifier);
+        key(Qt::Key_Space);
+        QTest::qWait(500);
+        const QString log = cliLog();
+        report("pad-keys: Delete, Ctrl+O, Space: padKeys=%d dirty=%d canUndo=%d dialogOpen=%d key0 same=%d knob same=%d "
+               "log='%s' selected=%d %s\n", window->property("padKeys").toBool(), deck.dirty(), deck.canUndo(),
+               window->property("dialogOpen").toBool(), deck.item(0) == key0, deck.item(102) == knob,
+               qPrintable(log.trimmed()), deck.selected(),
+               window->property("padKeys").toBool() && !deck.dirty() && !deck.canUndo()
+                       && !window->property("dialogOpen").toBool() && deck.item(0) == key0 && deck.item(102) == knob
+                       && !log.contains("sets write") && !log.contains("sets activate") && !log.contains("sets pad")
+                       && deck.selected() == deck.padIndex() ? "OK" : "FAILED");
+        key(Qt::Key_Down);
+        report("pad-keys: Down selected=%d %s\n", deck.selected(), deck.selected() == 0 ? "OK" : "FAILED");
+        // Typed into the search, "p" is text and the selection stays.
+        if (auto *panel = item("actionLibrary"))
+            QMetaObject::invokeMethod(panel, "focusSearch");
+        QTest::qWait(100);
+        QTest::keyClick(window, 'p');
+        QTest::qWait(100);
+        auto *search = item("librarySearch");
+        report("pad-keys: p in search='%s' selected=%d %s\n", search ? qPrintable(search->property("text").toString()) : "?",
+               deck.selected(), search && search->property("text").toString() == "p" && deck.selected() == 0
+                   ? "OK" : "FAILED");
     } else if (scenario == "pill-startup" || scenario == "pill-noset") {
         // No set open yet (or none at all): the pill says nothing rather than
         // "Not live" with a Make live that cannot work, and keeps its room.
@@ -1669,7 +1939,7 @@ int main(int argc, char *argv[])
         QQuickItem *top = window->contentItem()->parentItem() ? window->contentItem()->parentItem()
                                                                : window->contentItem();
         QStringList missing;
-        for (const QString &k : {QString("/"), QString("Delete"), QString("Esc")})
+        for (const QString &k : {QString("/"), QString("Delete"), QString("Esc"), QString("P")})
             if (!showsText(top, k))
                 missing << k;
         report("shortcuts: missing=[%s] %s\n", qPrintable(missing.join(", ")), missing.isEmpty() ? "OK" : "FAILED");

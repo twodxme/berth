@@ -4,7 +4,8 @@ import QtQuick.Shapes
 
 // The N1's aluminium slab: rounded corners, a matte vertical sheen, a hairline
 // rim, and a round bite out of the top-right corner where the knob sits. It
-// casts a long, soft shadow onto the canvas.
+// casts a long, soft shadow onto the canvas. A click on the slab itself (keys,
+// screens and controls sit above it and take their own) selects the pad.
 Item {
     id: body
 
@@ -14,11 +15,17 @@ Item {
     property real notchX: width
     property real notchY: 0
     property real notchRadius: 0
+    // The pad is selected: an accent ring follows the outline.
+    property bool selected: false
+    readonly property bool hovered: mouse.containsMouse
+
+    signal clicked()
 
     // The outline as an SVG path, so the fill, the sheen and the rim share it.
-    readonly property string outline: {
-        const w = width, h = height, r = Math.min(radius, w / 2, h / 2)
-        const cx = notchX, cy = notchY, rn = notchRadius
+    readonly property string outline: outlineOf(width, height, radius, notchX, notchY, notchRadius)
+
+    function outlineOf(w, h, radius, cx, cy, rn) {
+        const r = Math.min(radius, w / 2, h / 2)
         // Where the notch circle crosses the top edge and the right edge.
         const top = cx - Math.sqrt(Math.max(0, rn * rn - cy * cy))
         const right = cy + Math.sqrt(Math.max(0, rn * rn - (w - cx) * (w - cx)))
@@ -45,6 +52,8 @@ Item {
         anchors.fill: parent
         visible: false
         preferredRendererType: Shape.CurveRenderer
+        // Clicks count inside the outline only, not in the corners or the bite.
+        containsMode: Shape.FillContains
 
         ShapePath {
             strokeColor: "transparent"
@@ -68,11 +77,12 @@ Item {
             }
             PathSvg { path: body.outline }
         }
-        // The hairline rim that catches the light.
+        // The hairline rim that catches the light, a touch brighter on hover.
         ShapePath {
             fillColor: "transparent"
             strokeWidth: 1
-            strokeColor: "#4b4c52"
+            strokeColor: body.hovered ? "#5e5f66" : "#4b4c52"
+            Behavior on strokeColor { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
             PathSvg { path: body.outline }
         }
     }
@@ -98,5 +108,38 @@ Item {
         shadowBlur: 0.25
         blurMax: 32
         shadowVerticalOffset: 2
+    }
+
+    // The selection ring, a few pixels out from the outline all round (the
+    // bite's circle shrinks by as much), springing in as the keys' do.
+    Shape {
+        id: ring
+        readonly property real gap: Math.max(3, body.width * 0.014)
+        x: -gap
+        y: -gap
+        width: body.width + gap * 2
+        height: body.height + gap * 2
+        preferredRendererType: Shape.CurveRenderer
+        opacity: body.selected ? 1 : 0
+        scale: body.selected ? 1 : 1.015
+        Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
+        ShapePath {
+            fillColor: "transparent"
+            strokeWidth: 2
+            strokeColor: theme.accent
+            PathSvg {
+                path: body.outlineOf(ring.width, ring.height, body.radius + ring.gap, body.notchX + ring.gap,
+                                     body.notchY + ring.gap, Math.max(0, body.notchRadius - ring.gap))
+            }
+        }
+    }
+
+    MouseArea {
+        id: mouse
+        anchors.fill: parent
+        hoverEnabled: true
+        containmentMask: slab
+        onClicked: body.clicked()
     }
 }

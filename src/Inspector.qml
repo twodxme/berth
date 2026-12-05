@@ -1,8 +1,8 @@
 import QtQuick
 
 // The bottom inspector: one quiet line with nothing selected, the key editor
-// for a key, or the control editor for a control and its strip cell. The
-// three cross-fade.
+// for a key, the control editor for a control and its strip cell, or the
+// pad's own settings for the pad. They cross-fade.
 Item {
     id: inspector
 
@@ -18,11 +18,12 @@ Item {
     readonly property int index: deck.selected
     readonly property bool isScreen: index >= 0 && index < deck.gridCount + deck.stripCount
     readonly property bool isControl: index >= deck.controlBase && index < deck.controlBase + deck.controlCount
+    readonly property bool isPad: index === deck.padIndex
     // Where the library's Enter puts an action: the selected key, or the
-    // control row that has (or last had) the keyboard.
-    readonly property int targetIndex: isControl ? controlEditor.targetIndex : index
+    // control row that has (or last had) the keyboard. None for the pad.
+    readonly property int targetIndex: isControl ? controlEditor.targetIndex : isPad ? -1 : index
     // The screen a chosen picture goes on: the key, or the control's strip cell.
-    readonly property int pictureIndex: isControl ? controlEditor.strip : index
+    readonly property int pictureIndex: isControl ? controlEditor.strip : isPad ? -1 : index
 
     // Text typed in a field and not applied yet.
     readonly property bool uncommitted: isScreen ? keyEditor.uncommitted : isControl && controlEditor.uncommitted
@@ -46,6 +47,8 @@ Item {
             keyEditor.focusFirst()
         else if (isControl)
             controlEditor.focusFirst()
+        else if (isPad)
+            padEditor.focusFirst()
     }
     // A "Run a command" action was applied: its command is to be typed.
     function focusCommand() {
@@ -78,7 +81,7 @@ Item {
         color: "#8e8e93"
         font.pixelSize: 13
         text: qsTr("Click a key or control to edit it. Drag an action from the right onto any key.")
-        opacity: inspector.isScreen || inspector.isControl ? 0 : 1
+        opacity: inspector.isScreen || inspector.isControl || inspector.isPad ? 0 : 1
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
     }
@@ -111,5 +114,15 @@ Item {
         onChooseImage: (index) => inspector.chooseImage(index)
         onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
         onChangeRequested: inspector.changeRequested()
+    }
+
+    PadInspector {
+        id: padEditor
+        objectName: "padInspector"
+        anchors.fill: parent
+        unit: inspector.unit
+        opacity: inspector.isPad ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
     }
 }

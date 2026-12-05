@@ -11,6 +11,10 @@ constexpr int GridCols = 3, GridRows = 5, GridCount = 15, StripCount = 3, KeyPx 
 // The window's item index of Controls[0]; Controls[i] is ControlBase + i.
 constexpr int ControlBase = 100;
 
+// The selection index of the pad itself (its case): its own settings, not an
+// item of the set.
+constexpr int PadIndex = 200;
+
 // The driver numbers its image slots from 1, one past the position.
 inline int slotFor(int position) { return position + 1; }
 

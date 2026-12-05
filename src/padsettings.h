@@ -28,7 +28,9 @@ class PadSettings : public QObject {
     Q_PROPERTY(QString style READ style NOTIFY styleChanged)
     Q_PROPERTY(bool clearOnExit READ clearOnExit NOTIFY clearOnExitChanged)
     Q_PROPERTY(QStringList styles READ styles CONSTANT)
-    // The last failed call's message; empty after a success.
+    // The last failed call's message. A refused change's message outlasts
+    // the read that puts the controls back, so it can say why they moved;
+    // it clears when a change lands or refresh() reads again.
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
 
 public:
@@ -51,7 +53,7 @@ public:
     // One of styles(); anything else is ignored.
     Q_INVOKABLE void setStyle(const QString &style);
     Q_INVOKABLE void setClearOnExit(bool clear);
-    // Read the settings again.
+    // Read the settings again (and drop a refused change's message).
     Q_INVOKABLE void refresh();
 
 signals:
@@ -66,9 +68,10 @@ signals:
     void styleApplied();
 
 private:
+    void read();
     void change(const QString &key, const QJsonValue &value);
     void sendNext();
-    void apply(const QJsonObject &settings);
+    void apply(const QJsonObject &settings, bool fromChange);
     void setError(const QString &message);
     void onFileEvent();
     void onFinished(const QString &op, const QJsonValue &result);
@@ -93,4 +96,6 @@ private:
     bool m_refreshWanted = false;
     bool m_busy = false;
     bool m_busyWriting = false;
+    // m_error is a refused change's: only a landed change or refresh() clears it.
+    bool m_errorFromChange = false;
 };

@@ -20,6 +20,7 @@ DialogCard {
                 model: [
                     { keys: "← ↑ → ↓", what: qsTr("Move between keys and controls") },
                     { keys: qsTr("Enter"), what: qsTr("Edit the selected item in the inspector") },
+                    { keys: "P", what: qsTr("Select the pad, to change its own settings") },
                     { keys: qsTr("Space"), what: qsTr("Make the open set live") },
                     { keys: "/", what: qsTr("Search the actions") },
                     { keys: qsTr("Ctrl+O"), what: qsTr("Choose an image for the selected screen") },

@@ -76,6 +76,12 @@ void PadSettings::setClearOnExit(bool clear)
 
 void PadSettings::refresh()
 {
+    m_errorFromChange = false;
+    read();
+}
+
+void PadSettings::read()
+{
     m_refreshWanted = true;
     sendNext();
 }
@@ -106,7 +112,7 @@ void PadSettings::sendNext()
     }
 }
 
-void PadSettings::apply(const QJsonObject &settings)
+void PadSettings::apply(const QJsonObject &settings, bool fromChange)
 {
     const QString diskStyle = settings.value("style").toString();
     const bool styleMoved = m_loaded && diskStyle != m_appliedStyle;
@@ -133,7 +139,10 @@ void PadSettings::apply(const QJsonObject &settings)
         m_loaded = true;
         emit loadedChanged();
     }
-    setError({});
+    if (fromChange || !m_errorFromChange) {
+        m_errorFromChange = false;
+        setError({});
+    }
     if (styleMoved)
         emit styleApplied();
 }
@@ -158,7 +167,7 @@ void PadSettings::onFileEvent()
     if (contents == m_fileSeen)
         return;
     m_fileSeen = contents;
-    refresh();
+    read();
 }
 
 void PadSettings::onFinished(const QString &op, const QJsonValue &result)
@@ -166,7 +175,7 @@ void PadSettings::onFinished(const QString &op, const QJsonValue &result)
     if (op != "pad")
         return;
     m_busy = false;
-    apply(result.toObject());
+    apply(result.toObject(), m_busyWriting);
     sendNext();
 }
 
@@ -178,6 +187,8 @@ void PadSettings::onFailed(const QString &op, const QString &message)
     // A refused change leaves the properties showing what never landed.
     if (m_busyWriting && m_loaded)
         m_refreshWanted = true;
+    if (m_busyWriting)
+        m_errorFromChange = true;
     setError(message);
     sendNext();
 }

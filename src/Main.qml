@@ -66,6 +66,8 @@ ApplicationWindow {
     }
 
     function isScreen(index) { return index >= 0 && index < deck.gridCount + deck.stripCount }
+    // The pad itself is selected: its settings, nothing to clear or picture.
+    readonly property bool padSelected: deck.selected === deck.padIndex
 
     // Edits waiting anywhere: in the set, or typed in a field and not applied.
     readonly property bool unsaved: deck.dirty || inspector.uncommitted
@@ -262,20 +264,28 @@ ApplicationWindow {
         // edits. Off while typing (padKeys is false in the panels and dialogs).
         sequence: "Space"
         context: Qt.ApplicationShortcut
-        enabled: win.padKeys && deck.folder !== "" && deck.folder !== win.liveFolder
+        enabled: win.padKeys && deck.folder !== "" && deck.folder !== win.liveFolder && !win.padSelected
         onActivated: win.makeLive()
     }
     Shortcut {
         sequence: "Ctrl+O"
         context: Qt.ApplicationShortcut
-        enabled: !win.dialogOpen
+        enabled: !win.dialogOpen && !win.padSelected
         onActivated: win.chooseImage(inspector.pictureIndex)
     }
     Shortcut {
+        // The pad itself has nothing to clear.
         sequence: "Delete"
         context: Qt.ApplicationShortcut
-        enabled: win.padKeys && deck.selected >= 0
+        enabled: win.padKeys && deck.selected >= 0 && !win.padSelected
         onActivated: deck.clearItem(deck.selected)
+    }
+    Shortcut {
+        // The pad's own settings. Typed into a text field, "p" stays text.
+        sequence: "P"
+        context: Qt.ApplicationShortcut
+        enabled: win.padKeys
+        onActivated: deck.selected = deck.padIndex
     }
     Shortcut {
         sequence: "Ctrl+S"

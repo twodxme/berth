@@ -4,6 +4,7 @@
 #include <QImageWriter>
 #include <QScopeGuard>
 #include <QPainter>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QJsonArray>
@@ -824,6 +825,22 @@ private slots:
         QCOMPARE(model.pairOf(16), 101);
     }
 
+    void deckSelectsPad()
+    {
+        // The pad itself is a selection of its own; it is nothing to clear.
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        QCOMPARE(model.padIndex(), PadLayout::PadIndex);
+        model.setSelected(PadLayout::PadIndex);
+        QCOMPARE(model.selected(), PadLayout::PadIndex);
+        model.clearItem(PadLayout::PadIndex);
+        QVERIFY(!model.dirty());
+        QVERIFY(!model.canUndo());
+        model.setSelected(PadLayout::PadIndex + 1);
+        QCOMPARE(model.selected(), -1);
+    }
+
     void deckUnsavedCountCountsItems()
     {
         QTemporaryDir dir;
@@ -1246,15 +1263,23 @@ private slots:
         pad.refresh();
         QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
         QFile::remove(dir.filePath("log"));
+        QElapsedTimer dragging;
+        dragging.start();
         for (int value = 1; value <= 20; ++value) {
             pad.setBrightness(value);
             QCOMPARE(pad.brightness(), value);
             QTest::qWait(5);
         }
+        // At most one call per ThrottleMs while dragging, plus the trailing one;
+        // measured, so a slow machine's longer drag is allowed its extra calls.
+        const qint64 dragMs = dragging.elapsed();
+        const int allowed = int((dragMs + PadSettings::ThrottleMs - 1) / PadSettings::ThrottleMs) + 1;
         QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("brightness").toInt(), 20, 5000);
         QTest::qWait(400);
         const QStringList calls = callsLogged(dir.filePath("log")).filter("sets pad");
-        QVERIFY2(calls.size() >= 1 && calls.size() <= 3, qPrintable(calls.join("\n")));
+        QVERIFY2(calls.size() >= 1 && calls.size() <= allowed,
+                 qPrintable(QString("%1 calls in %2 ms, allowed %3:\n%4")
+                                .arg(calls.size()).arg(dragMs).arg(allowed).arg(calls.join("\n"))));
         QVERIFY2(calls.last().contains("--brightness 20"), qPrintable(calls.last()));
         QCOMPARE(pad.brightness(), 20);
         QCOMPARE(padState(dir.filePath("pad.json")).value("brightness").toInt(), 20);
@@ -1352,6 +1377,40 @@ private slots:
         pad.refresh();
         QTRY_COMPARE_WITH_TIMEOUT(pad.error(), Driver::tooOldMessage(), 5000);
         QVERIFY(!pad.loaded());
+    }
+
+    void padSettingsKeepsRefusalError()
+    {
+        // A refused change snaps the controls back with a read; the reason
+        // stays shown through that read, until a change lands or the user
+        // asks to read again.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QCOMPARE(pad.brightness(), 80);
+        QFile::remove(dir.filePath("log"));
+        env.set("FAKE_PAD_WRITE_FAIL", "1");
+        pad.setBrightness(30);
+        QTRY_COMPARE_WITH_TIMEOUT(callsLogged(dir.filePath("log")).filter(QRegularExpression("^sets pad --root")).size(), 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(pad.brightness(), 80, 5000);
+        QTest::qWait(200);
+        QCOMPARE(pad.error(), QString("pad.yaml is read-only"));
+        // Asked again by the user: the read clears it.
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.error().isEmpty(), 5000);
+        // Refused again, then a change that lands clears it.
+        pad.setStyle("neon");
+        QTRY_COMPARE_WITH_TIMEOUT(pad.error(), QString("pad.yaml is read-only"), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(pad.style(), QString("slate"), 5000);
+        qunsetenv("FAKE_PAD_WRITE_FAIL");
+        pad.setBrightness(31);
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("brightness").toInt(), 31, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(pad.error().isEmpty(), 5000);
     }
 
     void padSettingsRejectsUnknownStyle()

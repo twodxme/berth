@@ -173,6 +173,7 @@ int DeckModel::gridCount() const { return PadLayout::GridCount; }
 int DeckModel::stripCount() const { return PadLayout::StripCount; }
 int DeckModel::controlCount() const { return ControlCount; }
 int DeckModel::controlBase() const { return ControlBase; }
+int DeckModel::padIndex() const { return PadLayout::PadIndex; }
 
 QString DeckModel::controlLabel(int index) const
 {
@@ -200,7 +201,7 @@ int DeckModel::unsavedCount() const
 
 void DeckModel::setSelected(int index)
 {
-    if (index != -1 && !isScreen(index) && !isControl(index))
+    if (index != -1 && index != PadLayout::PadIndex && !isScreen(index) && !isControl(index))
         index = -1;
     index = PadLayout::pairOf(index);
     if (index == m_selected)

@@ -124,6 +124,7 @@ JSON
     # FAKE_PAD_FILE (if set) keeps the pad's settings between calls, as the
     # one-line JSON this prints; missing, the defaults below. The flags change
     # it first, refused like the real tool when out of range.
+    # FAKE_PAD_WRITE_FAIL=1 refuses every change; plain reads still work.
     state='{"brightness": 80, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true}'
     if [ -n "${FAKE_PAD_FILE:-}" ] && [ -f "$FAKE_PAD_FILE" ]; then
         state=$(cat "$FAKE_PAD_FILE")
@@ -134,16 +135,21 @@ JSON
     keepalive=$(field keepalive_seconds)
     clear=$(field clear_on_exit)
     shift 2
+    changing=
     while [ $# -gt 0 ]; do
         case "$1" in
-        --brightness) brightness=$2; shift ;;
-        --style) style=$2; shift ;;
-        --clear-on-exit) clear=true ;;
-        --no-clear-on-exit) clear=false ;;
+        --brightness) brightness=$2; changing=1; shift ;;
+        --style) style=$2; changing=1; shift ;;
+        --clear-on-exit) clear=true; changing=1 ;;
+        --no-clear-on-exit) clear=false; changing=1 ;;
         --root) shift ;;
         esac
         shift
     done
+    if [ -n "$changing" ] && [ "${FAKE_PAD_WRITE_FAIL:-}" = 1 ]; then
+        echo '{"error":"pad.yaml is read-only"}'
+        exit 1
+    fi
     case "$style" in slate | neon | vivid) ;; *)
         echo "{\"error\":\"unknown style '$style'\"}"
         exit 1 ;;

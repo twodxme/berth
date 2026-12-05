@@ -162,5 +162,16 @@
 "Do not disturb": "Nicht stören",
 "Lock": "Sperren",
 "Omarchy menu": "Omarchy-Menü",
-"Deck": "Deck"
+"Deck": "Deck",
+"Pad settings": "Pad-Einstellungen",
+"Pad": "Pad",
+"Brightness": "Helligkeit",
+"Key style": "Tastenstil",
+"Slate": "Schiefer",
+"Neon": "Neon",
+"Vivid": "Kräftig",
+"%1%": "%1 %",
+"Blank the pad when the pad program stops": "Pad leeren, wenn das Pad-Programm endet",
+"The pad service is stopped. Changes show when it starts.": "Pad-Dienst gestoppt: Änderungen wirken, sobald er startet.",
+"Select the pad, to change its own settings": "Das Pad auswählen, um seine Einstellungen zu ändern"
 }

@@ -35,6 +35,8 @@ class DeckModel : public QObject {
     Q_PROPERTY(int stripCount READ stripCount CONSTANT)
     Q_PROPERTY(int controlCount READ controlCount CONSTANT)
     Q_PROPERTY(int controlBase READ controlBase CONSTANT)
+    // `selected` when the pad itself is selected (its settings, not a set item).
+    Q_PROPERTY(int padIndex READ padIndex CONSTANT)
 
 public:
     explicit DeckModel(Driver *driver, QObject *parent = nullptr);
@@ -57,6 +59,7 @@ public:
     int stripCount() const;
     int controlCount() const;
     int controlBase() const;
+    int padIndex() const;
 
     Q_INVOKABLE void load(const QString &folder);
     // A save while one is running queues one more, run when it lands.
