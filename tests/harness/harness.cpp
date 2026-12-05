@@ -24,6 +24,7 @@
 #include <QTimer>
 
 #include "actionlibrary.h"
+#include "appcatalog.h"
 #include "apprules.h"
 #include "deckmodel.h"
 #include "driver.h"
@@ -205,6 +206,30 @@ static void faceImage(const QString &path, const QString &icon, const QString &l
     f.setBold(true);
     p.setFont(f);
     p.drawText(QRectF(2, 86, 124, 34), Qt::AlignCenter, label);
+    p.end();
+    img.save(path, "PNG");
+}
+
+// An installed app's icon, as themes draw them: a rounded square in the
+// app's colour with a white glyph (its initial).
+static void appIconPng(const QString &path, const QColor &color, const QString &glyph, int size = 256)
+{
+    QImage img(size, size, QImage::Format_ARGB32);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    QLinearGradient g(0, 0, 0, size);
+    g.setColorAt(0, color.lighter(125));
+    g.setColorAt(1, color);
+    p.setPen(Qt::NoPen);
+    p.setBrush(g);
+    p.drawRoundedRect(QRectF(size * 0.06, size * 0.06, size * 0.88, size * 0.88), size * 0.2, size * 0.2);
+    p.setPen(Qt::white);
+    QFont f;
+    f.setPixelSize(size / 2);
+    f.setBold(true);
+    p.setFont(f);
+    p.drawText(QRectF(0, 0, size, size), Qt::AlignCenter, glyph);
     p.end();
     img.save(path, "PNG");
 }
@@ -435,6 +460,48 @@ int main(int argc, char *argv[])
             iconImage(root + "/icons/" + name + ".png", name);
         qputenv("FAKE_ICONS", iconNames.join('\n').toUtf8());
     }
+    // The installed apps: .desktop files and a hicolor theme of their own,
+    // never the system's. apps-noicon adds one whose icon is nowhere and one
+    // whose SVG is not an SVG.
+    const QString appsDir = root + "/data/applications", iconsDir = root + "/data/icons";
+    {
+        for (const char *d : {"/hicolor/scalable/apps", "/hicolor/256x256/apps", "/hicolor/48x48/apps"})
+            QDir().mkpath(iconsDir + d);
+        QDir().mkpath(appsDir);
+        auto desktop = [&](const QString &id, const QString &name, const QString &icon, const QString &extra = {}) {
+            writeFile(appsDir + "/" + id, QString("[Desktop Entry]\nType=Application\nName=%1\nExec=%2\nIcon=%3\n%4")
+                                             .arg(name, id.section('.', -2, -2).toLower(), icon, extra).toUtf8());
+        };
+        // Files has a vector icon: a folder.
+        writeFile(iconsDir + "/hicolor/scalable/apps/org.gnome.Nautilus.svg",
+                  "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+                  "<rect x='4' y='4' width='56' height='56' rx='12' fill='#3584e4'/>"
+                  "<path d='M16 22h12l4 4h16v18H16z' fill='#ffffff'/></svg>");
+        desktop("org.gnome.Nautilus.desktop", "Files", "org.gnome.Nautilus");
+        struct App { const char *id, *name, *glyph, *color; };
+        static const App apps[] = {
+            {"firefox.desktop", "Firefox", "F", "#e66000"},
+            {"org.gnome.Calculator.desktop", "Calculator", "=", "#5e5c64"},
+            {"spotify.desktop", "Spotify", "S", "#1db954"},
+            {"signal.desktop", "Signal", "s", "#3a76f0"},
+            {"obsidian.desktop", "Obsidian", "O", "#7c3aed"},
+            {"code.desktop", "Code", "C", "#0078d4"},
+            {"org.gimp.GIMP.desktop", "GNU Image Manipulation Program", "G", "#7d6b5a"},
+            {"steam.desktop", "Steam", "St", "#1b2838"},
+        };
+        for (const App &a : apps) {
+            const QString icon = QString(a.id).chopped(8).toLower();
+            appIconPng(iconsDir + "/hicolor/256x256/apps/" + icon + ".png", QColor(a.color), a.glyph);
+            desktop(a.id, a.name, icon);
+        }
+        // Never listed: a helper that hides itself.
+        desktop("helper.desktop", "Hidden helper", "firefox", "NoDisplay=true\n");
+        if (scenario == "apps-noicon") {
+            desktop("ghost.desktop", "Ghost", "no-such-icon");
+            writeFile(iconsDir + "/hicolor/scalable/apps/broken.svg", "this is not an svg <<<");
+            desktop("broken.desktop", "Broken", "broken");
+        }
+    }
     qputenv("FAKE_OUT", (root + "/written.json").toUtf8());
     if (scenario == "m" || scenario == "set-menu-open")
         qputenv("FAKE_FOLDER", "evening");
@@ -461,6 +528,9 @@ int main(int argc, char *argv[])
     SetList sets(&setsDriver);
     ActionLibrary library(&sets);
     IconCatalog icons(&iconDriver, root + "/icons");
+    AppCatalog appCatalog({appsDir}, {iconsDir}, "hicolor", root + "/appicons");
+    library.setApps(&appCatalog);
+    deck.setAppCatalog(&appCatalog);
     StatusHelper statusHelper;
     LiveView::Commands commands;
     commands.isActive = QStringList{scenario == "c" || scenario == "l" || scenario == "status-stopped"
@@ -491,6 +561,7 @@ int main(int argc, char *argv[])
     context->setContextProperty("statusHelper", &statusHelper);
     context->setContextProperty("library", &library);
     context->setContextProperty("icons", &icons);
+    context->setContextProperty("appCatalog", &appCatalog);
     context->setContextProperty("live", &live);
     context->setContextProperty("deck", &deck);
     context->setContextProperty("sets", &sets);
@@ -1779,6 +1850,200 @@ int main(int argc, char *argv[])
                banner ? banner->height() : -1, banner && !banner->property("shown").toBool() && banner->height() == 0
                    ? "OK" : "FAILED");
         grab("error-banner-closed");
+    } else if (scenario.startsWith("apps-") || scenario.endsWith("icon-picker-apps")) {
+        // Installed apps: in the library (searched, applied to a key, with
+        // and without an icon), and as icons in the key inspector's picker.
+        auto *panel = findItem(window->contentItem(), "actionLibrary");
+        auto *list = findItem(window->contentItem(), "libraryList");
+        auto typeText = [&](const QString &text) {
+            for (QChar ch : text)
+                QTest::keyClick(window, ch.toLatin1());
+            QTest::qWait(200);
+        };
+        auto categories = [&] {
+            QStringList out;
+            for (int i = 0; i < library.rowCount(); ++i)
+                out << library.entry(i).value("category").toString() + "/" + library.entry(i).value("title").toString();
+            return out;
+        };
+        const QString setFolder = setsRoot + "/sets/daily";
+        // Applies the highlighted library row (after a search) to `index`.
+        auto applySearched = [&](int index, const QString &query, int row) {
+            deck.setSelected(index);
+            QMetaObject::invokeMethod(panel, "focusSearch");
+            QTest::qWait(100);
+            typeText(query);
+            for (int i = 0; i < row; ++i)
+                key(Qt::Key_Down);
+            key(Qt::Key_Return);
+            QTest::qWait(400);
+        };
+        const bool loaded = !appCatalog.loading() && appCatalog.rowCount() > 0;
+        if (!panel || !list || !loaded) {
+            report("%s: library=%d loaded=%d FAILED\n", qPrintable(scenario), panel && list, loaded);
+        } else if (scenario == "apps-library") {
+            // The section sits last, after the bundled categories.
+            const QStringList all = categories();
+            report("apps-library: rows=%d apps=%d last='%s' hidden helper listed=%d %s\n", library.rowCount(),
+                   appCatalog.rowCount(), qPrintable(all.value(all.size() - 1)),
+                   int(all.contains("Installed apps/Hidden helper")),
+                   appCatalog.rowCount() == 9 && all.endsWith("Installed apps/Steam") && all.contains("Installed apps/Files")
+                           && !all.contains("Installed apps/Hidden helper")
+                       ? "OK" : "FAILED");
+            QMetaObject::invokeMethod(list, "positionViewAtEnd");
+            QTest::qWait(300);
+            grab("apps-library-section");
+            // "files": the bundled Files and the installed one.
+            applySearched(4, "files", 1);
+            const QStringList found = categories();
+            const QVariantMap item = deck.item(4);
+            const QString iconFile = setFolder + "/icons/org.gnome.Nautilus.desktop.png";
+            report("apps-library: search files -> [%s] key 5 command='%s' label=%s icon=%s iconImage=%s %s\n",
+                   qPrintable(found.join(", ")), qPrintable(item.value("command").toString()),
+                   qPrintable(item.value("label").toString()), qPrintable(item.value("icon").toString()),
+                   qPrintable(item.value("iconImage").toString()),
+                   found == QStringList{"Apps/Files", "Installed apps/Files"}
+                           && item.value("command") == "uwsm-app -- org.gnome.Nautilus.desktop"
+                           && item.value("label") == "Files" && item.value("iconImage") == "icons/org.gnome.Nautilus.desktop.png"
+                           && QImage(iconFile).size() == QSize(128, 128)
+                       ? "OK" : "FAILED");
+            // The preview is drawn with the app's icon, which the key then shows.
+            QTest::qWait(800);
+            const bool passed = cliLog().contains("--icon-image " + iconFile);
+            const QString previewUrl = deck.item(4).value("previewUrl").toString();
+            const QImage shownPreview(QUrl(previewUrl).toLocalFile());
+            report("apps-library: render-key --icon-image passed=%d preview is the icon=%d %s\n", passed,
+                   int(!shownPreview.isNull() && shownPreview == QImage(iconFile)),
+                   passed && !shownPreview.isNull() && shownPreview == QImage(iconFile) ? "OK" : "FAILED");
+            // The key's action reads as the app.
+            auto *chip = findItem(window->contentItem(), "actionChip-4");
+            report("apps-library: chip title='%s' %s\n", chip ? qPrintable(chip->property("title").toString()) : "?",
+                   chip && chip->property("title") == "Files" ? "OK" : "FAILED");
+            grab("apps-library");
+            // Saved: icon_image goes to the service with the key.
+            deck.save();
+            QTest::qWait(800);
+            const QJsonArray savedKeys = QJsonDocument::fromJson(written()).object().value("pages").toArray()
+                                             .at(0).toObject().value("keys").toArray();
+            QString savedIcon;
+            for (const QJsonValue &k : savedKeys)
+                if (k.toObject().value("position").toInt() == 4)
+                    savedIcon = k.toObject().value("icon_image").toString();
+            report("apps-library: saved icon_image=%s %s\n", qPrintable(savedIcon),
+                   savedIcon == "icons/org.gnome.Nautilus.desktop.png" ? "OK" : "FAILED");
+        } else if (scenario == "apps-noicon") {
+            // No icon anywhere, or an SVG that is not one: the key still gets
+            // the app's command and name, with the built-in icon.
+            applySearched(5, "ghost", 0);
+            const QVariantMap ghost = deck.item(5);
+            library.setQuery("");
+            applySearched(6, "broken", 0);
+            const QVariantMap broken = deck.item(6);
+            report("apps-noicon: ghost command='%s' label=%s icon=%s iconImage='%s'; broken command='%s' label=%s "
+                   "icon=%s iconImage='%s' %s\n",
+                   qPrintable(ghost.value("command").toString()), qPrintable(ghost.value("label").toString()),
+                   qPrintable(ghost.value("icon").toString()), qPrintable(ghost.value("iconImage").toString()),
+                   qPrintable(broken.value("command").toString()), qPrintable(broken.value("label").toString()),
+                   qPrintable(broken.value("icon").toString()), qPrintable(broken.value("iconImage").toString()),
+                   ghost.value("command") == "uwsm-app -- ghost.desktop" && ghost.value("label") == "Ghost"
+                           && ghost.value("icon") == "monitor" && ghost.value("iconImage").toString().isEmpty()
+                           && broken.value("command") == "uwsm-app -- broken.desktop" && broken.value("label") == "Broken"
+                           && broken.value("icon") == "monitor" && broken.value("iconImage").toString().isEmpty()
+                           && !QFile::exists(setFolder + "/icons/ghost.desktop.png")
+                           && !QFile::exists(setFolder + "/icons/broken.desktop.png")
+                       ? "OK" : "FAILED");
+            QTest::qWait(800);
+            report("apps-noicon: no --icon-image passed=%d %s\n", int(!cliLog().contains("--icon-image")),
+                   !cliLog().contains("--icon-image") ? "OK" : "FAILED");
+            grab("apps-noicon");
+            // Neither is offered as an app icon.
+            QStringList offered;
+            for (const QVariant &v : appCatalog.appsWithIcons())
+                offered << v.toMap().value("desktopId").toString();
+            report("apps-noicon: picker offers ghost=%d broken=%d %s\n", int(offered.contains("ghost.desktop")),
+                   int(offered.contains("broken.desktop")),
+                   !offered.contains("ghost.desktop") && !offered.contains("broken.desktop") && offered.size() == 9
+                       ? "OK" : "FAILED");
+        } else {
+            // The icon picker's App icons: key 7 (Night) takes Firefox's icon,
+            // keeping its title and command; a built-in icon replaces it again.
+            const bool german = scenario.startsWith("de");
+            const QVariantMap before = deck.item(6);
+            deck.setSelected(6);
+            QTest::qWait(400);
+            auto *button = findItem(window->contentItem(), "appIconsButton");
+            if (!button) {
+                report("%s: no App icons button FAILED\n", qPrintable(scenario));
+            } else {
+                clickItem(button);
+                QTest::qWait(400);
+                auto *popup = findItem(window->contentItem()->parentItem() ? window->contentItem()->parentItem()
+                                                                           : window->contentItem(), "appIconGrid");
+                const int cells = popup ? popup->property("count").toInt() : -1;
+                QQuickItem *focus = window->activeFocusItem();
+                report("%s: popup open cells=%d focus=%s %s\n", qPrintable(scenario), cells,
+                       focus ? qPrintable(focus->objectName()) : "none",
+                       cells == 9 && focus && focus->objectName() == "appIconSearch" ? "OK" : "FAILED");
+                grab(scenario + "-open");
+                if (!german) {
+                    typeText("fire");
+                    report("icon-picker-apps: search fire cells=%d %s\n", popup ? popup->property("count").toInt() : -1,
+                           popup && popup->property("count").toInt() == 1 ? "OK" : "FAILED");
+                    key(Qt::Key_Return);
+                    QTest::qWait(500);
+                    const QVariantMap after = deck.item(6);
+                    report("icon-picker-apps: iconImage=%s icon=%s label=%s command='%s' popup closed=%d selected=%d %s\n",
+                           qPrintable(after.value("iconImage").toString()), qPrintable(after.value("icon").toString()),
+                           qPrintable(after.value("label").toString()), qPrintable(after.value("command").toString()),
+                           int(!popup || !popup->isVisible()), deck.selected(),
+                           after.value("iconImage") == "icons/firefox.desktop.png" && after.value("label") == before.value("label")
+                                   && after.value("command") == before.value("command") && after.value("icon") == before.value("icon")
+                                   && QImage(setFolder + "/icons/firefox.desktop.png").size() == QSize(128, 128)
+                                   && (!popup || !popup->isVisible()) && deck.selected() == 6
+                               ? "OK" : "FAILED");
+                    QTest::qWait(600);
+                    grab("icon-picker-apps");
+                    // Escape closes the picker and nothing else.
+                    clickItem(button);
+                    QTest::qWait(400);
+                    key(Qt::Key_Escape);
+                    QTest::qWait(300);
+                    report("icon-picker-apps: Esc closed=%d selected=%d iconImage=%s %s\n",
+                           int(!popup || !popup->isVisible()), deck.selected(),
+                           qPrintable(deck.item(6).value("iconImage").toString()),
+                           (!popup || !popup->isVisible()) && deck.selected() == 6
+                                   && deck.item(6).value("iconImage") == "icons/firefox.desktop.png"
+                               ? "OK" : "FAILED");
+                    // A built-in icon replaces the app's icon.
+                    if (auto *moon = findItem(window->contentItem(), "icon-moon"))
+                        clickItem(moon);
+                    QTest::qWait(300);
+                    report("icon-picker-apps: built-in moon -> icon=%s iconImage='%s' %s\n",
+                           qPrintable(deck.item(6).value("icon").toString()),
+                           qPrintable(deck.item(6).value("iconImage").toString()),
+                           deck.item(6).value("icon") == "moon" && deck.item(6).value("iconImage").toString().isEmpty()
+                               ? "OK" : "FAILED");
+                }
+                // The smallest window: the button and the picker still fit.
+                if (popup && popup->isVisible())
+                    key(Qt::Key_Escape);
+                deck.setSelected(6);
+                window->resize(900, 640);
+                QTest::qWait(400);
+                if (!german) {
+                    deck.setFace(6, "moon", before.value("label").toString(), "", "icons/firefox.desktop.png");
+                    QTest::qWait(300);
+                }
+                const QRectF b = button->mapRectToScene(QRectF(0, 0, button->width(), button->height()));
+                report("%s: small window button=%gx%g at %g,%g inside=%d %s\n", qPrintable(scenario), b.width(), b.height(),
+                       b.x(), b.y(), int(QRectF(0, 0, 900, 640).contains(b)),
+                       QRectF(0, 0, 900, 640).contains(b) && button->isVisible() ? "OK" : "FAILED");
+                clickItem(button);
+                QTest::qWait(400);
+                grab(scenario + "-small");
+                key(Qt::Key_Escape);
+            }
+        }
     } else if (scenario.startsWith("library")) {
         auto *panel = findItem(window->contentItem(), "actionLibrary");
         auto *list = findItem(window->contentItem(), "libraryList");

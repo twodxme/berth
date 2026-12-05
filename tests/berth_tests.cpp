@@ -15,6 +15,7 @@
 #include <QtTest>
 
 #include "actionlibrary.h"
+#include "appcatalog.h"
 #include "apprules.h"
 #include "cli.h"
 #include "deckmodel.h"
@@ -2565,6 +2566,388 @@ private slots:
         catalog.load();
         QVERIFY(failed.wait(5000));
         QVERIFY(Driver::isTooOld(failed.at(0).at(0).toString()));
+    }
+    // --- AppCatalog ---
+
+    // A data folder with applications/ and an icon theme, as on a system:
+    // Files (an SVG icon in hicolor), Firefox (PNGs at 48 and 256 px), a
+    // NoDisplay entry, an app whose icon is nowhere, and one whose SVG is
+    // not an SVG at all.
+    static void appsFixture(const QTemporaryDir &dir)
+    {
+        const QString apps = dir.filePath("data/applications"), icons = dir.filePath("data/icons");
+        QDir().mkpath(apps);
+        QDir().mkpath(icons + "/hicolor/scalable/apps");
+        QDir().mkpath(icons + "/hicolor/48x48/apps");
+        QDir().mkpath(icons + "/hicolor/256x256/apps");
+        auto entry = [](const QString &name, const QString &icon, const QString &extra = {}) {
+            return QString("[Desktop Entry]\nType=Application\nName=%1\nExec=run %1\nIcon=%2\n%3"
+                           "\n[Desktop Action other]\nName=Not this one\n")
+                .arg(name, icon, extra)
+                .toUtf8();
+        };
+        write(apps + "/org.gnome.Nautilus.desktop", entry("Files", "org.gnome.Nautilus"));
+        write(apps + "/firefox.desktop", entry("Firefox", "firefox"));
+        write(apps + "/hidden-helper.desktop", entry("Helper", "firefox", "NoDisplay=true\n"));
+        write(apps + "/ghost.desktop", entry("Ghost", "no-such-icon"));
+        write(apps + "/broken.desktop", entry("Broken", "broken"));
+        // A wide red bar: the picture keeps its shape, centred.
+        write(icons + "/hicolor/scalable/apps/org.gnome.Nautilus.svg",
+              "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 32' width='64' height='32'>"
+              "<rect width='64' height='32' fill='red'/></svg>");
+        write(icons + "/hicolor/scalable/apps/broken.svg", "this is not an svg <<<");
+        QImage small(48, 48, QImage::Format_ARGB32);
+        small.fill(Qt::blue);
+        QVERIFY(small.save(icons + "/hicolor/48x48/apps/firefox.png"));
+        QImage big(256, 256, QImage::Format_ARGB32);
+        big.fill(Qt::green);
+        QVERIFY(big.save(icons + "/hicolor/256x256/apps/firefox.png"));
+    }
+
+    static void loadApps(AppCatalog &catalog)
+    {
+        catalog.load();
+        QVERIFY(catalog.loading());
+        QTRY_VERIFY_WITH_TIMEOUT(!catalog.loading(), 10000);
+    }
+
+    static QVariantMap appRow(const AppCatalog &catalog, const QString &desktopId)
+    {
+        const QHash<int, QByteArray> roles = catalog.roleNames();
+        for (int row = 0; row < catalog.rowCount(); ++row) {
+            const QModelIndex ix = catalog.index(row);
+            if (ix.data(AppCatalog::DesktopIdRole).toString() != desktopId)
+                continue;
+            QVariantMap out;
+            for (auto it = roles.cbegin(); it != roles.cend(); ++it)
+                out.insert(QString::fromUtf8(it.value()), ix.data(it.key()));
+            return out;
+        }
+        return {};
+    }
+
+    void appCatalogListsAppsWithIcons()
+    {
+        QTemporaryDir dir;
+        appsFixture(dir);
+        AppCatalog catalog({dir.filePath("data/applications")}, {dir.filePath("data/icons")}, "hicolor",
+                           dir.filePath("cache"));
+        QCOMPARE(catalog.rowCount(), 0);
+        loadApps(catalog);
+        QStringList names;
+        for (int row = 0; row < catalog.rowCount(); ++row)
+            names << catalog.index(row).data(AppCatalog::NameRole).toString();
+        // Sorted by name; the NoDisplay entry is left out.
+        QCOMPARE(names, (QStringList{"Broken", "Files", "Firefox", "Ghost"}));
+        const QVariantMap files = appRow(catalog, "org.gnome.Nautilus.desktop");
+        QCOMPARE(files.value("name").toString(), QString("Files"));
+        const QUrl filesIcon = files.value("iconUrl").toUrl();
+        QVERIFY2(filesIcon.isLocalFile() && QFile::exists(filesIcon.toLocalFile()), qPrintable(filesIcon.toString()));
+        QVERIFY(filesIcon.toLocalFile().startsWith(dir.filePath("cache")));
+        const QUrl firefoxIcon = appRow(catalog, "firefox.desktop").value("iconUrl").toUrl();
+        QVERIFY(firefoxIcon.isLocalFile() && QFile::exists(firefoxIcon.toLocalFile()));
+        // The largest picture wins: green, not the 48 px blue one.
+        const QImage cached(firefoxIcon.toLocalFile());
+        QCOMPARE(cached.size(), QSize(128, 128));
+        QCOMPARE(cached.pixelColor(64, 64), QColor(Qt::green));
+        // No icon anywhere, or an SVG that is not one: listed, without a picture.
+        QVERIFY(appRow(catalog, "ghost.desktop").value("iconUrl").toUrl().isEmpty());
+        QVERIFY(appRow(catalog, "broken.desktop").value("iconUrl").toUrl().isEmpty());
+    }
+
+    void appCatalogFollowsXdgOrder()
+    {
+        // The first folder is the user's: its entries win by desktop id, a
+        // Hidden one there removes the system one, and entries in subfolders
+        // get '-' joined ids. Only Type=Application counts.
+        QTemporaryDir dir;
+        const QString user = dir.filePath("user/applications"), system = dir.filePath("system/applications");
+        QDir().mkpath(user);
+        QDir().mkpath(system + "/kde");
+        auto entry = [](const QString &name, const QString &extra = {}) {
+            return QString("[Desktop Entry]\nType=Application\nName=%1\n%2").arg(name, extra).toUtf8();
+        };
+        write(user + "/firefox.desktop", entry("My Firefox"));
+        write(system + "/firefox.desktop", entry("Firefox"));
+        write(user + "/gone.desktop", entry("Gone", "Hidden=true\n"));
+        write(system + "/gone.desktop", entry("Gone"));
+        write(system + "/kde/dolphin.desktop", entry("Dolphin"));
+        write(system + "/link.desktop", "[Desktop Entry]\nType=Link\nName=Link\nURL=https://example.org\n");
+        write(system + "/notes.txt", entry("Not a desktop file"));
+        AppCatalog catalog({user, system}, {dir.filePath("icons")}, "hicolor", dir.filePath("cache"));
+        loadApps(catalog);
+        QCOMPARE(catalog.rowCount(), 2);
+        QCOMPARE(appRow(catalog, "firefox.desktop").value("name").toString(), QString("My Firefox"));
+        QCOMPARE(appRow(catalog, "kde-dolphin.desktop").value("name").toString(), QString("Dolphin"));
+        QVERIFY(appRow(catalog, "gone.desktop").isEmpty());
+    }
+
+    void appCatalogFindsThemeThenHicolorThenPixmaps()
+    {
+        // The current theme first (and what it inherits), then hicolor, then
+        // pixmaps/ beside the icon folders; an Icon= path is used as it is.
+        QTemporaryDir dir;
+        const QString apps = dir.filePath("data/applications"), icons = dir.filePath("data/icons");
+        QDir().mkpath(apps);
+        QDir().mkpath(icons + "/Child");
+        QDir().mkpath(icons + "/Parent/apps/64");
+        QDir().mkpath(icons + "/hicolor/128x128/apps");
+        QDir().mkpath(dir.filePath("data/pixmaps"));
+        write(icons + "/Child/index.theme", "[Icon Theme]\nName=Child\nInherits=Parent\n");
+        auto picture = [](const QString &path, const QColor &color) {
+            QImage img(64, 64, QImage::Format_ARGB32);
+            img.fill(color);
+            QVERIFY(img.save(path));
+        };
+        picture(icons + "/Parent/apps/64/editor.png", Qt::red);
+        picture(icons + "/hicolor/128x128/apps/editor.png", Qt::blue);
+        picture(icons + "/hicolor/128x128/apps/viewer.png", Qt::blue);
+        picture(dir.filePath("data/pixmaps/legacy.png"), Qt::yellow);
+        picture(dir.filePath("own.png"), Qt::magenta);
+        auto entry = [](const QString &name, const QString &icon) {
+            return QString("[Desktop Entry]\nType=Application\nName=%1\nIcon=%2\n").arg(name, icon).toUtf8();
+        };
+        write(apps + "/editor.desktop", entry("Editor", "editor"));
+        write(apps + "/viewer.desktop", entry("Viewer", "viewer"));
+        write(apps + "/legacy.desktop", entry("Legacy", "legacy.png"));
+        write(apps + "/own.desktop", entry("Own", dir.filePath("own.png")));
+        AppCatalog catalog({apps}, {icons}, "Child", dir.filePath("cache"));
+        loadApps(catalog);
+        auto color = [&](const QString &id) {
+            const QUrl url = appRow(catalog, id).value("iconUrl").toUrl();
+            return url.isLocalFile() ? QImage(url.toLocalFile()).pixelColor(64, 64) : QColor();
+        };
+        QCOMPARE(color("editor.desktop"), QColor(Qt::red));
+        QCOMPARE(color("viewer.desktop"), QColor(Qt::blue));
+        QCOMPARE(color("legacy.desktop"), QColor(Qt::yellow));
+        QCOMPARE(color("own.desktop"), QColor(Qt::magenta));
+    }
+
+    void appCatalogExportsIcons()
+    {
+        QTemporaryDir dir;
+        appsFixture(dir);
+        const QString setFolder = dir.filePath("root/sets/daily");
+        QDir().mkpath(setFolder);
+        AppCatalog catalog({dir.filePath("data/applications")}, {dir.filePath("data/icons")}, "hicolor",
+                           dir.filePath("cache"));
+        loadApps(catalog);
+        // An SVG: drawn at 128 px, its shape kept, the rest transparent.
+        QCOMPARE(catalog.exportIcon("org.gnome.Nautilus.desktop", setFolder),
+                 QString("icons/org.gnome.Nautilus.desktop.png"));
+        const QImage svg(setFolder + "/icons/org.gnome.Nautilus.desktop.png");
+        QCOMPARE(svg.size(), QSize(128, 128));
+        QCOMPARE(svg.pixelColor(64, 64), QColor(Qt::red));
+        QCOMPARE(svg.pixelColor(64, 8).alpha(), 0);
+        // A PNG.
+        QCOMPARE(catalog.exportIcon("firefox.desktop", setFolder), QString("icons/firefox.desktop.png"));
+        const QImage png(setFolder + "/icons/firefox.desktop.png");
+        QCOMPARE(png.size(), QSize(128, 128));
+        QCOMPARE(png.pixelColor(64, 64), QColor(Qt::green));
+        // Without the cache (cleared meanwhile), the icon is drawn again.
+        QDir(dir.filePath("cache")).removeRecursively();
+        QFile::remove(setFolder + "/icons/firefox.desktop.png");
+        QCOMPARE(catalog.exportIcon("firefox.desktop", setFolder), QString("icons/firefox.desktop.png"));
+        QCOMPARE(QImage(setFolder + "/icons/firefox.desktop.png").size(), QSize(128, 128));
+        // No icon, a broken SVG, an unknown app or no set folder: nothing.
+        QCOMPARE(catalog.exportIcon("ghost.desktop", setFolder), QString());
+        QCOMPARE(catalog.exportIcon("broken.desktop", setFolder), QString());
+        QCOMPARE(catalog.exportIcon("../../evil.desktop", setFolder), QString());
+        QCOMPARE(catalog.exportIcon("firefox.desktop", QString()), QString());
+        QCOMPARE(catalog.exportIcon("firefox.desktop", dir.filePath("no/such/folder")), QString());
+        QVERIFY(!QFile::exists(setFolder + "/icons/ghost.desktop.png"));
+    }
+
+    void libraryListsInstalledAppsLast()
+    {
+        QTemporaryDir dir;
+        appsFixture(dir);
+        AppCatalog catalog({dir.filePath("data/applications")}, {dir.filePath("data/icons")}, "hicolor",
+                           dir.filePath("cache"));
+        FakeEnv env;
+        Driver driver(fake());
+        SetList list(&driver);
+        ActionLibrary lib(&list);
+        lib.setApps(&catalog);
+        const int bundled = lib.rowCount();
+        loadApps(catalog);
+        QCOMPARE(lib.rowCount(), bundled + 4);
+        const QVariantMap files = lib.entry(bundled + 1);
+        QCOMPARE(files.value("title").toString(), QString("Files"));
+        QCOMPARE(files.value("category").toString(), QString("Installed apps"));
+        QCOMPARE(files.value("kind").toString(), QString("command"));
+        QCOMPARE(files.value("value").toString(), QString("uwsm-app -- org.gnome.Nautilus.desktop"));
+        QCOMPARE(files.value("desktopId").toString(), QString("org.gnome.Nautilus.desktop"));
+        QCOMPARE(files.value("icon").toString(), QString("monitor"));
+        QVERIFY(files.value("iconUrl").toUrl().isLocalFile());
+        // The search covers them, and the key's command finds its app again.
+        lib.setQuery("files");
+        QStringList categories;
+        for (int i = 0; i < lib.rowCount(); ++i)
+            categories << lib.entry(i).value("category").toString();
+        QCOMPARE(categories, (QStringList{"Apps", "Installed apps"}));
+        lib.setQuery("installed");
+        QCOMPARE(lib.rowCount(), 4);
+        QCOMPARE(lib.entryFor("command", "uwsm-app -- firefox.desktop").value("title").toString(), QString("Firefox"));
+    }
+
+    void deckAppliesAnInstalledApp()
+    {
+        QTemporaryDir dir;
+        appsFixture(dir);
+        QDir().mkpath(dir.filePath("root/sets/deck"));
+        AppCatalog catalog({dir.filePath("data/applications")}, {dir.filePath("data/icons")}, "hicolor",
+                           dir.filePath("cache"));
+        loadApps(catalog);
+        FakeEnv env;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake(), dir.filePath("root"));
+        DeckModel model(&driver);
+        model.setSetsRoot(dir.filePath("root"));
+        model.setAppCatalog(&catalog);
+        loadDeck(model);
+        QSignalSpy ready(&model, &DeckModel::previewReady);
+        const QVariantMap files{{"title", "Files"}, {"icon", "monitor"}, {"color", ""}, {"kind", "command"},
+                                {"value", "uwsm-app -- org.gnome.Nautilus.desktop"},
+                                {"desktopId", "org.gnome.Nautilus.desktop"}};
+        model.setFace(4, "star", "Star", "red");
+        model.applyAction(4, files);
+        QVariantMap item = model.item(4);
+        QCOMPARE(item.value("command").toString(), QString("uwsm-app -- org.gnome.Nautilus.desktop"));
+        QCOMPARE(item.value("label").toString(), QString("Files"));
+        QCOMPARE(item.value("icon").toString(), QString("monitor"));
+        QCOMPARE(item.value("color").toString(), QString());
+        QCOMPARE(item.value("iconImage").toString(), QString("icons/org.gnome.Nautilus.desktop.png"));
+        QCOMPARE(item.value("kind").toString(), QString("face"));
+        QVERIFY(QFile::exists(dir.filePath("root/sets/deck/icons/org.gnome.Nautilus.desktop.png")));
+        // The preview is drawn with the icon's full path.
+        QTRY_VERIFY_WITH_TIMEOUT(callsLogged(dir.filePath("log")).join('\n').contains(
+                                     "--icon-image " + dir.filePath("root/sets/deck/icons/org.gnome.Nautilus.desktop.png")),
+                                 5000);
+        // An app without an icon: its command and name, the built-in icon only.
+        model.applyAction(4, QVariantMap{{"title", "Ghost"}, {"icon", "monitor"}, {"kind", "command"},
+                                         {"value", "uwsm-app -- ghost.desktop"}, {"desktopId", "ghost.desktop"}});
+        item = model.item(4);
+        QCOMPARE(item.value("command").toString(), QString("uwsm-app -- ghost.desktop"));
+        QCOMPARE(item.value("label").toString(), QString("Ghost"));
+        QCOMPARE(item.value("icon").toString(), QString("monitor"));
+        QCOMPARE(item.value("iconImage").toString(), QString());
+        // Any other action, or a built-in icon chosen, drops the app's icon.
+        model.applyAction(4, files);
+        QVERIFY(!model.item(4).value("iconImage").toString().isEmpty());
+        model.applyAction(4, terminalEntry());
+        QCOMPARE(model.item(4).value("iconImage").toString(), QString());
+        model.applyAction(4, files);
+        model.setFace(4, "bell", "Files", "");
+        QCOMPARE(model.item(4).value("iconImage").toString(), QString());
+        // The face kept with its app icon when only the title changes.
+        model.applyAction(4, files);
+        model.setFace(4, "monitor", "My files", "", "icons/org.gnome.Nautilus.desktop.png");
+        QCOMPARE(model.item(4).value("iconImage").toString(), QString("icons/org.gnome.Nautilus.desktop.png"));
+        model.clearItem(4);
+        QCOMPARE(model.item(4).value("kind").toString(), QString("empty"));
+        // A key showing a picture takes the command only: no icon is written.
+        model.setImage(7, "images/photo.png");
+        model.applyAction(7, QVariantMap{{"title", "Firefox"}, {"icon", "monitor"}, {"kind", "command"},
+                                         {"value", "uwsm-app -- firefox.desktop"}, {"desktopId", "firefox.desktop"}});
+        QCOMPARE(model.item(7).value("command").toString(), QString("uwsm-app -- firefox.desktop"));
+        QCOMPARE(model.item(7).value("image").toString(), QString("images/photo.png"));
+        QCOMPARE(model.item(7).value("iconImage").toString(), QString());
+        QVERIFY(!QFile::exists(dir.filePath("root/sets/deck/icons/firefox.desktop.png")));
+        QTRY_VERIFY_WITH_TIMEOUT(!ready.isEmpty(), 5000);
+    }
+
+    void modelSaveRoundTripsIconImage()
+    {
+        // A key with an app icon survives save and load; the fields Berth does
+        // not edit, on that key and elsewhere, stay as they were.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{
+            {"settings", QJsonObject{{"name", "Apps"}, {"style", "neon"}}},
+            {"controls", QJsonArray{QJsonObject{{"name", "knob_press"}, {"command", "pamixer -t"}, {"mystery", 7}}}},
+            {"pages", QJsonArray{QJsonObject{{"name", "main"},
+                                             {"keys", QJsonArray{QJsonObject{{"position", 0},
+                                                                             {"label", "Files"},
+                                                                             {"icon", "monitor"},
+                                                                             {"icon_image", "icons/org.gnome.Nautilus.desktop.png"},
+                                                                             {"command", "uwsm-app -- org.gnome.Nautilus.desktop"},
+                                                                             {"level", 2},
+                                                                             {"app", "nautilus"}},
+                                                                 QJsonObject{{"position", 1}, {"label", "Other"}}}}},
+                                 QJsonObject{{"name", "second"}, {"keys", QJsonArray()}}}}};
+        write(dir.filePath("show/apps.json"), QJsonDocument(set).toJson());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.load("apps");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "apps", 5000);
+        QCOMPARE(model.item(0).value("iconImage").toString(), QString("icons/org.gnome.Nautilus.desktop.png"));
+        QCOMPARE(model.item(0).value("kind").toString(), QString("face"));
+        // An unrelated edit, then save: the set written is the set read, but for it.
+        model.setFace(1, "bell", "Bell", "");
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QFile out(dir.filePath("out.json"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        QJsonObject written = QJsonDocument::fromJson(out.readAll()).object();
+        QJsonObject expected = set;
+        {
+            QJsonArray pages = expected.value("pages").toArray();
+            QJsonObject main = pages[0].toObject();
+            QJsonArray keys = main.value("keys").toArray();
+            keys[1] = QJsonObject{{"position", 1}, {"label", "Bell"}, {"icon", "bell"}};
+            main.insert("keys", keys);
+            pages[0] = main;
+            expected.insert("pages", pages);
+        }
+        QCOMPARE(written, expected);
+        // Read back: the same key, as written.
+        write(dir.filePath("show/apps.json"), QJsonDocument(written).toJson());
+        DeckModel again(&driver);
+        again.load("apps");
+        QTRY_VERIFY_WITH_TIMEOUT(again.folder() == "apps", 5000);
+        QCOMPARE(again.item(0).value("iconImage").toString(), QString("icons/org.gnome.Nautilus.desktop.png"));
+        QCOMPARE(again.item(0).value("command").toString(), QString("uwsm-app -- org.gnome.Nautilus.desktop"));
+    }
+
+    void modelSaveAsKeepsAppIcons()
+    {
+        // The app icon a key uses goes with the set into a Save-as copy.
+        QTemporaryDir dir;
+        appsFixture(dir);
+        QDir().mkpath(dir.filePath("root/sets/deck"));
+        QDir().mkpath(dir.filePath("root/sets/copy"));
+        AppCatalog catalog({dir.filePath("data/applications")}, {dir.filePath("data/icons")}, "hicolor",
+                           dir.filePath("cache"));
+        loadApps(catalog);
+        FakeEnv env;
+        Driver driver(fake(), dir.filePath("root"));
+        DeckModel model(&driver);
+        model.setSetsRoot(dir.filePath("root"));
+        model.setAppCatalog(&catalog);
+        loadDeck(model);
+        model.applyAction(3, QVariantMap{{"title", "Firefox"}, {"icon", "monitor"}, {"kind", "command"},
+                                         {"value", "uwsm-app -- firefox.desktop"}, {"desktopId", "firefox.desktop"}});
+        QVERIFY(model.saveTo("copy", "Copy"));
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        QCOMPARE(QImage(dir.filePath("root/sets/copy/icons/firefox.desktop.png")).size(), QSize(128, 128));
+    }
+
+    void driverRenderKeyPassesIconImage()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_ARGS", dir.filePath("args").toUtf8());
+        Driver driver(fake(), "/some/root");
+        QSignalSpy finished(&driver, &Driver::finished);
+        driver.renderKey(QJsonObject{{"label", "Hi"}}, "daily", "/tmp/out.png", "/some/root/sets/daily/icons/a.png");
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(readLines(dir.filePath("args")),
+                 (QStringList{"render-key", "--json", "{\"label\":\"Hi\"}", "--out", "/tmp/out.png", "--sets",
+                              "/some/root", "--set", "daily", "--icon-image", "/some/root/sets/daily/icons/a.png"}));
     }
 };
 

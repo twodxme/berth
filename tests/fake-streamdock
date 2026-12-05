@@ -315,9 +315,20 @@ ERR
         rm -f "$FAKE_RENDER_COUNT/run.$$"
     fi
     # FAKE_RENDER_IMAGE (if set) is copied to the --out path, so a window
-    # harness gets a real preview picture.
+    # harness gets a real preview picture; a key with --icon-image gets that
+    # picture instead, so an app's icon shows on its key.
+    icon_image=
+    prev=
+    for arg in "$@"; do
+        [ "$prev" = --icon-image ] && icon_image=$arg
+        prev=$arg
+    done
     if [ -n "${FAKE_RENDER_IMAGE:-}" ] && [ "$4" = --out ]; then
-        cp "$FAKE_RENDER_IMAGE" "$5"
+        if [ -n "$icon_image" ] && [ -r "$icon_image" ]; then
+            cp "$icon_image" "$5"
+        else
+            cp "$FAKE_RENDER_IMAGE" "$5"
+        fi
     fi ;;
 *)
     echo "fake-streamdock: unexpected: $*" >&2

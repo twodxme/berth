@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QVariantMap>
 
+class AppCatalog;
 class Driver;
 
 // The set being edited. Indices: 0-17 are screens (the key at that position of
@@ -44,6 +45,10 @@ public:
     // The streamdock root (the folder holding sets/); empty means
     // ~/.config/streamdock, the CLI's own default.
     void setSetsRoot(const QString &root);
+    // Where an installed app's icon comes from when its library entry
+    // (one with a `desktopId`) is applied; without it the key keeps the
+    // entry's built-in icon only.
+    void setAppCatalog(AppCatalog *apps) { m_apps = apps; }
 
     QString folder() const { return m_folder; }
     QString name() const;
@@ -77,13 +82,18 @@ public:
 
     Q_INVOKABLE QVariantMap item(int index) const;
     Q_INVOKABLE bool isEdited(int index) const;
-    Q_INVOKABLE void setFace(int index, const QString &icon, const QString &label, const QString &color);
+    // The whole face: `iconImage` is the set-relative picture drawn as the
+    // icon (an app's icon), or "" for the built-in `icon` alone.
+    Q_INVOKABLE void setFace(int index, const QString &icon, const QString &label, const QString &color,
+                             const QString &iconImage = {});
     Q_INVOKABLE void setImage(int index, const QString &relativePath);
     Q_INVOKABLE void setAction(int index, const QString &kind, const QString &value);
     // One undo step: give `index` the library entry's action ({title, icon,
     // color, kind, value}) and, where there is a screen (a key, or the strip
     // beside a round button or knob), its face too, unless it shows a picture.
-    // A strip index means its paired control.
+    // A strip index means its paired control. An installed app's entry (with
+    // `desktopId`) also puts the app's icon into the set folder, as the
+    // face's icon_image.
     Q_INVOKABLE void applyAction(int index, const QVariantMap &entry);
     // One undo step: empty a key or strip, or clear a control's action and
     // the strip it labels (the knob's three controls go together).
@@ -127,6 +137,7 @@ private:
     void onFailed(const QString &op, const QString &message);
 
     Driver *m_driver;
+    AppCatalog *m_apps = nullptr;
     QString m_folder, m_setsRoot;
     QJsonObject m_set, m_saved;
     QList<QJsonObject> m_undo, m_redo;
@@ -155,6 +166,7 @@ private:
         int index;
         QJsonObject key;
         QString folder;
+        QString iconImage;  // full path, or ""
     };
     QList<RenderRequest> m_renderQueue;
     int m_rendersRunning = 0;

@@ -190,5 +190,12 @@
 "Remove the rule for %1": "Die Regel für %1 entfernen",
 "Remove rule": "Regel entfernen",
 "Night light is on, so the pad uses night brightness now.": "Das Nachtlicht ist an, also nutzt das Pad jetzt die Nachthelligkeit.",
-"Away, night and app rules need Hyprland.": "Abwesenheit, Nacht und App-Regeln brauchen Hyprland."
+"Away, night and app rules need Hyprland.": "Abwesenheit, Nacht und App-Regeln brauchen Hyprland.",
+"Installed apps": "Installierte Apps",
+"App icons": "App-Symbole",
+"Search apps": "Apps suchen",
+"Finding apps…": "Apps werden gesucht…",
+"No app icons found": "Keine App-Symbole gefunden",
+"No apps match “%1”": "Keine Apps passen zu „%1“",
+"Could not copy that app's icon into the set": "Das Symbol dieser App ließ sich nicht in den Satz kopieren"
 }

@@ -169,6 +169,10 @@ FocusScope {
         boundsBehavior: Flickable.StopAtBounds
         bottomMargin: panel.unit
         model: library
+        // No rows made ahead off screen: those are made asynchronously, and a
+        // search typed meanwhile resets the list under them (Qt then warns).
+        // The rows are light; scrolling makes them as they come.
+        cacheBuffer: 0
         keyNavigationWraps: false
         highlightMoveDuration: 0
         currentIndex: 0
@@ -191,9 +195,12 @@ FocusScope {
             required property string kind
             required property string value
             required property string category
+            required property string desktopId
+            required property url iconUrl
             width: ListView.view.width
             unit: panel.unit
-            entry: ({title: title, icon: icon, color: color, kind: kind, value: value, category: category})
+            entry: ({title: title, icon: icon, color: color, kind: kind, value: value, category: category,
+                     desktopId: desktopId, iconUrl: iconUrl})
             current: panel.keyboard && ListView.isCurrentItem
             onPressed: {
                 list.currentIndex = index

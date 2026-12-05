@@ -1,5 +1,7 @@
 #include "deckmodel.h"
 
+#include <algorithm>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -10,6 +12,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#include "appcatalog.h"
 #include "driver.h"
 #include "padlayout.h"
 
@@ -119,18 +122,21 @@ void put(QJsonObject &object, const QString &key, const QString &value)
         object.insert(key, value);
 }
 
-// Every set-relative picture path a set names, on any page or control. Only
-// plain "images/<file>" paths count: nothing else is ever written.
+// Every set-relative picture path a set names, on any page or control: the
+// pictures ("images/<file>") and the app icons ("icons/<file>"). Only those
+// plain paths count: nothing else is ever written.
 QStringList imagePaths(const QJsonObject &set)
 {
     QStringList paths;
     auto take = [&paths](const QJsonArray &items) {
         for (const QJsonValue &value : items) {
-            const QString image = value.toObject().value("image").toString();
-            const QStringList parts = image.split('/');
-            if (parts.size() == 2 && parts[0] == "images" && !parts[1].isEmpty() && parts[1] != "."
-                && parts[1] != ".." && !paths.contains(image))
-                paths << image;
+            for (const auto &[field, folder] : {std::pair{"image", "images"}, std::pair{"icon_image", "icons"}}) {
+                const QString image = value.toObject().value(QLatin1String(field)).toString();
+                const QStringList parts = image.split('/');
+                if (parts.size() == 2 && parts[0] == QLatin1String(folder) && !parts[1].isEmpty() && parts[1] != "."
+                    && parts[1] != ".." && !paths.contains(image))
+                    paths << image;
+            }
         }
     };
     for (const QJsonValue &page : set.value("pages").toArray())
@@ -212,7 +218,8 @@ void DeckModel::setSelected(int index)
 
 QVariantMap DeckModel::item(int index) const
 {
-    QVariantMap result{{"kind", "empty"}, {"image", QString()}, {"icon", QString()}, {"label", QString()},
+    QVariantMap result{{"kind", "empty"}, {"image", QString()}, {"icon", QString()}, {"iconImage", QString()},
+                       {"iconImageUrl", QString()}, {"label", QString()},
                        {"color", QString()}, {"action", "none"}, {"command", QString()}, {"target", QString()},
                        {"other", QString()}, {"edited", false}, {"previewUrl", QString()}};
     if (!isScreen(index) && !isControl(index))
@@ -221,13 +228,18 @@ QVariantMap DeckModel::item(int index) const
     const QJsonObject json = itemAt(m_set, index);
     const QString image = json.value("image").toString(), icon = json.value("icon").toString(),
                   label = json.value("label").toString(), color = json.value("color").toString(),
-                  command = json.value("command").toString(), action = json.value("action").toString();
+                  command = json.value("command").toString(), action = json.value("action").toString(),
+                  iconImage = json.value("icon_image").toString();
     // Controls have no screen, so their face fields never make them "face".
     const bool screen = isScreen(index);
     result["kind"] = !screen ? "empty" : !image.isEmpty() ? "image"
-                     : (!icon.isEmpty() || !label.isEmpty() || !color.isEmpty()) ? "face" : "empty";
+                     : (!icon.isEmpty() || !iconImage.isEmpty() || !label.isEmpty() || !color.isEmpty()) ? "face"
+                                                                                                         : "empty";
     result["image"] = image;
     result["icon"] = icon;
+    result["iconImage"] = iconImage;
+    if (!iconImage.isEmpty() && !folderPath().isEmpty())
+        result["iconImageUrl"] = QUrl::fromLocalFile(QDir(folderPath()).filePath(iconImage)).toString();
     result["label"] = label;
     result["color"] = color;
     result["command"] = command;
@@ -278,12 +290,16 @@ void DeckModel::editMany(const QList<int> &indices, const std::function<void(int
     announce(before);
 }
 
-void DeckModel::setFace(int index, const QString &icon, const QString &label, const QString &color)
+void DeckModel::setFace(int index, const QString &icon, const QString &label, const QString &color,
+                        const QString &iconImage)
 {
     if (!isScreen(index))
         return;
+    if (!iconImage.isEmpty())
+        keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"icon_image", iconImage}}}}}, folderPath());
     edit(index, [&](QJsonObject &json) {
         put(json, "icon", icon);
+        put(json, "icon_image", iconImage);
         put(json, "label", label);
         put(json, "color", color);
         json.remove("image");
@@ -298,6 +314,7 @@ void DeckModel::setImage(int index, const QString &relativePath)
     edit(index, [&](QJsonObject &json) {
         put(json, "image", relativePath);
         json.remove("icon");
+        json.remove("icon_image");
         json.remove("color");
     });
 }
@@ -326,12 +343,26 @@ void DeckModel::applyAction(int index, const QVariantMap &entry)
     QList<int> indices{index};
     if (labelsStrip)
         indices << strip;
+    // An installed app brings its own icon, written into the set folder now
+    // (the save keeps it, as it keeps pictures) when a face will show it;
+    // without one the entry's built-in icon stands in.
+    const bool takesFace = std::any_of(indices.cbegin(), indices.cend(), [this](int at) {
+        return isScreen(at) && itemAt(m_set, at).value("image").toString().isEmpty();
+    });
+    QString iconImage;
+    const QString desktopId = entry.value("desktopId").toString();
+    if (m_apps && !desktopId.isEmpty() && takesFace) {
+        iconImage = m_apps->exportIcon(desktopId, folderPath());
+        if (!iconImage.isEmpty())
+            keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"icon_image", iconImage}}}}}, folderPath());
+    }
     editMany(indices, [&](int at, QJsonObject &json) {
         if (at == index)
             putAction(json, kind, value);
         if (!isScreen(at) || !json.value("image").toString().isEmpty())
             return;
         put(json, "icon", entry.value("icon").toString());
+        put(json, "icon_image", iconImage);
         put(json, "label", entry.value("title").toString());
         put(json, "color", entry.value("color").toString());
     });
@@ -349,7 +380,7 @@ void DeckModel::clearItem(int index)
         return;
     }
     editMany(indices, [](int, QJsonObject &json) {
-        for (const char *field : {"image", "icon", "label", "color", "command", "action"})
+        for (const char *field : {"image", "icon", "icon_image", "label", "color", "command", "action"})
             json.remove(field);
     });
 }
@@ -447,7 +478,7 @@ void DeckModel::restoreImages(const QJsonObject &set, const QString &dir)
         const auto bytes = m_images.constFind(path);
         if (QFileInfo::exists(target) || bytes == m_images.constEnd())
             continue;
-        QDir(dir).mkpath("images");
+        QDir(dir).mkpath(path.section('/', 0, 0));
         QSaveFile file(target);
         if (file.open(QIODevice::WriteOnly) && file.write(*bytes) == bytes->size())
             file.commit();
@@ -594,7 +625,9 @@ void DeckModel::renderPreview(int index)
         QStringLiteral("preview-%1-%2.png").arg(index, 2, 10, QLatin1Char('0')).arg(++m_renderCounter));
     m_pendingRenders.insert(path, index);
     m_latestPath[index] = path;
-    m_renderQueue.append({path, index, key, m_folder});
+    const QString iconImage = key.value("icon_image").toString();
+    m_renderQueue.append({path, index, key, m_folder,
+                          iconImage.isEmpty() || folderPath().isEmpty() ? QString() : QDir(folderPath()).filePath(iconImage)});
     startRenders();
 }
 
@@ -608,6 +641,6 @@ void DeckModel::startRenders()
             continue;
         }
         ++m_rendersRunning;
-        m_driver->renderKey(request.key, request.folder, request.path);
+        m_driver->renderKey(request.key, request.folder, request.path, request.iconImage);
     }
 }

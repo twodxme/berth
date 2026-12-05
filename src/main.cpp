@@ -9,6 +9,7 @@
 #include <QUrl>
 
 #include "actionlibrary.h"
+#include "appcatalog.h"
 #include "apprules.h"
 #include "cli.h"
 #include "deckmodel.h"
@@ -80,6 +81,10 @@ int main(int argc, char *argv[]) {
     deck.setSetsRoot(setsRoot);
     SetList sets(&setsDriver);
     ActionLibrary library(&sets);
+    // The installed apps, listed (with their icons drawn) once the window is up.
+    AppCatalog apps;
+    library.setApps(&apps);
+    deck.setAppCatalog(&apps);
     IconCatalog icons(&iconDriver);
     LiveView live(liveDir);
     ImageImport::liftReaderLimit();
@@ -106,6 +111,7 @@ int main(int argc, char *argv[]) {
     context->setContextProperty("sets", &sets);
     context->setContextProperty("library", &library);
     context->setContextProperty("icons", &icons);
+    context->setContextProperty("appCatalog", &apps);
     context->setContextProperty("images", &images);
     context->setContextProperty("picker", &picker);
     context->setContextProperty("padSettings", &padSettings);

@@ -153,8 +153,12 @@ ApplicationWindow {
         inspector.reload(false, true)
     }
 
-    // The library's icon previews: listed, and rendered once into the cache.
-    Component.onCompleted: icons.load()
+    // The library's icon previews (listed, and rendered once into the
+    // cache) and the installed apps.
+    Component.onCompleted: {
+        icons.load()
+        appCatalog.load()
+    }
 
     onClosing: (close) => {
         if (!allowClose)
@@ -514,6 +518,7 @@ ApplicationWindow {
                 onPictureDropped: (index, path) => win.cropPicture(index, path)
                 onChangeRequested: actionLibrary.focusSearch()
                 onRulesRequested: rules.open()
+                onFailed: (message) => win.problem = message
             }
         }
 

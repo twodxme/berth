@@ -10,7 +10,8 @@ Item {
     id: row
 
     property int unit: 8
-    // A library entry: title, icon, color, kind, value, category.
+    // A library entry: title, icon, color, kind, value, category, and for an
+    // installed app desktopId and iconUrl.
     property var entry: ({})
     // The keyboard highlight.
     property bool current: false
@@ -26,7 +27,8 @@ Item {
     implicitHeight: unit * 4
 
     // An entry's icon as the pad draws it, tinted with the entry's palette
-    // colour. Until the service has rendered the icon, a dot in that colour.
+    // colour; an installed app's own icon as it is. Until the picture is
+    // there, a dot in that colour.
     component ActionIcon: Item {
         id: actionIcon
         property var entry: ({})
@@ -34,6 +36,8 @@ Item {
         // Bumped when the icon's preview arrives, so the source is asked again.
         property int revision: 0
         readonly property string name: entry.icon || ""
+        // An app's own icon, drawn untinted.
+        readonly property url appIcon: entry.iconUrl || ""
         readonly property url source: (revision, name ? icons.previewUrl(name) : "")
         readonly property color tint: Palette.colorOf(entry.color)
 
@@ -54,7 +58,7 @@ Item {
             color: "#1c1c21"
             border.width: 1
             border.color: Qt.rgba(1, 1, 1, 0.06)
-            visible: picture.status !== Image.Ready
+            visible: picture.status !== Image.Ready && appPicture.status !== Image.Ready
 
             Rectangle {
                 anchors.centerIn: parent
@@ -76,9 +80,18 @@ Item {
         MultiEffect {
             anchors.fill: parent
             source: picture
-            visible: picture.status === Image.Ready
+            visible: picture.status === Image.Ready && appPicture.status !== Image.Ready
             colorization: 1
             colorizationColor: actionIcon.tint
+        }
+        Image {
+            id: appPicture
+            anchors.fill: parent
+            source: actionIcon.appIcon
+            sourceSize: Qt.size(64, 64)
+            smooth: true
+            mipmap: true
+            visible: status === Image.Ready
         }
     }
 

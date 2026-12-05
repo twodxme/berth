@@ -14,6 +14,8 @@ Item {
     signal pictureDropped(int index, string path)
     // Change… on an action: the library search takes the keyboard.
     signal changeRequested()
+    // Something the user should hear about, for the window's error banner.
+    signal failed(string message)
     // Pad settings' Switch sets by app: the window opens the rules.
     signal rulesRequested()
 
@@ -106,6 +108,7 @@ Item {
         onChooseImage: (index) => inspector.chooseImage(index)
         onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
         onChangeRequested: inspector.changeRequested()
+        onFailed: (message) => inspector.failed(message)
     }
 
     ControlInspector {
@@ -121,6 +124,7 @@ Item {
         onChooseImage: (index) => inspector.chooseImage(index)
         onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
         onChangeRequested: inspector.changeRequested()
+        onFailed: (message) => inspector.failed(message)
     }
 
     // Held at its own height from the top, so it is not squeezed while the

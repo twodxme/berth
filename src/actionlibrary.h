@@ -3,26 +3,34 @@
 #include <QAbstractListModel>
 #include <QList>
 #include <QString>
+#include <QUrl>
 #include <QVariantMap>
 
+class AppCatalog;
 class SetList;
 
 // Ready-made actions for the library panel: the bundled commands from
-// actions.json, plus one "Switch to <set>" row per set that follows the
-// SetList. Rows: roles `title`, `icon`, `color`, `kind`, `value`, `category`.
+// actions.json, one "Switch to <set>" row per set that follows the SetList,
+// and last the installed apps, which follow the AppCatalog. Rows: roles
+// `title`, `icon`, `color`, `kind`, `value`, `category`, and for an app
+// `desktopId` and `iconUrl` (its own icon; `icon` is the built-in stand-in).
 // `query` filters on title and category, case-insensitively.
 class ActionLibrary : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
 
 public:
-    enum Role { TitleRole = Qt::UserRole + 1, IconRole, ColorRole, KindRole, ValueRole, CategoryRole };
+    enum Role { TitleRole = Qt::UserRole + 1, IconRole, ColorRole, KindRole, ValueRole, CategoryRole, DesktopIdRole,
+                IconUrlRole };
 
     explicit ActionLibrary(SetList *sets, const QString &jsonPath = ":/actions.json", QObject *parent = nullptr);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
+
+    // The installed apps to list, under "Installed apps".
+    void setApps(AppCatalog *apps);
 
     QString query() const { return m_query; }
     void setQuery(const QString &query);
@@ -42,12 +50,15 @@ signals:
 private:
     struct Item {
         QString title, icon, color, kind, value, category;
+        QString desktopId;
+        QUrl iconUrl;
     };
 
     void rebuild();
     static QVariantMap toMap(const Item &e);
 
     SetList *m_sets;
+    AppCatalog *m_apps = nullptr;
     QList<Item> m_bundled;     // from the JSON, English source strings
     QList<Item> m_all;         // translated, with switches, unfiltered
     QList<Item> m_items;       // what is served: m_all, filtered

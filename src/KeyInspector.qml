@@ -24,6 +24,8 @@ Item {
     signal changeRequested()
     // Done, in a strip cell's editor.
     signal done()
+    // Something the user should hear about, for the window's error banner.
+    signal failed(string message)
 
     readonly property bool editable: deck.folder !== ""
     property var info: deck.item(index)
@@ -56,16 +58,33 @@ Item {
             applyFace(info.icon, info.color)
         chip.commit()
     }
-    // The face with `icon` and `color` and the typed title. Leaving the title
+    // The face with `icon` and `color` and the typed title, and `iconImage`
+    // (an app's icon; left out: the one the key has). Leaving the title
     // unchanged must not turn a picture into a face.
-    function applyFace(icon, color) {
+    function applyFace(icon, color, iconImage) {
         // A command typed and not applied yet goes in first.
         chip.commit()
         const label = titleField.text.trim()
-        if (!editable || (icon === info.icon && label === info.label && color === info.color))
+        const image = iconImage === undefined ? info.iconImage : iconImage
+        if (!editable || (icon === info.icon && label === info.label && color === info.color
+                          && image === info.iconImage))
             return
-        deck.setFace(index, icon, label, color)
+        deck.setFace(index, icon, label, color, image)
     }
+    // The installed app's icon on this key, copied into the set; the
+    // built-in icon stays underneath, for when the picture is missing.
+    function applyAppIcon(desktopId) {
+        const path = appCatalog.exportIcon(desktopId, deck.folderPath)
+        if (!path) {
+            failed(qsTr("Could not copy that app's icon into the set"))
+            return
+        }
+        applyFace(info.icon, info.color, path)
+    }
+    // The built-in icon the key shows: none while an app's icon is shown.
+    readonly property string builtinIcon: info.iconImage ? "" : info.icon
+    // The app whose icon the key shows ("icons/<desktop id>.png"), or "".
+    readonly property string appIconId: info.iconImage ? info.iconImage.replace(/^icons\//, "").replace(/\.png$/, "") : ""
     function focusFirst() {
         if (faceMode === "face")
             titleField.forceActiveFocus()
@@ -251,10 +270,11 @@ Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.minimumWidth: inspector.unit * 12
-                        current: inspector.info.icon
+                        current: inspector.builtinIcon
                         tint: inspector.info.color
+                        // A built-in icon replaces an app's icon.
                         onPicked: (name, toggle) => inspector.applyFace(
-                                      toggle && name === inspector.info.icon ? "" : name, inspector.info.color)
+                                      toggle && name === inspector.builtinIcon ? "" : name, inspector.info.color, "")
                     }
                     ColumnLayout {
                         Layout.alignment: Qt.AlignTop
@@ -274,6 +294,39 @@ Item {
                             unit: inspector.unit
                             current: inspector.info.color
                             onPicked: (name) => inspector.applyFace(inspector.info.icon, name)
+                        }
+                        // An installed app's own icon instead of a built-in one;
+                        // the one the key shows sits in the button.
+                        InspectorButton {
+                            id: appIconsButton
+                            objectName: "appIconsButton"
+                            unit: inspector.unit
+                            leftPadding: inspector.info.iconImageUrl ? inspector.unit * 4 : inspector.unit * 1.5
+                            text: qsTr("App icons")
+                            onClicked: appIcons.opened ? appIcons.close() : appIcons.open()
+
+                            Image {
+                                x: inspector.unit
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: inspector.unit * 2
+                                height: width
+                                visible: !!inspector.info.iconImageUrl
+                                source: inspector.info.iconImageUrl
+                                sourceSize: Qt.size(32, 32)
+                                // A new export under the same name is read again.
+                                cache: false
+                                smooth: true
+                                mipmap: true
+                            }
+
+                            AppIconPopup {
+                                id: appIcons
+                                unit: inspector.unit
+                                // Above the button: the inspector sits at the window's foot.
+                                y: -height - inspector.unit / 2
+                                current: inspector.appIconId
+                                onPicked: (desktopId) => inspector.applyAppIcon(desktopId)
+                            }
                         }
                     }
                 }

@@ -58,7 +58,10 @@ public:
     void rules(const QJsonObject &change = {});
     // The window classes of the open windows, lowercase and sorted.
     void apps();
-    void renderKey(const QJsonObject &key, const QString &folder, const QString &outPath);
+    // `iconImage`, when given, is the full path of the key's icon picture
+    // (its icon_image), passed as --icon-image.
+    void renderKey(const QJsonObject &key, const QString &folder, const QString &outPath,
+                   const QString &iconImage = {});
 
 signals:
     void finished(const QString &op, const QJsonValue &result);

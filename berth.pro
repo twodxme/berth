@@ -1,4 +1,4 @@
-QT += core gui qml quick quickcontrols2 dbus
+QT += core gui qml quick quickcontrols2 dbus svg concurrent
 
 CONFIG += c++17 release
 TARGET = berth
@@ -6,6 +6,7 @@ TEMPLATE = app
 
 HEADERS += \
     src/actionlibrary.h \
+    src/appcatalog.h \
     src/apprules.h \
     src/cli.h \
     src/deckmodel.h \
@@ -26,6 +27,7 @@ HEADERS += \
 
 SOURCES += \
     src/actionlibrary.cpp \
+    src/appcatalog.cpp \
     src/apprules.cpp \
     src/cli.cpp \
     src/deckmodel.cpp \

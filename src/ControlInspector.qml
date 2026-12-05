@@ -17,6 +17,8 @@ Item {
     signal chooseImage(int index)
     signal pictureDropped(int index, string path)
     signal changeRequested()
+    // Something the user should hear about, for the window's error banner.
+    signal failed(string message)
 
     readonly property bool knob: control === deck.controlBase + 2
     readonly property int strip: control >= 0 ? deck.gridCount + control - deck.controlBase : -1
@@ -327,6 +329,7 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         onChooseImage: (index) => inspector.chooseImage(index)
         onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
+        onFailed: (message) => inspector.failed(message)
         onDone: {
             inspector.editingLabel = false
             inspector.focusFirst()
