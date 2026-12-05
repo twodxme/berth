@@ -74,6 +74,34 @@ void PadSettings::setClearOnExit(bool clear)
     change("clearOnExit", clear);
 }
 
+void PadSettings::setAwayOff(bool off)
+{
+    if (off == m_awayOff)
+        return;
+    m_awayOff = off;
+    emit awayOffChanged();
+    change("awayOff", off);
+}
+
+void PadSettings::setNightDim(bool dim)
+{
+    if (dim == m_nightDim)
+        return;
+    m_nightDim = dim;
+    emit nightDimChanged();
+    change("nightDim", dim);
+}
+
+void PadSettings::setNightBrightness(int value)
+{
+    value = qBound(0, value, 100);
+    if (value == m_nightBrightness)
+        return;
+    m_nightBrightness = value;
+    emit nightBrightnessChanged();
+    change("nightBrightness", value);
+}
+
 void PadSettings::refresh()
 {
     m_errorFromChange = false;
@@ -133,6 +161,22 @@ void PadSettings::apply(const QJsonObject &settings, bool fromChange)
         if (clear != m_clearOnExit) {
             m_clearOnExit = clear;
             emit clearOnExitChanged();
+        }
+        // An older service leaves these out: pad.yaml's defaults.
+        const bool away = settings.value("away_off").toBool(false);
+        if (away != m_awayOff) {
+            m_awayOff = away;
+            emit awayOffChanged();
+        }
+        const bool night = settings.value("night_dim").toBool(false);
+        if (night != m_nightDim) {
+            m_nightDim = night;
+            emit nightDimChanged();
+        }
+        const int nightBrightness = settings.value("night_brightness").toInt(25);
+        if (nightBrightness != m_nightBrightness) {
+            m_nightBrightness = nightBrightness;
+            emit nightBrightnessChanged();
         }
     }
     if (!m_loaded) {

@@ -15,6 +15,7 @@
 #include <QtTest>
 
 #include "actionlibrary.h"
+#include "apprules.h"
 #include "cli.h"
 #include "deckmodel.h"
 #include "driver.h"
@@ -1463,6 +1464,270 @@ private slots:
         QVERIFY(callsLogged(dir.filePath("log")).isEmpty());
     }
 
+    void padSettingsNewFields()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        writeAtomic(dir.filePath("pad.json"),
+                    R"({"brightness": 60, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true, )"
+                    R"("away_off": true, "night_dim": false, "night_brightness": 40})");
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QCOMPARE(pad.awayOff(), true);
+        QCOMPARE(pad.nightDim(), false);
+        QCOMPARE(pad.nightBrightness(), 40);
+
+        QSignalSpy awayChanged(&pad, &PadSettings::awayOffChanged);
+        pad.setAwayOff(false);
+        QCOMPARE(pad.awayOff(), false);
+        QCOMPARE(awayChanged.count(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("away_off").toBool(), false, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(callsLogged(dir.filePath("log")).last().contains("--no-away-off"), 5000);
+        pad.setNightDim(true);
+        QCOMPARE(pad.nightDim(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("night_dim").toBool(), true, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(callsLogged(dir.filePath("log")).last().contains(" --night-dim"), 5000);
+        pad.setNightBrightness(130);  // clamped
+        QCOMPARE(pad.nightBrightness(), 100);
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("night_brightness").toInt(), 100, 5000);
+        pad.setNightBrightness(10);
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("night_brightness").toInt(), 10, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(callsLogged(dir.filePath("log")).last().contains("--night-brightness 10"), 5000);
+        QTest::qWait(200);
+        QCOMPARE(pad.awayOff(), false);
+        QCOMPARE(pad.nightDim(), true);
+        QCOMPARE(pad.nightBrightness(), 10);
+        QCOMPARE(pad.brightness(), 60);
+        QVERIFY(pad.error().isEmpty());
+    }
+
+    void padSettingsNewFieldsDefault()
+    {
+        // A pad.yaml without the new keys reads as their defaults.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        writePadState(dir.filePath("pad.json"), 50, "neon", true);
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QCOMPARE(pad.awayOff(), false);
+        QCOMPARE(pad.nightDim(), false);
+        QCOMPARE(pad.nightBrightness(), 25);
+    }
+
+    void padSettingsThrottlesNightBrightness()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QFile::remove(dir.filePath("log"));
+        QElapsedTimer dragging;
+        dragging.start();
+        for (int value = 1; value <= 20; ++value) {
+            pad.setNightBrightness(value);
+            QCOMPARE(pad.nightBrightness(), value);
+            QTest::qWait(5);
+        }
+        const qint64 dragMs = dragging.elapsed();
+        const int allowed = int((dragMs + PadSettings::ThrottleMs - 1) / PadSettings::ThrottleMs) + 1;
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("night_brightness").toInt(), 20, 5000);
+        QTest::qWait(400);
+        const QStringList calls = callsLogged(dir.filePath("log")).filter("sets pad");
+        QVERIFY2(calls.size() >= 1 && calls.size() <= allowed,
+                 qPrintable(QString("%1 calls in %2 ms, allowed %3:\n%4")
+                                .arg(calls.size()).arg(dragMs).arg(allowed).arg(calls.join("\n"))));
+        QVERIFY2(calls.last().contains("--night-brightness 20"), qPrintable(calls.last()));
+        QCOMPARE(pad.nightBrightness(), 20);
+    }
+
+    void padSettingsNewFieldsTooOld()
+    {
+        // A service that knows brightness but not the night settings refuses
+        // the new flag as an unknown option: the window says to update.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_NO_RULES", "1");
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        pad.setNightDim(true);
+        QTRY_COMPARE_WITH_TIMEOUT(pad.error(), Driver::tooOldMessage(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(pad.nightDim(), false, 5000);
+    }
+
+    // --- AppRules ---
+
+    static QVariant ruleData(const AppRules &rules, int row, const char *role)
+    {
+        const QHash<int, QByteArray> names = rules.roleNames();
+        return rules.data(rules.index(row), names.key(role));
+    }
+
+    void appRulesAddReplaceRemove()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false},{"folder":"travel","name":"Travel","live":false}])");
+        env.set("FAKE_RULES_FILE", dir.filePath("rules").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver setsDriver(fake(), dir.path()), rulesDriver(fake(), dir.path());
+        SetList sets(&setsDriver);
+        AppRules rules(&rulesDriver, &sets, dir.path());
+        sets.refresh();
+        rules.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(sets.count(), 3, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(callsLogged(dir.filePath("log")).filter("sets rules").size() >= 1, 5000);
+        QTest::qWait(200);
+        QCOMPARE(rules.rowCount(), 0);
+
+        rules.add("Code", "work");
+        QTRY_COMPARE_WITH_TIMEOUT(rules.rowCount(), 1, 5000);
+        QCOMPARE(ruleData(rules, 0, "app").toString(), QString("code"));
+        QCOMPARE(ruleData(rules, 0, "set").toString(), QString("work"));
+        QCOMPARE(ruleData(rules, 0, "setMissing").toBool(), false);
+        QVERIFY(callsLogged(dir.filePath("log")).filter(QRegularExpression("^sets rules --add Code --to work --root .* --json$")).size() == 1);
+
+        // Same app again: its rule is replaced, not added.
+        rules.add("code", "travel");
+        QTRY_COMPARE_WITH_TIMEOUT(ruleData(rules, 0, "set").toString(), QString("travel"), 5000);
+        QCOMPARE(rules.rowCount(), 1);
+        rules.add("firefox", "daily");
+        QTRY_COMPARE_WITH_TIMEOUT(rules.rowCount(), 2, 5000);
+        rules.remove("code");
+        QTRY_COMPARE_WITH_TIMEOUT(rules.rowCount(), 1, 5000);
+        QCOMPARE(ruleData(rules, 0, "app").toString(), QString("firefox"));
+        QVERIFY(rules.error().isEmpty());
+
+        // A folder the service does not know is refused; the rules stay.
+        rules.add("mpv", "nope");
+        QTRY_COMPARE_WITH_TIMEOUT(rules.error(), QString("no such set: nope"), 5000);
+        QCOMPARE(rules.rowCount(), 1);
+        // The next change that lands clears the message.
+        rules.add("mpv", "work");
+        QTRY_COMPARE_WITH_TIMEOUT(rules.rowCount(), 2, 5000);
+        QVERIFY(rules.error().isEmpty());
+    }
+
+    void appRulesMarksMissingSet()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false}])");
+        env.set("FAKE_RULES_FILE", dir.filePath("rules").toUtf8());
+        writeAtomic(dir.filePath("rules"), "code work\nfirefox gone\n");
+        Driver setsDriver(fake(), dir.path()), rulesDriver(fake(), dir.path());
+        SetList sets(&setsDriver);
+        AppRules rules(&rulesDriver, &sets, dir.path());
+        rules.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(rules.rowCount(), 2, 5000);
+        // Not known as missing before the set list has been read.
+        QCOMPARE(ruleData(rules, 1, "setMissing").toBool(), false);
+        QSignalSpy changed(&rules, &QAbstractItemModel::dataChanged);
+        sets.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(ruleData(rules, 1, "setMissing").toBool(), true, 5000);
+        QCOMPARE(ruleData(rules, 1, "set").toString(), QString("gone"));
+        QCOMPARE(ruleData(rules, 0, "setMissing").toBool(), false);
+        QVERIFY(changed.count() >= 1);
+
+        // The set comes back (made again, or renamed to that folder).
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"gone","name":"Gone","live":false}])");
+        sets.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(ruleData(rules, 1, "setMissing").toBool(), false, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(ruleData(rules, 0, "setMissing").toBool(), true, 5000);
+    }
+
+    void appRulesOpenApps()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_APPS", "code,firefox");
+        Driver driver(fake(), dir.path());
+        SetList sets(&driver);
+        Driver rulesDriver(fake(), dir.path());
+        AppRules rules(&rulesDriver, &sets, dir.path());
+        QSignalSpy spy(&rules, &AppRules::openAppsChanged);
+        QVERIFY(rules.openApps().isEmpty());
+        rules.refreshApps();
+        QTRY_COMPARE_WITH_TIMEOUT(rules.openApps(), (QStringList{"code", "firefox"}), 5000);
+        QCOMPARE(spy.count(), 1);
+        QVERIFY(rules.error().isEmpty());
+        // Berth itself is always open: no rule for it is offered.
+        env.set("FAKE_APPS", "berth,code,mpv");
+        rules.refreshApps();
+        QTRY_COMPARE_WITH_TIMEOUT(rules.openApps(), (QStringList{"code", "mpv"}), 5000);
+    }
+
+    void appRulesFollowsFile()
+    {
+        // pad.yaml changed elsewhere: the rules are read again. A change of
+        // our own is not read twice.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false}])");
+        env.set("FAKE_RULES_FILE", dir.filePath("rules").toUtf8());
+        env.set("FAKE_PAD_YAML", "1");
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        writeAtomic(dir.filePath("pad.yaml"), "brightness: 80\n");
+        Driver setsDriver(fake(), dir.path()), rulesDriver(fake(), dir.path());
+        SetList sets(&setsDriver);
+        AppRules rules(&rulesDriver, &sets, dir.path());
+        rules.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(callsLogged(dir.filePath("log")).filter("sets rules").size() == 1, 5000);
+        QTest::qWait(200);
+        QCOMPARE(rules.rowCount(), 0);
+
+        writeAtomic(dir.filePath("rules"), "code work\n");
+        writeAtomic(dir.filePath("pad.yaml"), "app_rules: [{app: code, set: work}]\n");
+        QTRY_COMPARE_WITH_TIMEOUT(rules.rowCount(), 1, 2000);
+
+        QFile::remove(dir.filePath("log"));
+        rules.add("firefox", "daily");
+        QTRY_COMPARE_WITH_TIMEOUT(rules.rowCount(), 2, 5000);
+        QTest::qWait(600);
+        QCOMPARE(callsLogged(dir.filePath("log")).filter("sets rules").size(), 1);
+    }
+
+    void appRulesReportsTooOld()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_APPS", "code");
+        env.set("FAKE_NO_RULES", "1");  // has `sets`, lacks `sets rules` and `sets apps`
+        Driver setsDriver(fake(), dir.path()), rulesDriver(fake(), dir.path());
+        SetList sets(&setsDriver);
+        AppRules rules(&rulesDriver, &sets, dir.path());
+        rules.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(rules.error(), Driver::tooOldMessage(), 5000);
+        QCOMPARE(rules.rowCount(), 0);
+        rules.refreshApps();
+        rules.add("code", "daily");
+        QTest::qWait(500);
+        QCOMPARE(rules.error(), Driver::tooOldMessage());
+        QVERIFY(rules.openApps().isEmpty());
+        QCOMPARE(rules.rowCount(), 0);
+
+        // Older still: no `sets` at all.
+        env.set("FAKE_OLD", "1");
+        Driver olderDriver(fake(), dir.path());
+        AppRules older(&olderDriver, &sets, dir.path());
+        older.refreshApps();
+        QTRY_COMPARE_WITH_TIMEOUT(older.error(), Driver::tooOldMessage(), 5000);
+        QVERIFY(older.openApps().isEmpty());
+    }
+
 private:
     // The fake CLI's pad state (FAKE_PAD_FILE), as `sets pad --json` prints it.
     static void writePadState(const QString &path, int brightness, const QString &style, bool clearOnExit)
@@ -1840,6 +2105,28 @@ private slots:
         writeAtomic(dir.filePath("state.json"), R"({"set_name":"Two"})");
         QTRY_COMPARE_WITH_TIMEOUT(live.setName(), QString("Two"), 3000);
         QCOMPARE(spy.count(), 0);
+    }
+
+    void liveViewReadsByApp()
+    {
+        QTemporaryDir dir;
+        writeAtomic(dir.filePath("state.json"), R"({"set":"work","set_name":"Work","picked":"default","by_app":"code"})");
+        LiveView live(dir.path(), activeService(), 50);
+        QTRY_COMPARE_WITH_TIMEOUT(live.byApp(), QString("code"), 3000);
+        QCOMPARE(live.setFolder(), QString("work"));
+        QCOMPARE(live.pickedFolder(), QString("default"));
+        QSignalSpy spy(&live, &LiveView::changed);
+        writeAtomic(dir.filePath("state.json"), R"({"set":"default","set_name":"Default","picked":"default","by_app":null})");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setFolder(), QString("default"), 3000);
+        QCOMPARE(live.byApp(), QString());
+        QCOMPARE(live.pickedFolder(), QString("default"));
+        QVERIFY(spy.count() >= 1);
+        // Only by_app changes: still noticed.
+        writeAtomic(dir.filePath("state.json"), R"({"set":"default","set_name":"Default","picked":"default","by_app":"mpv"})");
+        QTRY_COMPARE_WITH_TIMEOUT(live.byApp(), QString("mpv"), 3000);
+        QFile::remove(dir.filePath("state.json"));
+        QTRY_COMPARE_WITH_TIMEOUT(live.byApp(), QString(), 3000);
+        QCOMPARE(live.pickedFolder(), QString());
     }
 
     // --- ImageImport ---

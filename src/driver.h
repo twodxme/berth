@@ -11,7 +11,7 @@
 //
 // `op` in finished/failed is the Driver's own method name: "list", "show",
 // "write", "activate", "create", "rename", "duplicate", "remove", "pad",
-// "renderKey" (so "remove", not the CLI's "delete").
+// "rules", "apps", "renderKey" (so "remove", not the CLI's "delete").
 //
 // Exactly one of finished/failed fires per call. `result` is the CLI's parsed
 // stdout JSON, except for write/activate/remove (`{"ok":true}`, passed
@@ -48,9 +48,16 @@ public:
     void duplicate(const QString &folder, const QString &name);
     void remove(const QString &folder);
     // Reads the pad's own settings; `changes` (keys brightness: int,
-    // style: string, clearOnExit: bool) are applied first. Either way the
-    // result is the settings after the call.
+    // style: string, clearOnExit: bool, awayOff: bool, nightDim: bool,
+    // nightBrightness: int) are applied first. Either way the result is the
+    // settings after the call.
     void pad(const QJsonObject &changes = {});
+    // Reads the app rules ([{"app","set"}]); `change` (keys add + to: the
+    // app and the set folder it switches to, or remove: an app) is applied
+    // first. Either way the result is the rules after the call.
+    void rules(const QJsonObject &change = {});
+    // The window classes of the open windows, lowercase and sorted.
+    void apps();
     void renderKey(const QJsonObject &key, const QString &folder, const QString &outPath);
 
 signals:

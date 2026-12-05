@@ -8,7 +8,8 @@
 
 class Driver;
 
-// The pad's own settings (brightness, key style, blank on exit), which
+// The pad's own settings (brightness, key style, blank on exit, off while
+// away, dimmed at night and how dim), which
 // belong to the pad rather than to a set: a change goes out at once, never
 // through Save or undo. Every read and change is `streamdock sets pad`; Berth
 // never writes pad.yaml, it only watches it to notice changes made elsewhere
@@ -27,6 +28,11 @@ class PadSettings : public QObject {
     Q_PROPERTY(int brightness READ brightness NOTIFY brightnessChanged)
     Q_PROPERTY(QString style READ style NOTIFY styleChanged)
     Q_PROPERTY(bool clearOnExit READ clearOnExit NOTIFY clearOnExitChanged)
+    // Off while the screen is locked or off.
+    Q_PROPERTY(bool awayOff READ awayOff NOTIFY awayOffChanged)
+    // At nightBrightness while the night light is on.
+    Q_PROPERTY(bool nightDim READ nightDim NOTIFY nightDimChanged)
+    Q_PROPERTY(int nightBrightness READ nightBrightness NOTIFY nightBrightnessChanged)
     Q_PROPERTY(QStringList styles READ styles CONSTANT)
     // The last failed call's message. A refused change's message outlasts
     // the read that puts the controls back, so it can say why they moved;
@@ -45,6 +51,9 @@ public:
     int brightness() const { return m_brightness; }
     QString style() const { return m_style; }
     bool clearOnExit() const { return m_clearOnExit; }
+    bool awayOff() const { return m_awayOff; }
+    bool nightDim() const { return m_nightDim; }
+    int nightBrightness() const { return m_nightBrightness; }
     QStringList styles() const { return {"slate", "neon", "vivid"}; }
     QString error() const { return m_error; }
 
@@ -53,6 +62,10 @@ public:
     // One of styles(); anything else is ignored.
     Q_INVOKABLE void setStyle(const QString &style);
     Q_INVOKABLE void setClearOnExit(bool clear);
+    Q_INVOKABLE void setAwayOff(bool off);
+    Q_INVOKABLE void setNightDim(bool dim);
+    // 0-100, clamped; throttled like brightness.
+    Q_INVOKABLE void setNightBrightness(int value);
     // Read the settings again (and drop a refused change's message).
     Q_INVOKABLE void refresh();
 
@@ -61,6 +74,9 @@ signals:
     void brightnessChanged();
     void styleChanged();
     void clearOnExitChanged();
+    void awayOffChanged();
+    void nightDimChanged();
+    void nightBrightnessChanged();
     void errorChanged();
     // The style in pad.yaml changed (after a change of ours reached it, or
     // one made elsewhere was read): key previews drawn now show it.
@@ -87,6 +103,9 @@ private:
     int m_brightness = 0;
     QString m_style;
     bool m_clearOnExit = false;
+    bool m_awayOff = false;
+    bool m_nightDim = false;
+    int m_nightBrightness = 25;
     QString m_error;
     // The style the CLI last reported, i.e. what pad.yaml holds.
     QString m_appliedStyle;

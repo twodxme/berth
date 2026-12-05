@@ -6,6 +6,7 @@ TEMPLATE = app
 
 HEADERS += \
     src/actionlibrary.h \
+    src/apprules.h \
     src/cli.h \
     src/deckmodel.h \
     src/driver.h \
@@ -24,6 +25,7 @@ HEADERS += \
 
 SOURCES += \
     src/actionlibrary.cpp \
+    src/apprules.cpp \
     src/cli.cpp \
     src/deckmodel.cpp \
     src/driver.cpp \

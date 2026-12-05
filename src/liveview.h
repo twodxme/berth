@@ -30,6 +30,12 @@ class LiveView : public QObject {
     Q_PROPERTY(bool asleep READ asleep NOTIFY changed)
     Q_PROPERTY(QString setFolder READ setFolder NOTIFY changed)
     Q_PROPERTY(QString setName READ setName NOTIFY changed)
+    // The set picked by hand; setFolder differs from it while an app rule
+    // has switched the pad.
+    Q_PROPERTY(QString pickedFolder READ pickedFolder NOTIFY changed)
+    // The app (window class) whose rule chose the set on the pad; empty when
+    // no rule did.
+    Q_PROPERTY(QString byApp READ byApp NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QString warning READ warning NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
@@ -57,6 +63,8 @@ public:
     bool asleep() const { return m_asleep; }
     QString setFolder() const { return m_setFolder; }
     QString setName() const { return m_setName; }
+    QString pickedFolder() const { return m_pickedFolder; }
+    QString byApp() const { return m_byApp; }
     // A failed Start click wins over the service's own error until the service runs.
     QString error() const { return m_startError.isEmpty() ? m_error : m_startError; }
     QString warning() const { return m_warning; }
@@ -92,7 +100,7 @@ private:
 
     bool m_checked = false;
     bool m_running = false, m_connected = false, m_asleep = false;
-    QString m_setFolder, m_setName, m_error, m_warning;
+    QString m_setFolder, m_setName, m_pickedFolder, m_byApp, m_error, m_warning;
     int m_revision = 0;
     // Per slot: size and mtime, to notice a rewritten file. mtime 0 = absent.
     struct SlotStamp {

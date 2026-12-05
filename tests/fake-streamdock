@@ -47,13 +47,39 @@ prune() {  # prune <set dir> <json file>
     done
 }
 
-case "$1 $2" in
-"sets list")
+# typer's boxed usage error for an unknown command or option, exit 2.
+no_such() {  # no_such "command 'x'." | "option: --x"
+    cat >&2 <<ERR
+Usage: streamdock sets [OPTIONS] COMMAND [ARGS]...
+Try 'streamdock sets --help' for help.
+╭─ Error ──────────────────────────────────────╮
+│ No such $1
+╰──────────────────────────────────────────────╯
+ERR
+    exit 2
+}
+# The app rules, one "app set" line each, in FAKE_RULES_FILE; as JSON.
+rules_json() {
+    out=
+    if [ -n "${FAKE_RULES_FILE:-}" ] && [ -f "$FAKE_RULES_FILE" ]; then
+        while read -r app set; do
+            [ -n "$app" ] || continue
+            out="$out${out:+, }{\"app\": \"$app\", \"set\": \"$set\"}"
+        done < "$FAKE_RULES_FILE"
+    fi
+    printf '[%s]' "$out"
+}
+sets_list() {
     if [ -n "${FAKE_SETS:-}" ]; then
         echo "$FAKE_SETS"
     else
         echo '[{"folder":"daily","name":"Daily","live":true}]'
-    fi ;;
+    fi
+}
+
+case "$1 $2" in
+"sets list")
+    sets_list ;;
 "sets show")
     if [ "$3" = deck ]; then
         cat <<'JSON'
@@ -125,6 +151,8 @@ JSON
     # one-line JSON this prints; missing, the defaults below. The flags change
     # it first, refused like the real tool when out of range.
     # FAKE_PAD_WRITE_FAIL=1 refuses every change; plain reads still work.
+    # away_off, night_dim and night_brightness default as in pad.yaml when
+    # the file lacks them; app_rules come from FAKE_RULES_FILE (see rules).
     state='{"brightness": 80, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true}'
     if [ -n "${FAKE_PAD_FILE:-}" ] && [ -f "$FAKE_PAD_FILE" ]; then
         state=$(cat "$FAKE_PAD_FILE")
@@ -134,19 +162,35 @@ JSON
     style=$(field style)
     keepalive=$(field keepalive_seconds)
     clear=$(field clear_on_exit)
+    away=$(field away_off)
+    night=$(field night_dim)
+    nightb=$(field night_brightness)
+    [ -n "$away" ] || away=false
+    [ -n "$night" ] || night=false
+    [ -n "$nightb" ] || nightb=25
     shift 2
     changing=
     clearflag=
+    newflag=
     while [ $# -gt 0 ]; do
         case "$1" in
         --brightness) brightness=$2; changing=1; shift ;;
         --style) style=$2; changing=1; shift ;;
         --clear-on-exit) clear=true; changing=1; clearflag=1 ;;
         --no-clear-on-exit) clear=false; changing=1; clearflag=1 ;;
+        --away-off) away=true; changing=1; newflag=$1 ;;
+        --no-away-off) away=false; changing=1; newflag=$1 ;;
+        --night-dim) night=true; changing=1; newflag=$1 ;;
+        --no-night-dim) night=false; changing=1; newflag=$1 ;;
+        --night-brightness) nightb=$2; changing=1; newflag=$1; shift ;;
         --root) shift ;;
         esac
         shift
     done
+    # FAKE_NO_RULES=1 predates the away, night and app-rule settings.
+    if [ "${FAKE_NO_RULES:-}" = 1 ] && [ -n "$newflag" ]; then
+        no_such "option: $newflag"
+    fi
     # FAKE_NO_CLEAR_OPTION=1 predates --clear-on-exit: typer's "No such option".
     if [ "${FAKE_NO_CLEAR_OPTION:-}" = 1 ] && [ "$clearflag" = 1 ]; then
         cat >&2 <<'ERR'
@@ -170,17 +214,71 @@ ERR
         echo '{"error":"brightness must be 0-100"}'
         exit 1
     fi
-    state="{\"brightness\": $brightness, \"style\": \"$style\", \"keepalive_seconds\": $keepalive, \"clear_on_exit\": $clear}"
+    if [ "$nightb" -lt 0 ] || [ "$nightb" -gt 100 ]; then
+        echo '{"error":"night brightness must be between 0 and 100"}'
+        exit 1
+    fi
+    state="{\"brightness\": $brightness, \"style\": \"$style\", \"keepalive_seconds\": $keepalive, \"clear_on_exit\": $clear, \"away_off\": $away, \"night_dim\": $night, \"night_brightness\": $nightb}"
     if [ -n "${FAKE_PAD_FILE:-}" ]; then
         printf '%s\n' "$state" > "$FAKE_PAD_FILE.tmp"
         mv "$FAKE_PAD_FILE.tmp" "$FAKE_PAD_FILE"
     fi
+    state="${state%\}}, \"app_rules\": $(rules_json)}"
     # FAKE_PAD_YAML=1: a change also replaces <root>/pad.yaml, as the real tool.
     if [ -n "$changing" ] && [ "${FAKE_PAD_YAML:-}" = 1 ] && [ -n "$root" ]; then
         printf 'brightness: %s\n' "$brightness" > "$root/pad.yaml.tmp"
         mv "$root/pad.yaml.tmp" "$root/pad.yaml"
     fi
     echo "$state" ;;
+"sets rules")
+    # --add APP --to FOLDER replaces APP's rule (moving it last), --remove
+    # APP drops it; apps are lowercased and FOLDER must be in the set list,
+    # as the real tool. FAKE_PAD_YAML=1: a change also replaces pad.yaml.
+    [ "${FAKE_NO_RULES:-}" = 1 ] && no_such "command 'rules'."
+    shift 2
+    add= to= drop=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --add) add=$(printf '%s' "$2" | tr 'A-Z' 'a-z'); shift ;;
+        --to) to=$2; shift ;;
+        --remove) drop=$(printf '%s' "$2" | tr 'A-Z' 'a-z'); shift ;;
+        --root) shift ;;
+        esac
+        shift
+    done
+    if [ -n "$add" ] && ! sets_list | grep -q "\"folder\": *\"$to\""; then
+        echo "{\"error\":\"no such set: $to\"}"
+        exit 1
+    fi
+    if [ -n "$add$drop" ]; then
+        file=${FAKE_RULES_FILE:-/dev/null}
+        tmp=$(mktemp)
+        [ -f "$file" ] && awk -v a="$add" -v d="$drop" '$1 != a && $1 != d' "$file" > "$tmp"
+        [ -n "$add" ] && echo "$add $to" >> "$tmp"
+        if [ -n "${FAKE_RULES_FILE:-}" ]; then
+            mv "$tmp" "$FAKE_RULES_FILE"
+        else
+            rm -f "$tmp"
+        fi
+        if [ "${FAKE_PAD_YAML:-}" = 1 ] && [ -n "$root" ]; then
+            printf 'app_rules: %s\n' "$(rules_json)" > "$root/pad.yaml.tmp"
+            mv "$root/pad.yaml.tmp" "$root/pad.yaml"
+        fi
+    fi
+    rules_json
+    echo ;;
+"sets apps")
+    # FAKE_APPS: the open windows' classes, comma separated. Like the real
+    # tool it takes no --root.
+    [ "${FAKE_NO_RULES:-}" = 1 ] && no_such "command 'apps'."
+    for arg in "$@"; do
+        [ "$arg" = --root ] && no_such "option: --root"
+    done
+    out=
+    for app in $(printf '%s' "${FAKE_APPS:-}" | tr ',' ' '); do
+        out="$out${out:+, }\"$app\""
+    done
+    echo "[$out]" ;;
 "render-key "*)
     # Success prints nothing; failure is a message on stderr and exit 1.
     if [ "${FAKE_RENDER_FAIL:-}" = 1 ]; then

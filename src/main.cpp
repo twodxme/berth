@@ -9,6 +9,7 @@
 #include <QUrl>
 
 #include "actionlibrary.h"
+#include "apprules.h"
 #include "cli.h"
 #include "deckmodel.h"
 #include "driver.h"
@@ -74,7 +75,7 @@ int main(int argc, char *argv[]) {
     // One Driver each: replies carry no request id, so a shared one would let
     // the list and the editor misread each other's answers.
     Driver deckDriver(program, setsRoot), setsDriver(program, setsRoot);
-    Driver iconDriver(program, setsRoot), padDriver(program, setsRoot);
+    Driver iconDriver(program, setsRoot), padDriver(program, setsRoot), rulesDriver(program, setsRoot);
     DeckModel deck(&deckDriver);
     deck.setSetsRoot(setsRoot);
     SetList sets(&setsDriver);
@@ -90,6 +91,8 @@ int main(int argc, char *argv[]) {
     // the new style is there, not as soon as it is picked.
     QObject::connect(&padSettings, &PadSettings::styleApplied, &deck, &DeckModel::rerenderPreviews);
     padSettings.refresh();
+    AppRules appRules(&rulesDriver, &sets, setsRoot);
+    appRules.refresh();
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &library, &ActionLibrary::retranslate);
@@ -106,6 +109,7 @@ int main(int argc, char *argv[]) {
     context->setContextProperty("images", &images);
     context->setContextProperty("picker", &picker);
     context->setContextProperty("padSettings", &padSettings);
+    context->setContextProperty("appRules", &appRules);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

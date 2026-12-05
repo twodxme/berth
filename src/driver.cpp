@@ -44,8 +44,27 @@ void Driver::pad(const QJsonObject &changes)
         flags << "--style" << changes.value("style").toString();
     if (changes.contains("clearOnExit"))
         flags << (changes.value("clearOnExit").toBool() ? "--clear-on-exit" : "--no-clear-on-exit");
+    if (changes.contains("awayOff"))
+        flags << (changes.value("awayOff").toBool() ? "--away-off" : "--no-away-off");
+    if (changes.contains("nightDim"))
+        flags << (changes.value("nightDim").toBool() ? "--night-dim" : "--no-night-dim");
+    if (changes.contains("nightBrightness"))
+        flags << "--night-brightness" << QString::number(changes.value("nightBrightness").toInt());
     setsCall("pad", "pad", flags);
 }
+
+void Driver::rules(const QJsonObject &change)
+{
+    QStringList flags;
+    if (change.contains("add"))
+        flags << "--add" << change.value("add").toString() << "--to" << change.value("to").toString();
+    if (change.contains("remove"))
+        flags << "--remove" << change.value("remove").toString();
+    setsCall("rules", "rules", flags);
+}
+
+// Not setsCall: `sets apps` reads Hyprland, not the sets root, and refuses --root.
+void Driver::apps() { run("apps", {"sets", "apps", "--json"}); }
 
 void Driver::writeSet(const QString &folder, const QJsonObject &set)
 {

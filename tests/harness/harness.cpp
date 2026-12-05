@@ -24,6 +24,7 @@
 #include <QTimer>
 
 #include "actionlibrary.h"
+#include "apprules.h"
 #include "deckmodel.h"
 #include "driver.h"
 #include "filepicker.h"
@@ -401,6 +402,9 @@ int main(int argc, char *argv[])
     writeFile(padFile, QString(R"({"brightness": %1, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true})")
                            .arg(scenario == "pad-brightness" ? 100 : 80).toUtf8() + "\n");
     qputenv("FAKE_PAD_FILE", padFile.toUtf8());
+    // The app rules, kept by the fake between calls, and the open windows.
+    qputenv("FAKE_RULES_FILE", (root + "/rules").toUtf8());
+    qputenv("FAKE_APPS", "berth,code,firefox");
     // pill-startup: every CLI answer takes 3 s, so the open set arrives late.
     if (scenario == "pill-startup")
         qputenv("FAKE_SLEEP", "3");
@@ -464,6 +468,9 @@ int main(int argc, char *argv[])
     PadSettings padSettings(&padDriver, setsRoot);
     QObject::connect(&padSettings, &PadSettings::styleApplied, &deck, &DeckModel::rerenderPreviews);
     padSettings.refresh();
+    Driver rulesDriver(program, setsRoot);
+    AppRules appRules(&rulesDriver, &sets, setsRoot);
+    appRules.refresh();
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &library, &ActionLibrary::retranslate);
@@ -480,6 +487,7 @@ int main(int argc, char *argv[])
     context->setContextProperty("images", &images);
     context->setContextProperty("picker", &picker);
     context->setContextProperty("padSettings", &padSettings);
+    context->setContextProperty("appRules", &appRules);
     // The README picture is 1280 x 800 from the start: offscreen, a window
     // that grows after it is shown keeps drawing at its first size.
     if (scenario == "screenshot")
