@@ -30,6 +30,9 @@ FocusScope {
     readonly property string title: {
         if (info.action === "none")
             return qsTr("No action")
+        // Its folder's name follows the title.
+        if (info.action === "folder")
+            return qsTr("Open folder")
         // A built-in service action the library knows ("pad:brighter") by name.
         if (info.action === "other")
             return match.title || qsTr("Other: %1 (kept)").arg(info.other)
@@ -165,15 +168,16 @@ FocusScope {
                 elide: Text.ElideRight
             }
             Text {
+                readonly property bool folder: chip.info.action === "folder"
                 anchors.left: titleText.right
                 anchors.leftMargin: chip.unit
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                visible: chip.info.action === "command" && !chip.match.title
-                text: chip.info.command
+                visible: folder || chip.info.action === "command" && !chip.match.title
+                text: folder ? chip.info.target : chip.info.command
                 color: "#8e8e93"
-                font.pixelSize: 11
-                font.family: "monospace"
+                font.pixelSize: folder ? 13 : 11
+                font.family: folder ? Qt.application.font.family : "monospace"
                 elide: Text.ElideRight
             }
         }

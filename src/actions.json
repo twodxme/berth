@@ -149,6 +149,14 @@
     "category": "Deck",
     "entries": [
       {
+        "title": "Open folder",
+        "icon": "folder",
+        "color": "blue",
+        "kind": "folder",
+        "value": "",
+        "feature": "folders"
+      },
+      {
         "title": "Run a command",
         "icon": "terminal",
         "color": "muted",

@@ -51,7 +51,8 @@ ApplicationWindow {
     readonly property alias setMenu: toolbar.setMenu
 
     // A menu that is open counts too: its keys are its own.
-    readonly property bool dialogOpen: confirm.visible || crop.visible || overlay.visible || rules.visible
+    readonly property bool dialogOpen: confirm.visible || folderConfirm.visible || crop.visible || overlay.visible
+                                       || rules.visible
                                        || setMenu.dialogOpen || setMenu.popupOpen || inPopup(activeFocusItem)
 
     function inPopup(item) {
@@ -113,7 +114,7 @@ ApplicationWindow {
         const size = images.imageSize(path)
         if (!(size.width > 0 && size.height > 0)) {
             // Let the importer say why it cannot read the file; it writes nothing.
-            images["import"](path, Qt.rect(0, 0, 0, 0), deck.folderPath)
+            images["import"](path, Qt.rect(0, 0, 0, 0), deck.setPath)
             problem = images.lastError || qsTr("Cannot read that file as a picture.")
             return
         }
@@ -287,7 +288,7 @@ ApplicationWindow {
         sequence: "Delete"
         context: Qt.ApplicationShortcut
         enabled: win.padKeys && deck.selected >= 0 && !win.padSelected
-        onActivated: deck.clearItem(deck.selected)
+        onActivated: win.clearItem(deck.selected)
     }
     Shortcut {
         // The pad's own settings. Typed into a text field, "p" stays text.
@@ -319,7 +320,7 @@ ApplicationWindow {
         // Some keyboards report "?" with Shift held, some without.
         sequences: ["?", "Shift+?"]
         context: Qt.ApplicationShortcut
-        enabled: !confirm.visible && !crop.visible && !rules.visible && !setMenu.dialogOpen
+        enabled: !confirm.visible && !folderConfirm.visible && !crop.visible && !rules.visible && !setMenu.dialogOpen
         onActivated: overlay.visible ? overlay.close() : overlay.open()
     }
     Shortcut {
@@ -519,6 +520,7 @@ ApplicationWindow {
                 onChangeRequested: actionLibrary.focusSearch()
                 onRulesRequested: rules.open()
                 onFailed: (message) => win.problem = message
+                onClearRequested: (index) => win.clearItem(index)
             }
         }
 
@@ -637,11 +639,44 @@ ApplicationWindow {
         }
     }
 
+    // Clearing a key that opens a folder: the folder's keys go too, or stay.
+    function clearItem(index) {
+        if (deck.features.indexOf("folders") >= 0 && deck.folderOf(index) !== "") {
+            // Worded when asked, for the folder as it is at that moment.
+            folderConfirm.index = index
+            folderConfirm.title = qsTr("Delete the folder too?")
+            folderConfirm.text = qsTr("The key opens the folder “%1”, which holds keys of its own.")
+                                     .arg(deck.folderOf(index))
+            folderConfirm.open()
+            return
+        }
+        deck.clearItem(index)
+    }
+    ConfirmDialog {
+        id: folderConfirm
+        objectName: "folderConfirm"
+        property int index: -1
+        unit: win.unit
+        acceptText: qsTr("Delete folder")
+        discardText: qsTr("Keep folder")
+        destructive: true
+        // The keyboard goes back to the pad, whatever the answer.
+        onSaveChosen: {
+            deck.clearItemWithFolder(index)
+            padView.forceActiveFocus()
+        }
+        onDiscardChosen: {
+            deck.clearItem(index)
+            padView.forceActiveFocus()
+        }
+        onCancelChosen: padView.forceActiveFocus()
+    }
+
     CropDialog {
         id: crop
         unit: win.unit
         onChosen: (path, index, rect) => {
-            const relative = images["import"](path, rect, deck.folderPath)
+            const relative = images["import"](path, rect, deck.setPath)
             if (relative)
                 deck.setImage(index, relative)
             else

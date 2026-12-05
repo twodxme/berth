@@ -5,7 +5,9 @@ import QtQuick.Controls
 // knob on top, each over one of the strip's three small screens, then the
 // 3 x 5 keys. It fills its parent and scales to fit, keeping the pad's
 // proportions. Every key, strip cell, round button and the knob takes a
-// dropped library action (or, on a screen, a dropped picture file).
+// dropped library action (or, on a screen, a dropped picture file). Inside a
+// folder a breadcrumb sits above the pad ("Main › Apps"), with Back, and
+// position 0 is the folder's back key (greyed: the service draws it).
 FocusScope {
     id: pad
 
@@ -22,9 +24,14 @@ FocusScope {
     readonly property int stripStart: deck.gridCount
     readonly property int controlStart: deck.controlBase
 
-    // The open set is not the one on the pad: its own previews, never the
-    // live pictures (which belong to another set).
-    readonly property bool previewsOnly: deck.folder !== "" && deck.folder !== liveFolder
+    // The folders open for editing, outermost first; folders are offered
+    // only on a pad service that has them.
+    readonly property var folderPath: deck.folderPath
+    readonly property bool inFolder: folderPath.length > 0
+    readonly property bool foldersOffered: deck.features.indexOf("folders") >= 0
+    // The open set is not the one on the pad, or a folder is open: its own
+    // previews, never the live pictures (which show another set or page).
+    readonly property bool previewsOnly: deck.folder !== "" && (deck.folder !== liveFolder || inFolder)
     // What the live pictures can be trusted for.
     readonly property bool blank: !live.serviceRunning
     readonly property bool dimmed: live.serviceRunning && (!live.connected || live.asleep)
@@ -39,13 +46,22 @@ FocusScope {
         return drag.hasUrls && drag.urls.length > 0 ? images.localPicturePath(drag.urls[0]) : ""
     }
     function accepts(drag, index) {
-        if (!deck.folder)
+        if (!deck.folder || isBackKey(index))
             return false
         if (isAction(drag))
             return true
         // Only a screen shows a picture.
         return index < controlStart && picturePath(drag) !== ""
     }
+    function isBackKey(index) { return inFolder && index === 0 }
+    // A click with Ctrl held on a folder key opens the folder.
+    function openFolderAt(index) {
+        if (!foldersOffered || deck.folderOf(index) === "")
+            return false
+        deck.openFolder(index)
+        return true
+    }
+
     // Takes a drop on `index`; true when it changed something.
     function take(drop, index) {
         if (!accepts(drop, index))
@@ -85,7 +101,7 @@ FocusScope {
         const s = deck.selected
         // Nothing, or the pad itself: the arrows start at the first key.
         if (s < 0 || s === deck.padIndex) {
-            deck.selected = 0
+            deck.selected = inFolder ? 1 : 0
             return
         }
         const pairs = deck.stripCount
@@ -120,11 +136,15 @@ FocusScope {
     readonly property real knobYFrac: 0.126
     readonly property real knobFrac: 0.298
 
+    // Room over the pad for the breadcrumb, kept wherever folders are
+    // offered so the pad does not jump on opening one.
+    readonly property int crumbSpace: foldersOffered ? unit * 4 : 0
+
     // The body's width: as large as fits, with room for the knob's overhang
     // and the shadow.
     readonly property real bodyWidth: {
         const byWidth = (width - unit * 6) / 1.04
-        const byHeight = (height - unit * 6) / (aspect + 0.08)
+        const byHeight = (height - unit * 6 - crumbSpace) / (aspect + 0.08)
         return Math.max(unit * 16, Math.floor(Math.min(byWidth, byHeight)))
     }
 
@@ -141,7 +161,7 @@ FocusScope {
         height: Math.round(w * pad.aspect)
         x: Math.round((pad.width - width) / 2)
         // A touch above centre, leaving room for the shadow below.
-        y: Math.round((pad.height - height) / 2 + w * 0.01)
+        y: Math.round(pad.crumbSpace + (pad.height - pad.crumbSpace - height) / 2 + w * 0.01)
 
         readonly property real keySize: Math.round(w * pad.keyFrac)
         readonly property real gap: Math.round(w * pad.gapFrac)
@@ -271,6 +291,82 @@ FocusScope {
             height: width
             x: Math.round(drawing.w * pad.knobXFrac - width / 2)
             y: Math.round(drawing.w * pad.knobYFrac - height / 2)
+        }
+    }
+
+    // Where the editing is: Back, then "Main › Apps › …"; a folder further
+    // out goes back up to it.
+    Row {
+        id: breadcrumb
+        objectName: "breadcrumb"
+        visible: pad.inFolder
+        x: Math.max(pad.unit, drawing.x)
+        y: Math.max(0, drawing.y - pad.crumbSpace - pad.unit)
+        width: Math.min(pad.width - x - pad.unit, Math.max(drawing.width, implicitWidth))
+        height: pad.unit * 3
+        spacing: pad.unit
+
+        InspectorButton {
+            id: backButton
+            objectName: "folderBack"
+            unit: pad.unit
+            leftPadding: pad.unit
+            text: "‹ " + qsTr("Back")
+            Accessible.name: qsTr("Back")
+            onClicked: {
+                pad.forceActiveFocus()
+                deck.closeFolder()
+            }
+        }
+
+        Row {
+            id: trail
+            objectName: "breadcrumbTrail"
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: pad.unit / 2
+            // Main, then every folder open; the last is where the editing is.
+            readonly property var names: [qsTr("Main")].concat(pad.folderPath)
+            Repeater {
+                model: trail.names
+                Row {
+                    id: crumb
+                    required property string modelData
+                    required property int index
+                    readonly property bool last: index === trail.names.length - 1
+                    spacing: pad.unit / 2
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: crumb.index > 0
+                        text: "›"
+                        color: "#8e8e93"
+                        font.pixelSize: 13
+                    }
+                    Text {
+                        objectName: "crumb-" + crumb.index
+                        anchors.verticalCenter: parent.verticalCenter
+                        // A long folder name is cut short.
+                        width: Math.min(implicitWidth, pad.unit * 20)
+                        elide: Text.ElideRight
+                        text: crumb.modelData
+                        color: crumb.last ? "#f2f2f5" : crumbMouse.containsMouse ? "#d0d0d6" : "#8e8e93"
+                        font.pixelSize: 13
+                        font.weight: crumb.last ? Font.DemiBold : Font.Medium
+                        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                        MouseArea {
+                            id: crumbMouse
+                            anchors.fill: parent
+                            enabled: !crumb.last
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                pad.forceActiveFocus()
+                                for (let open = pad.folderPath.length; open > crumb.index; --open)
+                                    deck.closeFolder()
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

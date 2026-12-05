@@ -6,7 +6,8 @@ import QtQuick.Shapes
 // One of the fifteen keys: a lit square screen sunk in a translucent glass
 // frame. It shows what the pad shows right now, unless the key has unsaved
 // edits: then its preview with an orange dot, so live and pending never mix.
-// When the open set is not the live one it shows its preview too.
+// When the open set is not the live one it shows its preview too. Inside a
+// folder, position 0 is the folder's back key: greyed, it goes back up.
 Item {
     id: key
 
@@ -16,11 +17,13 @@ Item {
     objectName: "padKey" + position
 
     property var info: deck.item(position)
-    readonly property bool edited: info.edited
+    // The service's back key, not the set's: never selected or edited.
+    readonly property bool back: view.isBackKey(position)
+    readonly property bool edited: info.edited && !back
     readonly property bool selected: deck.selected === position
     readonly property url liveUrl: (live.revision, view.blank ? "" : live.slotUrl(position))
     readonly property bool preview: edited || view.previewsOnly
-    readonly property url source: preview ? info.previewUrl : liveUrl
+    readonly property url source: back ? "" : preview ? info.previewUrl : liveUrl
     readonly property bool empty: String(source) === ""
     readonly property bool hovered: mouse.containsMouse
     readonly property bool dragOver: drop.containsDrag
@@ -33,7 +36,8 @@ Item {
     readonly property real screenSize: width * 0.74
 
     Accessible.role: Accessible.Button
-    Accessible.name: edited ? qsTr("%1, edited").arg(qsTr("Key %1").arg(position + 1))
+    Accessible.name: back ? qsTr("Back")
+                   : edited ? qsTr("%1, edited").arg(qsTr("Key %1").arg(position + 1))
                             : qsTr("Key %1").arg(position + 1)
 
     Connections {
@@ -249,6 +253,30 @@ Item {
                 Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
             }
 
+            // The back key, greyed: the pad draws it, Berth only shows where.
+            Column {
+                objectName: "backKey"
+                anchors.centerIn: parent
+                visible: key.back
+                opacity: 0.45
+                spacing: 0
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "‹"
+                    color: "#c7c7cc"
+                    font.pixelSize: Math.round(screen.width * 0.4)
+                    font.weight: Font.Light
+                }
+                // The word only where it fits whole; the arrow says it anyway.
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: implicitWidth <= screen.width - 4
+                    text: qsTr("Back")
+                    color: "#c7c7cc"
+                    font.pixelSize: screen.width >= 64 ? 13 : 11
+                }
+            }
+
             // An empty key invites a drop.
             Text {
                 anchors.centerIn: parent
@@ -256,7 +284,7 @@ Item {
                 color: "#8e8e93"
                 font.pixelSize: Math.round(parent.width * 0.45)
                 font.weight: Font.Light
-                opacity: key.empty && (key.hovered || key.dragOver) ? 0.6 : 0
+                opacity: key.empty && !key.back && (key.hovered || key.dragOver) ? 0.6 : 0
                 Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
             }
         }
@@ -351,18 +379,29 @@ Item {
         hoverEnabled: true
         // Focus moves first, so a field being edited in the inspector is
         // applied to the item it belongs to before the selection changes.
-        onClicked: {
+        // The back key goes back up; Ctrl+click opens a folder key's folder.
+        onClicked: (mouse) => {
             key.view.forceActiveFocus()
+            if (key.back) {
+                deck.closeFolder()
+                return
+            }
+            if ((mouse.modifiers & Qt.ControlModifier) && key.view.openFolderAt(key.position))
+                return
             deck.selected = key.position
         }
         onDoubleClicked: {
+            if (key.back)
+                return
             key.view.forceActiveFocus()
             deck.selected = key.position
             key.view.activated(key.position)
         }
-        ToolTip.visible: key.empty && containsMouse
+        readonly property bool opensFolder: key.view.foldersOffered && key.info.action === "folder"
+        ToolTip.visible: (key.empty || key.back || opensFolder) && containsMouse
         ToolTip.delay: 500
-        ToolTip.text: qsTr("Drop an action or picture")
+        ToolTip.text: key.back ? qsTr("Back") : opensFolder ? qsTr("Ctrl+click opens the folder")
+                                                            : qsTr("Drop an action or picture")
     }
 
     DropArea {

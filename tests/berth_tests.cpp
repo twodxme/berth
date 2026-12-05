@@ -967,10 +967,10 @@ private slots:
     {
         Driver driver(fake());
         DeckModel model(&driver);
-        QCOMPARE(model.folderPath(), QString());
+        QCOMPARE(model.setPath(), QString());
         model.setSetsRoot("/tmp/root");
         loadDeck(model);
-        QCOMPARE(model.folderPath(), QString("/tmp/root/sets/deck"));
+        QCOMPARE(model.setPath(), QString("/tmp/root/sets/deck"));
         QCOMPARE(model.gridColumns(), 3);
         QCOMPARE(model.gridCount(), 15);
         QCOMPARE(model.stripCount(), 3);
@@ -1852,6 +1852,71 @@ private:
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(contents);
+    }
+
+    // A set with folders: main (key 3 opens Tools, key 5 opens Shared, key 6
+    // and key 7 are labelled Apps, key 8 is blank but for a command, key 9 is
+    // labelled main, strip 15 labelled Shot), then Tools (its own position
+    // 0, key 1, key 2 opening Deep, key 4 opening Shared), Deep, Shared and
+    // Orphan (reached from nowhere).
+    static QJsonObject folderSet()
+    {
+        auto key = [](int position, const QString &label, const QString &action = {}) {
+            QJsonObject k{{"position", position}, {"label", label}, {"icon", "dot"}};
+            if (!action.isEmpty())
+                k.insert("action", action);
+            return k;
+        };
+        return QJsonObject{
+            {"settings", QJsonObject{{"name", "Folders"}}},
+            {"controls", QJsonArray{QJsonObject{{"name", "knob_press"}, {"command", "pamixer -t"}}}},
+            {"pages",
+             QJsonArray{
+                 QJsonObject{{"name", "main"},
+                             {"keys", QJsonArray{key(0, "Home"), key(3, "Tools", "folder:Tools"),
+                                                 key(5, "Shared", "folder:Shared"), key(6, "Apps"), key(7, "Apps"),
+                                                 QJsonObject{{"position", 8}, {"command", "true"}}, key(9, "main"),
+                                                 key(15, "Shot")}}},
+                 QJsonObject{{"name", "Tools"},
+                             {"extra", true},
+                             {"keys", QJsonArray{key(0, "Ignored"), key(1, "Saw"), key(2, "Deep", "folder:Deep"),
+                                                 key(4, "Shared", "folder:Shared")}}},
+                 QJsonObject{{"name", "Deep"}, {"keys", QJsonArray{key(1, "Bottom")}}},
+                 QJsonObject{{"name", "Shared"}, {"keys", QJsonArray{key(1, "Both")}}},
+                 QJsonObject{{"name", "Orphan"}, {"keys", QJsonArray{key(1, "Lost")}}}}}};
+    }
+    // Loads folderSet() as "folders" on a service with `features`.
+    static void loadFolders(QTemporaryDir &dir, FakeEnv &env, Driver *&driver, DeckModel *&model,
+                            const QByteArray &features = "folders,pad-actions")
+    {
+        env.set("FAKE_FEATURES", features);
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        QDir().mkpath(dir.filePath("show"));
+        write(dir.filePath("show/folders.json"), QJsonDocument(folderSet()).toJson());
+        driver = new Driver(fake());
+        model = new DeckModel(driver, driver);
+        model->checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(!model->features().isEmpty(), 5000);
+        model->load("folders");
+        QTRY_VERIFY_WITH_TIMEOUT(model->folder() == "folders", 5000);
+    }
+    static QStringList pageNames(const QJsonObject &set)
+    {
+        QStringList names;
+        for (const QJsonValue &page : set.value("pages").toArray())
+            names << page.toObject().value("name").toString();
+        return names;
+    }
+    static QJsonObject savedSet(DeckModel &model, QTemporaryDir &dir)
+    {
+        QSignalSpy saved(&model, &DeckModel::saved);
+        model.save();
+        [&] { QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 5000); }();
+        QFile out(dir.filePath("out.json"));
+        if (!out.open(QIODevice::ReadOnly))
+            return {};
+        return QJsonDocument::fromJson(out.readAll()).object();
     }
 
 private slots:
@@ -3418,6 +3483,234 @@ private slots:
             expected.insert("pages", pages);
         }
         QCOMPARE(QJsonDocument::fromJson(out.readAll()).object(), expected);
+    }
+
+    // --- Folders ---
+    void deckMakeFolderNamesAndLinks()
+    {
+        // The new page is named from the key's label, unique among every
+        // page name (main's too), and the key opens it: one undo step.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QCOMPARE(model->makeFolder(6), QString("Apps"));
+        QCOMPARE(model->item(6).value("action").toString(), QString("folder"));
+        QCOMPARE(model->item(6).value("target").toString(), QString("Apps"));
+        QCOMPARE(model->item(6).value("label").toString(), QString("Apps"));
+        QCOMPARE(model->makeFolder(7), QString("Apps 2"));
+        // A blank key gets "Folder", and a folder face to press.
+        QCOMPARE(model->makeFolder(8), QString("Folder"));
+        QCOMPARE(model->item(8).value("label").toString(), QString("Folder"));
+        QCOMPARE(model->item(8).value("icon").toString(), QString("folder"));
+        QCOMPARE(model->item(8).value("command").toString(), QString());
+        QCOMPARE(model->makeFolder(9), QString("main 2"));
+        // A key that opens a folder already keeps it.
+        QCOMPARE(model->makeFolder(3), QString("Tools"));
+        // No folder in place of the back key, or on a strip or control.
+        QCOMPARE(model->makeFolder(15), QString());
+        QCOMPARE(model->makeFolder(102), QString());
+        // Every edit counted: four keys and four new pages.
+        QCOMPARE(model->unsavedCount(), 8);
+        const QJsonObject set = savedSet(*model, dir);
+        QCOMPARE(pageNames(set), (QStringList{"main", "Tools", "Deep", "Shared", "Orphan", "Apps", "Apps 2",
+                                              "Folder", "main 2"}));
+        QCOMPARE(set.value("pages").toArray()[5].toObject(), (QJsonObject{{"name", "Apps"}, {"keys", QJsonArray()}}));
+        bool linked = false;
+        for (const QJsonValue &k : set.value("pages").toArray()[0].toObject().value("keys").toArray())
+            if (k.toObject().value("position").toInt() == 7)
+                linked = k.toObject().value("action").toString() == "folder:Apps 2";
+        QVERIFY(linked);
+    }
+
+    void deckMakeFolderUndoesPageAndLinkTogether()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        model->makeFolder(6);
+        QCOMPARE(model->unsavedCount(), 2);
+        model->undo();
+        QVERIFY(!model->canUndo());
+        QVERIFY(!model->dirty());
+        QCOMPARE(model->item(6).value("action").toString(), QString("none"));
+        QCOMPARE(model->unsavedCount(), 0);
+        model->redo();
+        QCOMPARE(model->item(6).value("target").toString(), QString("Apps"));
+        model->openFolder(6);
+        QCOMPARE(model->folderPath(), QStringList{"Apps"});
+        // Inside the new folder: nothing of it edited but what is new.
+        QVERIFY(!model->isEdited(1));
+        QVERIFY(!model->isEdited(15));
+        QVERIFY(!model->isEdited(102));
+        QCOMPARE(model->item(102).value("command").toString(), QString("pamixer -t"));
+        // Undone from inside it: the folder is gone, so the pad is back on main.
+        model->undo();
+        QCOMPARE(model->folderPath(), QStringList());
+        QCOMPARE(pageNames(savedSet(*model, dir)), (QStringList{"main", "Tools", "Deep", "Shared", "Orphan"}));
+    }
+
+    void deckFolderEditsSaveToThatPageOnly()
+    {
+        // Inside a folder every edit lands on its page; main and the other
+        // pages, and the folder's own unknown fields, are written as read.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        model->setSelected(3);
+        model->openFolder(3);
+        QCOMPARE(model->folderPath(), QStringList{"Tools"});
+        QCOMPARE(model->selected(), -1);
+        QCOMPARE(model->item(1).value("label").toString(), QString("Saw"));
+        // Strip screens the folder has no entry for show main's, edited there.
+        QCOMPARE(model->item(15).value("label").toString(), QString("Shot"));
+        model->setFace(4, "star", "Star", "red");
+        model->setFace(1, "lock", "Saw", "");
+        QVERIFY(model->isEdited(4));
+        QVERIFY(!model->isEdited(5));
+        QCOMPARE(model->unsavedCount(), 2);
+        // A nested folder, then back up one level at a time.
+        model->openFolder(2);
+        QCOMPARE(model->folderPath(), (QStringList{"Tools", "Deep"}));
+        QCOMPARE(model->item(1).value("label").toString(), QString("Bottom"));
+        model->closeFolder();
+        QCOMPARE(model->folderPath(), QStringList{"Tools"});
+        QCOMPARE(model->selected(), 2);
+        QCOMPARE(model->item(4).value("label").toString(), QString("Star"));
+
+        QJsonObject expected = folderSet();
+        {
+            QJsonArray pages = expected.value("pages").toArray();
+            QJsonObject tools = pages[1].toObject();
+            QJsonArray keys = tools.value("keys").toArray();
+            keys[1] = QJsonObject{{"position", 1}, {"label", "Saw"}, {"icon", "lock"}};
+            keys[3] = QJsonObject{{"position", 4}, {"label", "Star"}, {"icon", "star"}, {"color", "red"},
+                                  {"action", "folder:Shared"}};
+            tools.insert("keys", keys);
+            pages[1] = tools;
+            expected.insert("pages", pages);
+        }
+        QCOMPARE(savedSet(*model, dir), expected);
+        model->closeFolder();
+        QCOMPARE(model->folderPath(), QStringList());
+        QCOMPARE(model->selected(), 3);
+        QCOMPARE(model->item(4).value("kind").toString(), QString("empty"));
+    }
+
+    void deckFolderBackKeyIsNotEditable()
+    {
+        // Inside a folder position 0 is the service's back key: never
+        // selected, never edited.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        model->openFolder(3);
+        model->setSelected(1);
+        model->setSelected(0);
+        QCOMPARE(model->selected(), 1);
+        model->setFace(0, "star", "Star", "");
+        model->clearItem(0);
+        model->applyAction(0, QVariantMap{{"title", "Lock"}, {"icon", "lock"}, {"kind", "command"}, {"value", "x"}});
+        QVERIFY(!model->canUndo());
+        QVERIFY(!model->isEdited(0));
+        model->closeFolder();
+        model->setSelected(0);
+        QCOMPARE(model->selected(), 0);
+    }
+
+    void deckDeletingAFolderKey()
+    {
+        // With its folder: the page goes, and the folders only it reaches
+        // (Deep), never one another key still opens (Shared) or one nothing
+        // reached before (Orphan). Without: the page stays. One undo step.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QCOMPARE(model->folderOf(3), QString("Tools"));
+        QCOMPARE(model->folderOf(6), QString());
+        model->clearItemWithFolder(3);
+        QCOMPARE(model->item(3).value("kind").toString(), QString("empty"));
+        QCOMPARE(pageNames(savedSet(*model, dir)), (QStringList{"main", "Shared", "Orphan"}));
+        model->undo();
+        QCOMPARE(model->folderOf(3), QString("Tools"));
+        QCOMPARE(pageNames(savedSet(*model, dir)), (QStringList{"main", "Tools", "Deep", "Shared", "Orphan"}));
+        model->clearItem(3);
+        QCOMPARE(pageNames(savedSet(*model, dir)), (QStringList{"main", "Tools", "Deep", "Shared", "Orphan"}));
+        model->undo();
+        // Shared is opened from Tools too: deleting key 5 with it keeps it.
+        model->clearItemWithFolder(5);
+        QCOMPARE(pageNames(savedSet(*model, dir)), (QStringList{"main", "Tools", "Deep", "Shared", "Orphan"}));
+        // A key with no folder behind it just empties.
+        model->clearItemWithFolder(6);
+        QCOMPARE(model->item(6).value("kind").toString(), QString("empty"));
+    }
+
+    void deckFoldersNeedTheFeature()
+    {
+        // A service without "folders": no new folder, no entering one, no
+        // library entry; an existing folder key still says what it does.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model, "pad-actions");
+        QScopedPointer<Driver> owner(driver);
+        SetList list(driver);
+        ActionLibrary lib(&list);
+        wireFeatures(*model, lib);
+        QCOMPARE(model->makeFolder(6), QString());
+        QVERIFY(!model->canUndo());
+        model->openFolder(3);
+        QCOMPARE(model->folderPath(), QStringList());
+        QCOMPARE(model->item(3).value("action").toString(), QString("folder"));
+        lib.setQuery("Open folder");
+        QCOMPARE(lib.rowCount(), 0);
+        lib.setFeatures({"folders"});
+        QCOMPARE(lib.rowCount(), 1);
+        const QVariantMap entry = lib.entry(0);
+        QCOMPARE(entry.value("kind").toString(), QString("folder"));
+    }
+
+    void deckLibraryOpenFolderMakesAFolder()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        SetList list(driver);
+        ActionLibrary lib(&list);
+        wireFeatures(*model, lib);
+        lib.setQuery("Open folder");
+        QCOMPARE(lib.rowCount(), 1);
+        // A labelled key keeps its face; a blank one gets the entry's.
+        model->applyAction(6, lib.entry(0));
+        QCOMPARE(model->item(6).value("target").toString(), QString("Apps"));
+        QCOMPARE(model->item(6).value("icon").toString(), QString("dot"));
+        model->applyAction(12, lib.entry(0));
+        QCOMPARE(model->item(12).value("target").toString(), QString("Folder"));
+        QCOMPARE(model->item(12).value("icon").toString(), QString("folder"));
+        QCOMPARE(model->item(12).value("color").toString(), lib.entry(0).value("color").toString());
+        model->undo();
+        QCOMPARE(model->item(12).value("kind").toString(), QString("empty"));
+        // Not on a control.
+        model->applyAction(100, lib.entry(0));
+        QCOMPARE(model->item(100).value("action").toString(), QString("none"));
     }
 };
 

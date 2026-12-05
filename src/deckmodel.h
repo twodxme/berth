@@ -15,9 +15,14 @@ class AppCatalog;
 class Driver;
 
 // The set being edited. Indices: 0-17 are screens (the key at that position of
-// the first page), 100+i is the control PadLayout::Controls[i]. A missing key
-// or control is "empty". Only the first page is edited; every other page and
-// every field this class does not model round-trips untouched on save.
+// the page being edited), 100+i is the control PadLayout::Controls[i]. A
+// missing key or control is "empty". The first page is the main one; every
+// later page is a folder, opened by a key whose action is "folder:<name>".
+// Editing happens on the current page (main until a folder is opened);
+// every other page and every field this class does not model round-trips
+// untouched on save. Inside a folder, position 0 is the back key the service
+// draws: never selected or edited here; a strip screen the folder has no
+// entry for shows (and edits) the main page's, as the pad shows it.
 class DeckModel : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString folder READ folder NOTIFY changed)
@@ -29,7 +34,9 @@ class DeckModel : public QObject {
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
     // Where the open set lives on disk, for importing pictures into it.
-    Q_PROPERTY(QString folderPath READ folderPath NOTIFY changed)
+    Q_PROPERTY(QString setPath READ setPath NOTIFY changed)
+    // The folders open for editing, outermost first: empty on the main page.
+    Q_PROPERTY(QStringList folderPath READ folderPath NOTIFY changed)
     // The pad's shape, from PadLayout, so the QML never repeats it.
     Q_PROPERTY(int gridColumns READ gridColumns CONSTANT)
     Q_PROPERTY(int gridCount READ gridCount CONSTANT)
@@ -85,7 +92,8 @@ public:
     void setSelected(int index);
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
-    QString folderPath() const;
+    QString setPath() const;
+    QStringList folderPath() const { return m_path; }
     int gridColumns() const;
     int gridCount() const;
     int stripCount() const;
@@ -134,6 +142,22 @@ public:
     Q_INVOKABLE void clearItem(int index);
     // The index selecting `index` stores: see PadLayout::pairOf.
     Q_INVOKABLE int pairOf(int index) const;
+    // Folders (only on a service listing "folders"). The folder page key
+    // `keyIndex` opens, when that page exists, else "".
+    Q_INVOKABLE QString folderOf(int keyIndex) const;
+    // Edit the folder key `keyIndex` opens; closeFolder goes back up one
+    // level and selects the key that opened it. Not an edit.
+    Q_INVOKABLE void openFolder(int keyIndex);
+    Q_INVOKABLE void closeFolder();
+    // One undo step: a new, empty folder page named from the key's label
+    // ("Folder" without one), made unique among all page names ("Apps 2"),
+    // and the key opens it. A blank key gets a folder face. A key already
+    // opening a folder keeps it. Returns the folder's name, or "" when
+    // refused (not a key, the back key, or no "folders" service).
+    Q_INVOKABLE QString makeFolder(int keyIndex);
+    // One undo step: empty the key and delete its folder page, with every
+    // folder only it led to. A key opening no folder just empties.
+    Q_INVOKABLE void clearItemWithFolder(int keyIndex);
     // Draw again every screen that has a preview (the pad's key style
     // changed). Not an edit: nothing becomes unsaved.
     void rerenderPreviews();
@@ -156,6 +180,20 @@ signals:
     void commitRequested();
 
 private:
+    // The page being edited in `set` (by the open folder's name): 0 for
+    // main, -1 when that folder is missing from `set`.
+    int pageIn(const QJsonObject &set) const;
+    // The item at `index` on the page being edited in `set`.
+    QJsonObject current(const QJsonObject &set, int index) const;
+    // Inside a folder, position 0 is the service's back key.
+    bool isBackKey(int index) const { return !m_path.isEmpty() && index == 0; }
+    // Drop open folders `m_set` no longer has; true when any went.
+    bool trimPath();
+    // The page changed (or the set did): every screen is new.
+    void refreshAll();
+    QString makeFolderWith(int keyIndex, const QString &icon, const QString &color);
+    // `next` becomes the set, as one undo step.
+    void commit(const QJsonObject &next);
     void edit(int index, const std::function<void(QJsonObject &)> &change);
     // Several items, one undo step.
     void editMany(const QList<int> &indices, const std::function<void(int, QJsonObject &)> &change);
@@ -178,6 +216,8 @@ private:
     bool m_serviceAsked = false;
     QString m_folder, m_setsRoot;
     QJsonObject m_set, m_saved;
+    // The open folders' page names, outermost first.
+    QStringList m_path;
     QList<QJsonObject> m_undo, m_redo;
     int m_selected = -1;
 

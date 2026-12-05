@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSet>
 #include <QSaveFile>
 #include <QJsonArray>
 #include <QJsonValue>
@@ -24,11 +25,78 @@ constexpr int PreviewDebounceMs = 250;
 constexpr int MaxRenders = 4;
 constexpr qint64 MaxKeptImageBytes = 4 * 1024 * 1024;
 const QString SetPrefix = QStringLiteral("set:");
+const QString FolderPrefix = QStringLiteral("folder:");
+// What a key shows, then everything it shows and does (emptied by a clear).
+const char *const FaceFields[] = {"image", "icon", "icon_image", "live", "label", "color"};
+const char *const Contents[] = {"image", "icon", "icon_image", "live", "label", "color", "command", "action"};
 // The live screens the service draws (a set entry's `live`).
 const QStringList LiveKinds{"volume", "media", "clock", "system"};
 
 bool isScreen(int index) { return index >= 0 && index < ScreenCount; }
 bool isControl(int index) { return index >= ControlBase && index < ControlBase + ControlCount; }
+bool isKey(int index) { return index >= 0 && index < PadLayout::GridCount; }
+bool isStrip(int index) { return index >= PadLayout::GridCount && index < ScreenCount; }
+
+QJsonArray keysOf(const QJsonObject &set, int page)
+{
+    return set.value("pages").toArray().at(page).toObject().value("keys").toArray();
+}
+
+bool hasKeyAt(const QJsonArray &keys, int position)
+{
+    return std::any_of(keys.begin(), keys.end(),
+                       [position](const QJsonValue &k) { return k.toObject().value("position") == position; });
+}
+
+// The folder page named `name` (the first, as the service finds it), or -1.
+// The main page is never one.
+int folderPage(const QJsonObject &set, const QString &name)
+{
+    const QJsonArray pages = set.value("pages").toArray();
+    for (int i = 1; i < pages.size(); ++i)
+        if (pages[i].toObject().value("name").toString() == name)
+            return i;
+    return -1;
+}
+
+// The folder a key's action opens ("folder:<name>"), or "".
+QString folderTarget(const QJsonObject &key)
+{
+    const QString action = key.value("action").toString();
+    return action.startsWith(FolderPrefix) ? action.mid(FolderPrefix.size()).trimmed() : QString();
+}
+
+// The pages a press can reach from the main page through folder keys (a
+// folder's position 0 is its back key, so a key there does not count).
+QSet<int> reachablePages(const QJsonObject &set)
+{
+    QSet<int> seen{0};
+    QList<int> queue{0};
+    while (!queue.isEmpty()) {
+        const int page = queue.takeFirst();
+        for (const QJsonValue &value : keysOf(set, page)) {
+            const QJsonObject key = value.toObject();
+            if (page != 0 && key.value("position").toInt() == 0)
+                continue;
+            const int target = folderPage(set, folderTarget(key));
+            if (target > 0 && !seen.contains(target)) {
+                seen.insert(target);
+                queue.append(target);
+            }
+        }
+    }
+    return seen;
+}
+
+// The page screen `index` lives on when page `page` is shown: a strip screen
+// the folder has no entry for is the main page's, as the pad shows it. -1
+// (a folder missing from the set) has no keys of its own.
+int screenPage(const QJsonObject &set, int index, int page)
+{
+    if (isStrip(index) && page != 0 && (page < 0 || !hasKeyAt(keysOf(set, page), index)))
+        return 0;
+    return page;
+}
 
 // Where an index lives: a control matched by name, or a key matched by position.
 struct Slot {
@@ -44,22 +112,32 @@ Slot slotFor(int index)
     return {false, "position", index};
 }
 
-// The key/control JSON for an index, or an empty object when there is none.
-QJsonObject itemAt(const QJsonObject &set, int index)
+// The key/control JSON for an index on page `page` (see screenPage), or an
+// empty object when there is none.
+QJsonObject itemAt(const QJsonObject &set, int index, int page = 0)
 {
     const Slot slot = slotFor(index);
-    const QJsonArray list = slot.control ? set.value("controls").toArray()
-                                         : set.value("pages").toArray().at(0).toObject().value("keys").toArray();
+    if (!slot.control) {
+        page = screenPage(set, index, page);
+        if (page < 0)
+            return {};
+    }
+    const QJsonArray list = slot.control ? set.value("controls").toArray() : keysOf(set, page);
     for (const QJsonValue &value : list)
         if (value.toObject().value(slot.matchKey) == slot.matchValue)
             return value.toObject();
     return {};
 }
 
-QJsonObject withItem(QJsonObject set, int index, const QJsonObject &item)
+QJsonObject withItem(QJsonObject set, int index, const QJsonObject &item, int page = 0)
 {
     const Slot slot = slotFor(index);
-    QJsonObject page;
+    if (!slot.control) {
+        page = screenPage(set, index, page);
+        if (page < 0)
+            return set;
+    }
+    QJsonObject pageObject;
     QJsonArray pages;
     QJsonArray list;
     if (slot.control) {
@@ -68,8 +146,8 @@ QJsonObject withItem(QJsonObject set, int index, const QJsonObject &item)
         pages = set.value("pages").toArray();
         if (pages.isEmpty())
             pages.append(QJsonObject{{"name", "main"}, {"keys", QJsonArray()}});
-        page = pages.at(0).toObject();
-        list = page.value("keys").toArray();
+        pageObject = pages.at(page).toObject();
+        list = pageObject.value("keys").toArray();
     }
 
     // Only the identity left means the item is empty: drop it.
@@ -91,8 +169,8 @@ QJsonObject withItem(QJsonObject set, int index, const QJsonObject &item)
     if (slot.control) {
         set.insert("controls", list);
     } else {
-        page.insert("keys", list);
-        pages[0] = page;
+        pageObject.insert("keys", list);
+        pages[page] = pageObject;
         set.insert("pages", pages);
     }
     return set;
@@ -246,7 +324,7 @@ void DeckModel::setSetsRoot(const QString &root)
     emit changed();
 }
 
-QString DeckModel::folderPath() const
+QString DeckModel::setPath() const
 {
     if (m_folder.isEmpty())
         return {};
@@ -280,17 +358,178 @@ int DeckModel::pairOf(int index) const { return PadLayout::pairOf(index); }
 int DeckModel::unsavedCount() const
 {
     int count = 0;
-    for (int index = 0; index < ScreenCount; ++index)
-        count += itemAt(m_set, index) != itemAt(m_saved, index);
     for (int index = ControlBase; index < ControlBase + ControlCount; ++index)
         count += itemAt(m_set, index) != itemAt(m_saved, index);
+    // Every page by name (the main page by place): each screen that differs,
+    // and each folder made or deleted.
+    const QJsonArray pages = m_set.value("pages").toArray(), savedPages = m_saved.value("pages").toArray();
+    auto savedPage = [&](int page) {
+        return page == 0 ? (savedPages.isEmpty() ? -1 : 0)
+                         : folderPage(m_saved, pages[page].toObject().value("name").toString());
+    };
+    for (int page = 0; page < pages.size(); ++page) {
+        const int saved = savedPage(page);
+        if (saved < 0) {
+            ++count;
+            continue;
+        }
+        const QJsonArray keys = keysOf(m_set, page), savedKeys = keysOf(m_saved, saved);
+        for (int index = 0; index < ScreenCount; ++index) {
+            auto at = [index](const QJsonArray &list) {
+                for (const QJsonValue &k : list)
+                    if (k.toObject().value("position") == index)
+                        return k.toObject();
+                return QJsonObject();
+            };
+            count += at(keys) != at(savedKeys);
+        }
+    }
+    for (int page = 1; page < savedPages.size(); ++page)
+        count += folderPage(m_set, savedPages[page].toObject().value("name").toString()) < 0;
     return count;
+}
+
+int DeckModel::pageIn(const QJsonObject &set) const
+{
+    return m_path.isEmpty() ? 0 : folderPage(set, m_path.last());
+}
+
+QJsonObject DeckModel::current(const QJsonObject &set, int index) const
+{
+    return itemAt(set, index, pageIn(set));
+}
+
+bool DeckModel::trimPath()
+{
+    for (int i = 0; i < m_path.size(); ++i)
+        if (folderPage(m_set, m_path[i]) < 0) {
+            m_path = m_path.mid(0, i);
+            return true;
+        }
+    return false;
+}
+
+void DeckModel::refreshAll()
+{
+    // The old page's renders and timers must not leak into the new one.
+    for (QTimer *timer : std::as_const(m_timers))
+        timer->stop();
+    m_pendingRenders.clear();
+    m_latestPath.clear();
+    m_renderQueue.clear();
+    m_previewUrl.clear();
+    if (isBackKey(m_selected))
+        m_selected = -1;
+    for (int index = 0; index < ScreenCount; ++index) {
+        schedulePreview(index);
+        emit itemChanged(index);
+    }
+    for (int index = ControlBase; index < ControlBase + ControlCount; ++index)
+        emit itemChanged(index);
+    emit changed();
+}
+
+QString DeckModel::folderOf(int keyIndex) const
+{
+    if (!isKey(keyIndex) || isBackKey(keyIndex))
+        return {};
+    const QString name = folderTarget(current(m_set, keyIndex));
+    return folderPage(m_set, name) > 0 ? name : QString();
+}
+
+void DeckModel::openFolder(int keyIndex)
+{
+    const QString name = folderOf(keyIndex);
+    // A folder already open further out would loop.
+    if (!hasFeature("folders") || name.isEmpty() || m_path.contains(name))
+        return;
+    m_path.append(name);
+    m_selected = -1;
+    refreshAll();
+}
+
+void DeckModel::closeFolder()
+{
+    if (m_path.isEmpty())
+        return;
+    const QString closed = m_path.takeLast();
+    m_selected = -1;
+    for (int index = isBackKey(0) ? 1 : 0; index < PadLayout::GridCount; ++index)
+        if (folderTarget(current(m_set, index)) == closed) {
+            m_selected = index;
+            break;
+        }
+    refreshAll();
+}
+
+QString DeckModel::makeFolder(int keyIndex)
+{
+    return makeFolderWith(keyIndex, QStringLiteral("folder"), QString());
+}
+
+QString DeckModel::makeFolderWith(int keyIndex, const QString &icon, const QString &color)
+{
+    if (!hasFeature("folders") || !isKey(keyIndex) || isBackKey(keyIndex))
+        return {};
+    if (const QString open = folderOf(keyIndex); !open.isEmpty())
+        return open;
+    QJsonObject key = current(m_set, keyIndex);
+    if (key.isEmpty())
+        key = baseItem(keyIndex);
+    const QString label = key.value("label").toString().simplified();
+    const QString base = label.isEmpty() ? tr("Folder") : label;
+    // Unique among every page name, ignoring case, so no two read alike.
+    QStringList taken;
+    for (const QJsonValue &page : m_set.value("pages").toArray())
+        taken << page.toObject().value("name").toString().toLower();
+    QString name = base;
+    for (int n = 2; taken.contains(name.toLower()); ++n)
+        name = QStringLiteral("%1 %2").arg(base).arg(n);
+
+    putAction(key, "action", FolderPrefix + name);
+    // A blank key gets a face to press.
+    if (std::none_of(std::cbegin(FaceFields), std::cend(FaceFields),
+                     [&key](const char *field) { return key.contains(QLatin1String(field)); })) {
+        put(key, "icon", icon);
+        put(key, "label", name);
+        put(key, "color", color);
+    }
+    QJsonObject next = withItem(m_set, keyIndex, key, pageIn(m_set));
+    QJsonArray pages = next.value("pages").toArray();
+    pages.append(QJsonObject{{"name", name}, {"keys", QJsonArray()}});
+    next.insert("pages", pages);
+    commit(next);
+    return name;
+}
+
+void DeckModel::clearItemWithFolder(int keyIndex)
+{
+    if (folderOf(keyIndex).isEmpty()) {
+        clearItem(keyIndex);
+        return;
+    }
+    QJsonObject key = current(m_set, keyIndex);
+    for (const char *field : Contents)
+        key.remove(QLatin1String(field));
+    QJsonObject next = withItem(m_set, keyIndex, key, pageIn(m_set));
+    // The folders only this key led to: reached before, not after. One
+    // another key still opens stays, as does one nothing reached.
+    const QSet<int> before = reachablePages(m_set), after = reachablePages(next);
+    QJsonArray pages = next.value("pages").toArray();
+    for (int page = pages.size() - 1; page > 0; --page)
+        if (before.contains(page) && !after.contains(page))
+            pages.removeAt(page);
+    next.insert("pages", pages);
+    commit(next);
 }
 
 void DeckModel::setSelected(int index)
 {
     if (index != -1 && index != PadLayout::PadIndex && !isScreen(index) && !isControl(index))
         index = -1;
+    // The back key is the service's, not the set's.
+    if (isBackKey(index))
+        return;
     index = PadLayout::pairOf(index);
     if (index == m_selected)
         return;
@@ -307,7 +546,7 @@ QVariantMap DeckModel::item(int index) const
     if (!isScreen(index) && !isControl(index))
         return result;
 
-    const QJsonObject json = itemAt(m_set, index);
+    const QJsonObject json = current(m_set, index);
     const QString image = json.value("image").toString(), icon = json.value("icon").toString(),
                   label = json.value("label").toString(), color = json.value("color").toString(),
                   command = json.value("command").toString(), action = json.value("action").toString(),
@@ -322,14 +561,17 @@ QVariantMap DeckModel::item(int index) const
     result["icon"] = icon;
     result["iconImage"] = iconImage;
     result["live"] = live;
-    if (!iconImage.isEmpty() && !folderPath().isEmpty())
-        result["iconImageUrl"] = QUrl::fromLocalFile(QDir(folderPath()).filePath(iconImage)).toString();
+    if (!iconImage.isEmpty() && !setPath().isEmpty())
+        result["iconImageUrl"] = QUrl::fromLocalFile(QDir(setPath()).filePath(iconImage)).toString();
     result["label"] = label;
     result["color"] = color;
     result["command"] = command;
     if (action.startsWith(SetPrefix)) {
         result["action"] = "set";
         result["target"] = action.mid(SetPrefix.size());
+    } else if (action.startsWith(FolderPrefix)) {
+        result["action"] = "folder";
+        result["target"] = folderTarget(json);
     } else if (!action.isEmpty()) {
         // An action Berth does not edit ("sleep", "page:..."): shown, kept.
         result["action"] = "other";
@@ -347,7 +589,7 @@ bool DeckModel::isEdited(int index) const
 {
     if (!isScreen(index) && !isControl(index))
         return false;
-    return itemAt(m_set, index) != itemAt(m_saved, index);
+    return current(m_set, index) != current(m_saved, index);
 }
 
 void DeckModel::edit(int index, const std::function<void(QJsonObject &)> &change)
@@ -357,14 +599,22 @@ void DeckModel::edit(int index, const std::function<void(QJsonObject &)> &change
 
 void DeckModel::editMany(const QList<int> &indices, const std::function<void(int, QJsonObject &)> &change)
 {
+    if (std::any_of(indices.cbegin(), indices.cend(), [this](int index) { return isBackKey(index); }))
+        return;
     QJsonObject next = m_set;
+    const int page = pageIn(m_set);
     for (int index : indices) {
-        QJsonObject json = itemAt(next, index);
+        QJsonObject json = itemAt(next, index, page);
         if (json.isEmpty())
             json = baseItem(index);
         change(index, json);
-        next = withItem(next, index, json);
+        next = withItem(next, index, json, page);
     }
+    commit(next);
+}
+
+void DeckModel::commit(const QJsonObject &next)
+{
     if (next == m_set)
         return;
     m_undo.append(m_set);
@@ -380,7 +630,7 @@ void DeckModel::setFace(int index, const QString &icon, const QString &label, co
     if (!isScreen(index))
         return;
     if (!iconImage.isEmpty())
-        keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"icon_image", iconImage}}}}}, folderPath());
+        keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"icon_image", iconImage}}}}}, setPath());
     edit(index, [&](QJsonObject &json) {
         put(json, "icon", icon);
         put(json, "icon_image", iconImage);
@@ -394,7 +644,7 @@ void DeckModel::setImage(int index, const QString &relativePath)
 {
     if (!isScreen(index))
         return;
-    keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"image", relativePath}}}}}, folderPath());
+    keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"image", relativePath}}}}}, setPath());
     edit(index, [&](QJsonObject &json) {
         put(json, "image", relativePath);
         json.remove("icon");
@@ -430,6 +680,11 @@ void DeckModel::applyAction(int index, const QVariantMap &entry)
     if (const int control = PadLayout::controlForStrip(index); control != -1)
         index = control;
     const QString kind = entry.value("kind").toString(), value = entry.value("value").toString();
+    // "Open folder": a new folder behind the key (keys only).
+    if (kind == "folder") {
+        makeFolderWith(index, entry.value("icon").toString(), entry.value("color").toString());
+        return;
+    }
     const bool key = isScreen(index);
     if (!key && !isControl(index))
         return;
@@ -443,14 +698,14 @@ void DeckModel::applyAction(int index, const QVariantMap &entry)
     // (the save keeps it, as it keeps pictures) when a face will show it;
     // without one the entry's built-in icon stands in.
     const bool takesFace = std::any_of(indices.cbegin(), indices.cend(), [this](int at) {
-        return isScreen(at) && itemAt(m_set, at).value("image").toString().isEmpty();
+        return isScreen(at) && current(m_set, at).value("image").toString().isEmpty();
     });
     QString iconImage;
     const QString desktopId = entry.value("desktopId").toString();
     if (m_apps && m_liveScreens && !desktopId.isEmpty() && takesFace) {
-        iconImage = m_apps->exportIcon(desktopId, folderPath());
+        iconImage = m_apps->exportIcon(desktopId, setPath());
         if (!iconImage.isEmpty())
-            keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"icon_image", iconImage}}}}}, folderPath());
+            keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"icon_image", iconImage}}}}}, setPath());
     }
     editMany(indices, [&](int at, QJsonObject &json) {
         if (at == index)
@@ -476,21 +731,26 @@ void DeckModel::clearItem(int index)
         return;
     }
     editMany(indices, [](int, QJsonObject &json) {
-        for (const char *field : {"image", "icon", "icon_image", "live", "label", "color", "command", "action"})
-            json.remove(field);
+        for (const char *field : Contents)
+            json.remove(QLatin1String(field));
     });
 }
 
 // Tell the world what differs between `before` and the current set.
 void DeckModel::announce(const QJsonObject &before)
 {
+    // The open folder went (an undo, a delete): back out to what is left.
+    if (trimPath()) {
+        refreshAll();
+        return;
+    }
     for (int index = 0; index < ScreenCount; ++index)
-        if (itemAt(before, index) != itemAt(m_set, index)) {
+        if (current(before, index) != current(m_set, index)) {
             schedulePreview(index);
             emit itemChanged(index);
         }
     for (int index = ControlBase; index < ControlBase + ControlCount; ++index)
-        if (itemAt(before, index) != itemAt(m_set, index))
+        if (current(before, index) != current(m_set, index))
             emit itemChanged(index);
     emit changed();
 }
@@ -546,8 +806,8 @@ void DeckModel::startSave()
     m_savingSnapshot = m_set;
     // The service prunes pictures the written set does not name, and a copy
     // (Save as) holds only what the saved set named: put back what is missing.
-    keepImages(m_set, folderPath());
-    restoreImages(m_set, folderPath());
+    keepImages(m_set, setPath());
+    restoreImages(m_set, setPath());
     m_driver->writeSet(m_folder, m_set);
 }
 
@@ -586,7 +846,7 @@ bool DeckModel::saveTo(const QString &folder, const QString &name)
     if (m_saving || folder.isEmpty())
         return false;
     // The pictures the edits use live in the old folder until now.
-    keepImages(m_set, folderPath());
+    keepImages(m_set, setPath());
     // The copy keeps its new name, also when an undo steps back past this point.
     auto rename = [&name](QJsonObject &set) {
         QJsonObject settings = set.value("settings").toObject();
@@ -613,29 +873,21 @@ void DeckModel::onFinished(const QString &op, const QJsonValue &result)
         const QJsonObject set = result.toObject();
         if (set.isEmpty())
             return;
-        // The old folder's renders and timers must not leak into the new set.
-        for (QTimer *timer : std::as_const(m_timers))
-            timer->stop();
-        m_pendingRenders.clear();
-        m_latestPath.clear();
-        m_renderQueue.clear();
+        // Another set starts on its main page; the same one, read again,
+        // stays in the folder open, while it has it.
+        if (m_loadingFolder != m_folder)
+            m_path.clear();
         m_folder = m_loadingFolder;
-        m_previewUrl.clear();
         m_saved = set;
         m_saving = false;
         m_saveQueued = false;
-        keepImages(set, folderPath());
+        keepImages(set, setPath());
         m_set = set;
         m_undo.clear();
         m_redo.clear();
+        trimPath();
         // Everything is new: refresh every screen, not just the differences.
-        for (int index = 0; index < ScreenCount; ++index) {
-            schedulePreview(index);
-            emit itemChanged(index);
-        }
-        for (int index = ControlBase; index < ControlBase + ControlCount; ++index)
-            emit itemChanged(index);
-        emit changed();
+        refreshAll();
     } else if (op == "write" && m_saving) {
         m_saving = false;
         m_saved = m_savingSnapshot;
@@ -660,7 +912,7 @@ void DeckModel::onFinished(const QString &op, const QJsonValue &result)
             return;
         const int index = found.value();
         m_pendingRenders.erase(found);
-        if (m_latestPath.value(index) != path || itemAt(m_set, index).isEmpty())
+        if (m_latestPath.value(index) != path || current(m_set, index).isEmpty())
             return;
         m_previewUrl[index] = QUrl::fromLocalFile(path).toString();
         emit previewReady(index);
@@ -709,7 +961,8 @@ void DeckModel::rerenderPreviews()
 
 void DeckModel::renderPreview(int index)
 {
-    const QJsonObject key = itemAt(m_set, index);
+    // The back key is drawn by the window, not from the set.
+    const QJsonObject key = isBackKey(index) ? QJsonObject() : current(m_set, index);
     if (key.isEmpty()) {
         m_previewUrl.remove(index);
         m_latestPath.remove(index);
@@ -724,7 +977,7 @@ void DeckModel::renderPreview(int index)
     // An older service knows neither option (and draws neither field).
     const QString iconImage = m_liveScreens ? key.value("icon_image").toString() : QString();
     m_renderQueue.append({path, index, key, m_folder,
-                          iconImage.isEmpty() || folderPath().isEmpty() ? QString() : QDir(folderPath()).filePath(iconImage),
+                          iconImage.isEmpty() || setPath().isEmpty() ? QString() : QDir(setPath()).filePath(iconImage),
                           // Only a kind the service knows; a picture hides it anyway.
                           m_liveScreens && key.value("image").toString().isEmpty()
                                   && LiveKinds.contains(key.value("live").toString())

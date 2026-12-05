@@ -16,6 +16,8 @@ Item {
     signal changeRequested()
     // Something the user should hear about, for the window's error banner.
     signal failed(string message)
+    // Clear key in the key's editor.
+    signal clearRequested(int index)
     // Pad settings' Switch sets by app: the window opens the rules.
     signal rulesRequested()
 
@@ -111,6 +113,7 @@ Item {
         onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
         onChangeRequested: inspector.changeRequested()
         onFailed: (message) => inspector.failed(message)
+        onClearRequested: (index) => inspector.clearRequested(index)
     }
 
     ControlInspector {

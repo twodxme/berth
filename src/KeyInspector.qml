@@ -27,6 +27,8 @@ Item {
     signal done()
     // Something the user should hear about, for the window's error banner.
     signal failed(string message)
+    // Clear key: the window asks first when the key opens a folder.
+    signal clearRequested(int index)
 
     readonly property bool editable: deck.folder !== ""
     property var info: deck.item(index)
@@ -75,7 +77,7 @@ Item {
     // The installed app's icon on this key, copied into the set; the
     // built-in icon stays underneath, for when the picture is missing.
     function applyAppIcon(desktopId) {
-        const path = appCatalog.exportIcon(desktopId, deck.folderPath)
+        const path = appCatalog.exportIcon(desktopId, deck.setPath)
         if (!path) {
             failed(qsTr("Could not copy that app's icon into the set"))
             return
@@ -267,7 +269,7 @@ Item {
                 rightPadding: inspector.unit
                 text: inspector.showAction ? qsTr("Clear key") : qsTr("Clear")
                 enabled: inspector.info.kind !== "empty" || inspector.showAction && inspector.info.action !== "none"
-                onClicked: deck.clearItem(inspector.index)
+                onClicked: inspector.clearRequested(inspector.index)
             }
         }
 
@@ -528,6 +530,16 @@ Item {
                 Layout.fillWidth: true
                 index: inspector.showAction ? inspector.index : -1
                 onChangeRequested: inspector.changeRequested()
+            }
+            // A folder key: edit the keys inside it.
+            InspectorButton {
+                objectName: "openFolder"
+                unit: inspector.unit
+                Layout.maximumWidth: parent.width
+                visible: inspector.showAction && inspector.info.action === "folder"
+                         && deck.features.indexOf("folders") >= 0 && deck.folderOf(inspector.index) !== ""
+                text: qsTr("Open folder")
+                onClicked: deck.openFolder(inspector.index)
             }
         }
 

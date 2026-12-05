@@ -417,9 +417,24 @@ int main(int argc, char *argv[])
                               QJsonObject{{"name", "knob_ccw"}, {"command", "omarchy-audio-output-volume raise"}},
                               QJsonObject{{"name", "knob_cw"}, {"command", "omarchy-audio-output-volume lower"}}};
     }
+    QJsonArray pages{QJsonObject{{"name", "main"}, {"keys", keys}}};
+    // folder-edit and folder-small: key 4 opens the folder Tools, which
+    // holds a position 0 of its own (the service draws Back there) and two keys.
+    if (scenario == "folder-edit" || scenario == "folder-small") {
+        QJsonObject tools = keys[3].toObject();
+        tools.remove("command");
+        tools["label"] = "Tools";
+        tools["action"] = "folder:Tools";
+        keys[3] = tools;
+        pages = QJsonArray{QJsonObject{{"name", "main"}, {"keys", keys}},
+                           QJsonObject{{"name", "Tools"},
+                                       {"keys", QJsonArray{QJsonObject{{"position", 0}, {"label", "Ignored"}},
+                                                           QJsonObject{{"position", 1}, {"label", "Saw"}, {"icon", "dot"}},
+                                                           QJsonObject{{"position", 4}, {"label", "Drill"}, {"icon", "dot"}}}}}};
+    }
     QJsonObject set{{"settings", QJsonObject{{"name", "Daily"}}},
                     {"controls", controls},
-                    {"pages", QJsonArray{QJsonObject{{"name", "main"}, {"keys", keys}}}}};
+                    {"pages", pages}};
     writeFile(showDir + "/daily.json", QJsonDocument(set).toJson(QJsonDocument::Compact));
     // Work: a few keys, one with an action Berth does not edit.
     {
@@ -469,7 +484,7 @@ int main(int argc, char *argv[])
         qputenv("FAKE_NO_LIVE", "1");
     // A pad service that lists its features, the pad's own brightness
     // actions among them; knob-preset-small's service predates the list.
-    if (scenario == "knob-preset")
+    if (scenario == "knob-preset" || scenario.startsWith("folder-"))
         qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles,info");
     // A streamdock that predates `sets`: every call fails as too old.
     if (scenario == "status-tooold" || scenario == "pad-tooold")
@@ -565,6 +580,7 @@ int main(int argc, char *argv[])
     // key-live-small and knob-preset-small are German too: the longest words
     // at the smallest window.
     writeFile(root + "/lang/language", scenario.startsWith("de") || scenario == "key-live-small" || scenario == "knob-preset-small"
+                                                   || scenario == "folder-small"
                                              ? "de\n" : "en\n");
     const QString catalogs = QString(HARNESS_DIR) + "/i18n";
     Translator translator(root + "/lang/language", catalogs);
@@ -3081,6 +3097,174 @@ int main(int argc, char *argv[])
                 missing << k;
         report("shortcuts: missing=[%s] %s\n", qPrintable(missing.join(", ")), missing.isEmpty() ? "OK" : "FAILED");
         grab("shortcuts");
+    } else if (scenario.startsWith("folder-")) {
+        // Folders. folder-make: "Open folder" from the library makes one on
+        // key 8, the inspector's Open folder enters it (breadcrumb, greyed
+        // back key) and Back leaves. folder-edit: Ctrl+click enters Tools,
+        // an edit there saves to Tools only, the back key leaves, and Delete
+        // on the folder key asks first; Keep folder keeps the page.
+        // folder-small: German at the smallest window, nothing cut short.
+        const bool small = scenario == "folder-small";
+        if (small)
+            window->resize(900, 640);
+        QTest::qWait(400);
+        auto shown = [&](QQuickItem *it) {
+            for (QQuickItem *p = it; p; p = p->parentItem())
+                if (!p->isVisible() || p->opacity() < 0.99)
+                    return false;
+            return it != nullptr;
+        };
+        auto rectOf = [](QQuickItem *it) { return it->mapRectToScene(QRectF(0, 0, it->width(), it->height())); };
+        auto overlay = [&] {
+            return window->contentItem()->parentItem() ? window->contentItem()->parentItem() : window->contentItem();
+        };
+        auto padKey = [&](int i) { return item(QString("padKey%1").arg(i)); };
+        // The mouse off the pad, as a hand would pass: a tooltip left over
+        // from the last key goes (a jump straight onto another keeps it).
+        // Frames are drawn, so its closing animation ends offscreen too.
+        auto restMouse = [&] {
+            QTest::mouseMove(window, QPoint(4, window->height() / 2));
+            for (int frame = 0; frame < 4; ++frame) {
+                window->grabWindow();
+                QTest::qWait(100);
+            }
+        };
+        auto clickKey = [&](int i, Qt::KeyboardModifiers m = Qt::NoModifier) {
+            QQuickItem *k = padKey(i);
+            if (!k)
+                return;
+            const QPoint at = k->mapToScene(QPointF(k->width() / 2, k->height() / 2)).toPoint();
+            restMouse();
+            QTest::mouseMove(window, at);
+            QTest::qWait(100);
+            QTest::mouseClick(window, Qt::LeftButton, m, at);
+            QTest::qWait(400);
+        };
+        // The breadcrumb: shown, above the pad and inside the canvas, its
+        // words whole; and position 0 drawn as the back key.
+        auto checkInside = [&](const QString &where, const QStringList &crumbs) {
+            QStringList bad;
+            QQuickItem *crumb = item("breadcrumb"), *body = item("padBody"), *canvas = item("canvas");
+            if (!shown(crumb) || !body || !canvas) {
+                bad << "breadcrumb missing";
+            } else {
+                const QRectF r = rectOf(crumb);
+                if (!rectOf(canvas).contains(r))
+                    bad << "outside canvas";
+                if (r.intersects(rectOf(body)))
+                    bad << "over the pad";
+                for (int i = 0; i < crumbs.size(); ++i) {
+                    QQuickItem *t = item(QString("crumb-%1").arg(i));
+                    if (!shown(t) || t->property("text").toString() != crumbs[i])
+                        bad << QString("crumb %1 says '%2'").arg(i).arg(t ? t->property("text").toString() : "");
+                    else if (t->property("truncated").toBool())
+                        bad << QString("crumb %1 truncated").arg(i);
+                }
+                QQuickItem *back = item("folderBack");
+                QQuickItem *text = back ? back->property("contentItem").value<QQuickItem *>() : nullptr;
+                if (!shown(back) || (text && text->property("truncated").toBool()))
+                    bad << "Back button";
+            }
+            QQuickItem *k0 = padKey(0);
+            QQuickItem *backKey = k0 ? findItem(k0, "backKey") : nullptr;
+            QQuickItem *screen0 = item("screen0");
+            if (!backKey || !backKey->isVisible() || !screen0 || !screen0->property("source").toString().isEmpty())
+                bad << "key 1 is not the back key";
+            report("%s: %s path=[%s] problems=[%s] %s\n", qPrintable(scenario), qPrintable(where),
+                   qPrintable(deck.folderPath().join(", ")), qPrintable(bad.join(", ")), bad.isEmpty() ? "OK" : "FAILED");
+        };
+        const QString mainWord = small ? "Hauptseite" : "Main";
+
+        if (scenario == "folder-make") {
+            QVariantMap folderEntry;
+            for (int i = 0; i < library.rowCount(); ++i)
+                if (library.entry(i).value("kind") == "folder")
+                    folderEntry = library.entry(i);
+            deck.setSelected(7);
+            deck.applyAction(7, folderEntry);
+            QTest::qWait(600);
+            const QVariantMap made = deck.item(7);
+            QQuickItem *open = item("openFolder");
+            report("folder-make: entry='%s' action=%s target='%s' open button=%d %s\n",
+                   qPrintable(folderEntry.value("title").toString()), qPrintable(made.value("action").toString()),
+                   qPrintable(made.value("target").toString()), shown(open),
+                   folderEntry.value("title") == "Open folder" && made.value("action") == "folder"
+                           && made.value("target") == "Bell" && shown(open) ? "OK" : "FAILED");
+            if (open)
+                clickItem(open);
+            QTest::qWait(800);
+            checkInside("inside", {mainWord, "Bell"});
+            grab("folder-make");
+            if (QQuickItem *back = item("folderBack"))
+                clickItem(back);
+            QTest::qWait(500);
+            report("folder-make: back: path=[%s] selected=%d breadcrumb=%d %s\n",
+                   qPrintable(deck.folderPath().join(", ")), deck.selected(), shown(item("breadcrumb")),
+                   deck.folderPath().isEmpty() && deck.selected() == 7 && !shown(item("breadcrumb")) ? "OK" : "FAILED");
+        } else {
+            if (small) {
+                // The inspector's Open folder, whole and inside it.
+                deck.setSelected(3);
+                QTest::qWait(600);
+                QQuickItem *open = item("openFolder"), *area = item("inspectorArea");
+                QQuickItem *text = open ? open->property("contentItem").value<QQuickItem *>() : nullptr;
+                const bool fits = shown(open) && area && rectOf(area).contains(rectOf(open))
+                    && !(text && text->property("truncated").toBool());
+                report("folder-small: open button says='%s' fits=%d %s\n",
+                       qPrintable(open ? open->property("text").toString() : QString()), fits,
+                       fits && open->property("text") == "Ordner öffnen" ? "OK" : "FAILED");
+                grab("folder-small-inspector");
+            }
+            clickKey(3, Qt::ControlModifier);
+            restMouse();
+            checkInside("ctrl+click", {mainWord, "Tools"});
+            if (small) {
+                grab("folder-small");
+            } else {
+                // The back key is never selected; key 2 is Saw, from Tools.
+                const int before = deck.selected();
+                clickKey(1);
+                const QString saw = deck.item(1).value("label").toString();
+                deck.applyAction(2, library.entryFor("command", "omarchy-launch-terminal"));
+                QTest::qWait(800);
+                report("folder-edit: selected before=%d after=%d label='%s' key3='%s' %s\n", before, deck.selected(),
+                       qPrintable(saw), qPrintable(deck.item(2).value("label").toString()),
+                       before == -1 && deck.selected() == 1 && saw == "Saw" && deck.item(2).value("label") == "Terminal"
+                           ? "OK" : "FAILED");
+                grab("folder-edit");
+                deck.save();
+                QTest::qWait(800);
+                const QJsonArray savedPages = QJsonDocument::fromJson(written()).object().value("pages").toArray();
+                const QJsonArray origPages = set.value("pages").toArray();
+                bool terminal = false;
+                for (const QJsonValue &k : savedPages.at(1).toObject().value("keys").toArray())
+                    terminal |= k.toObject().value("position").toInt() == 2
+                        && k.toObject().value("command").toString() == "omarchy-launch-terminal";
+                report("folder-edit: saved pages=%d main same=%d tools has terminal=%d %s\n", int(savedPages.size()),
+                       savedPages.at(0) == origPages.at(0), terminal,
+                       savedPages.size() == 2 && savedPages.at(0) == origPages.at(0) && terminal ? "OK" : "FAILED");
+                // The back key goes back up, to the folder key.
+                clickKey(0);
+                report("folder-edit: back key: path=[%s] selected=%d %s\n", qPrintable(deck.folderPath().join(", ")),
+                       deck.selected(), deck.folderPath().isEmpty() && deck.selected() == 3 ? "OK" : "FAILED");
+                // Delete on the folder key asks; Keep folder keeps its page.
+                key(Qt::Key_Delete);
+                QTest::qWait(500);
+                QQuickItem *keep = findText(overlay(), "Keep folder");
+                report("folder-edit: delete asks: keep=%d delete=%d %s\n", keep != nullptr,
+                       findText(overlay(), "Delete folder") != nullptr,
+                       keep && findText(overlay(), "Delete folder") ? "OK" : "FAILED");
+                grab("folder-delete");
+                if (keep)
+                    clickItem(keep);
+                QTest::qWait(500);
+                deck.save();
+                QTest::qWait(800);
+                const QJsonArray kept = QJsonDocument::fromJson(written()).object().value("pages").toArray();
+                report("folder-edit: kept: key4=%s pages=%d %s\n", qPrintable(deck.item(3).value("kind").toString()),
+                       int(kept.size()), deck.item(3).value("kind") == "empty" && kept.size() == 2 ? "OK" : "FAILED");
+            }
+        }
     } else if (scenario == "screenshot") {
         // The README picture: the demo set, the default accent, and the
         // Play key selected, its face, icon, colour and action agreeing.
