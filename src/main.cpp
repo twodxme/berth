@@ -15,6 +15,7 @@
 #include "iconcatalog.h"
 #include "imageimport.h"
 #include "liveview.h"
+#include "padsettings.h"
 #include "portalfilepicker.h"
 #include "setlist.h"
 #include "status.h"
@@ -73,7 +74,7 @@ int main(int argc, char *argv[]) {
     // One Driver each: replies carry no request id, so a shared one would let
     // the list and the editor misread each other's answers.
     Driver deckDriver(program, setsRoot), setsDriver(program, setsRoot);
-    Driver iconDriver(program, setsRoot);
+    Driver iconDriver(program, setsRoot), padDriver(program, setsRoot);
     DeckModel deck(&deckDriver);
     deck.setSetsRoot(setsRoot);
     SetList sets(&setsDriver);
@@ -84,6 +85,11 @@ int main(int argc, char *argv[]) {
     ImageImport images;
     PortalFilePicker picker;
     wireBerth(live, deck, sets);
+    PadSettings padSettings(&padDriver, setsRoot);
+    // Previews are drawn by the CLI from pad.yaml, so they are redrawn once
+    // the new style is there, not as soon as it is picked.
+    QObject::connect(&padSettings, &PadSettings::styleApplied, &deck, &DeckModel::rerenderPreviews);
+    padSettings.refresh();
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &library, &ActionLibrary::retranslate);
@@ -99,6 +105,7 @@ int main(int argc, char *argv[]) {
     context->setContextProperty("icons", &icons);
     context->setContextProperty("images", &images);
     context->setContextProperty("picker", &picker);
+    context->setContextProperty("padSettings", &padSettings);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

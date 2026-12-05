@@ -570,6 +570,15 @@ void DeckModel::schedulePreview(int index)
     timer->start();
 }
 
+void DeckModel::rerenderPreviews()
+{
+    // Every screen with a preview, and those whose first render is still
+    // running, has a newest request.
+    const QList<int> indices = m_latestPath.keys();
+    for (int index : indices)
+        schedulePreview(index);
+}
+
 void DeckModel::renderPreview(int index)
 {
     const QJsonObject key = itemAt(m_set, index);

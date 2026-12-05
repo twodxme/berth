@@ -121,7 +121,43 @@ JSON
         printf '%s\n' play lock terminal
     fi ;;
 "sets pad")
-    echo '{"brightness":80,"style":"slate","keepalive_seconds":2.0,"clear_on_exit":true}' ;;
+    # FAKE_PAD_FILE (if set) keeps the pad's settings between calls, as the
+    # one-line JSON this prints; missing, the defaults below. The flags change
+    # it first, refused like the real tool when out of range.
+    state='{"brightness": 80, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true}'
+    if [ -n "${FAKE_PAD_FILE:-}" ] && [ -f "$FAKE_PAD_FILE" ]; then
+        state=$(cat "$FAKE_PAD_FILE")
+    fi
+    field() { printf '%s' "$state" | sed -n "s/.*\"$1\": *\"\{0,1\}\([a-z0-9.]*\).*/\1/p"; }
+    brightness=$(field brightness)
+    style=$(field style)
+    keepalive=$(field keepalive_seconds)
+    clear=$(field clear_on_exit)
+    shift 2
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --brightness) brightness=$2; shift ;;
+        --style) style=$2; shift ;;
+        --clear-on-exit) clear=true ;;
+        --no-clear-on-exit) clear=false ;;
+        --root) shift ;;
+        esac
+        shift
+    done
+    case "$style" in slate | neon | vivid) ;; *)
+        echo "{\"error\":\"unknown style '$style'\"}"
+        exit 1 ;;
+    esac
+    if [ "$brightness" -lt 0 ] || [ "$brightness" -gt 100 ]; then
+        echo '{"error":"brightness must be 0-100"}'
+        exit 1
+    fi
+    state="{\"brightness\": $brightness, \"style\": \"$style\", \"keepalive_seconds\": $keepalive, \"clear_on_exit\": $clear}"
+    if [ -n "${FAKE_PAD_FILE:-}" ]; then
+        printf '%s\n' "$state" > "$FAKE_PAD_FILE.tmp"
+        mv "$FAKE_PAD_FILE.tmp" "$FAKE_PAD_FILE"
+    fi
+    echo "$state" ;;
 "render-key "*)
     # Success prints nothing; failure is a message on stderr and exit 1.
     if [ "${FAKE_RENDER_FAIL:-}" = 1 ]; then

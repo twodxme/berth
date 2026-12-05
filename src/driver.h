@@ -47,7 +47,10 @@ public:
     void rename(const QString &folder, const QString &name);
     void duplicate(const QString &folder, const QString &name);
     void remove(const QString &folder);
-    void pad();
+    // Reads the pad's own settings; `changes` (keys brightness: int,
+    // style: string, clearOnExit: bool) are applied first. Either way the
+    // result is the settings after the call.
+    void pad(const QJsonObject &changes = {});
     void renderKey(const QJsonObject &key, const QString &folder, const QString &outPath);
 
 signals:

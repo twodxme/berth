@@ -87,6 +87,9 @@ public:
     Q_INVOKABLE void clearItem(int index);
     // The index selecting `index` stores: see PadLayout::pairOf.
     Q_INVOKABLE int pairOf(int index) const;
+    // Draw again every screen that has a preview (the pad's key style
+    // changed). Not an edit: nothing becomes unsaved.
+    void rerenderPreviews();
     // The translated name of a control index (100+i), as the hand knows it.
     Q_INVOKABLE QString controlLabel(int index) const;
 

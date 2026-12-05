@@ -16,6 +16,7 @@ HEADERS += \
     src/setlist.h \
     src/status.h \
     src/padlayout.h \
+    src/padsettings.h \
     src/portalfilepicker.h \
     src/theme.h \
     src/translator.h \
@@ -33,6 +34,7 @@ SOURCES += \
     src/main.cpp \
     src/imageimport.cpp \
     src/padlayout.cpp \
+    src/padsettings.cpp \
     src/portalfilepicker.cpp \
     src/theme.cpp \
     src/translator.cpp

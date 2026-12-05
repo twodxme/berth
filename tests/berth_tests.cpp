@@ -21,6 +21,7 @@
 #include "imageimport.h"
 #include "liveview.h"
 #include "padlayout.h"
+#include "padsettings.h"
 #include "setlist.h"
 #include "status.h"
 #include "theme.h"
@@ -1214,7 +1215,179 @@ private slots:
         QVERIFY(model.item(5).value("previewUrl").toString().isEmpty());
     }
 
+    // --- PadSettings ---
+
+    void padSettingsLoads()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        writePadState(dir.filePath("pad.json"), 42, "vivid", false);
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        QVERIFY(!pad.loaded());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QCOMPARE(pad.brightness(), 42);
+        QCOMPARE(pad.style(), QString("vivid"));
+        QCOMPARE(pad.clearOnExit(), false);
+        QCOMPARE(pad.styles(), (QStringList{"slate", "neon", "vivid"}));
+        QVERIFY(pad.error().isEmpty());
+    }
+
+    void padSettingsThrottlesBrightness()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QFile::remove(dir.filePath("log"));
+        for (int value = 1; value <= 20; ++value) {
+            pad.setBrightness(value);
+            QCOMPARE(pad.brightness(), value);
+            QTest::qWait(5);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("brightness").toInt(), 20, 5000);
+        QTest::qWait(400);
+        const QStringList calls = callsLogged(dir.filePath("log")).filter("sets pad");
+        QVERIFY2(calls.size() >= 1 && calls.size() <= 3, qPrintable(calls.join("\n")));
+        QVERIFY2(calls.last().contains("--brightness 20"), qPrintable(calls.last()));
+        QCOMPARE(pad.brightness(), 20);
+        QCOMPARE(padState(dir.filePath("pad.json")).value("brightness").toInt(), 20);
+    }
+
+    void padSettingsChangesClearOnExit()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QVERIFY(pad.clearOnExit());
+        pad.setClearOnExit(false);
+        QVERIFY(!pad.clearOnExit());
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("clear_on_exit").toBool(), false, 5000);
+        QVERIFY(callsLogged(dir.filePath("log")).last().contains("--no-clear-on-exit"));
+        pad.setClearOnExit(true);
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("clear_on_exit").toBool(), true, 5000);
+        QVERIFY(callsLogged(dir.filePath("log")).last().contains(" --clear-on-exit"));
+    }
+
+    void padSettingsFollowsFile()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        writeAtomic(dir.filePath("pad.yaml"), "brightness: 80\n");
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QCOMPARE(pad.brightness(), 80);
+
+        // The Appearance panel replaces the file; the CLI now reads 30.
+        writePadState(dir.filePath("pad.json"), 30, "slate", true);
+        writeAtomic(dir.filePath("pad.yaml"), "brightness: 30\n");
+        QTRY_COMPARE_WITH_TIMEOUT(pad.brightness(), 30, 1000);
+        // Again, so the watch survived the first replace.
+        writePadState(dir.filePath("pad.json"), 55, "neon", true);
+        writeAtomic(dir.filePath("pad.yaml"), "brightness: 55\nstyle: neon\n");
+        QTRY_COMPARE_WITH_TIMEOUT(pad.brightness(), 55, 1000);
+        QCOMPARE(pad.style(), QString("neon"));
+        QTest::qWait(300);
+        for (const QString &call : callsLogged(dir.filePath("log")))
+            QVERIFY2(!call.contains("--brightness") && !call.contains("--style") && !call.contains("clear-on-exit"),
+                     qPrintable(call));
+    }
+
+    void padSettingsStyleRerendersPreviews()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver deckDriver(fake(), dir.path()), padDriver(fake(), dir.path());
+        DeckModel model(&deckDriver);
+        model.setSetsRoot(dir.path());
+        PadSettings pad(&padDriver, dir.path());
+        connect(&pad, &PadSettings::styleApplied, &model, &DeckModel::rerenderPreviews);
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QSignalSpy ready(&model, &DeckModel::previewReady);
+        model.load("daily");  // no keys
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "daily", 5000);
+        model.setFace(5, "star", "S", "");
+        QVERIFY(ready.wait(5000));
+        QTest::qWait(100);
+        QFile::remove(dir.filePath("log"));
+        ready.clear();
+
+        pad.setStyle("neon");
+        QCOMPARE(pad.style(), QString("neon"));
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(ready.at(0).at(0).toInt(), 5);
+        QTest::qWait(400);
+        const QStringList calls = callsLogged(dir.filePath("log"));
+        QCOMPARE(calls.filter("render-key").size(), 1);
+        // Rendered after the style reached pad.yaml, so the preview shows it.
+        const int write = calls.indexOf(QRegularExpression("^sets pad --style neon.*"));
+        QVERIFY2(write >= 0 && write < calls.indexOf(QRegularExpression("^render-key.*")), qPrintable(calls.join("\n")));
+    }
+
+    void padSettingsReportsTooOld()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_OLD", "1");
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(pad.error(), Driver::tooOldMessage(), 5000);
+        QVERIFY(!pad.loaded());
+    }
+
+    void padSettingsRejectsUnknownStyle()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QFile::remove(dir.filePath("log"));
+        QSignalSpy styleChanged(&pad, &PadSettings::styleChanged);
+        pad.setStyle("pink");
+        QTest::qWait(300);
+        QCOMPARE(pad.style(), QString("slate"));
+        QCOMPARE(styleChanged.count(), 0);
+        QVERIFY(callsLogged(dir.filePath("log")).isEmpty());
+    }
+
 private:
+    // The fake CLI's pad state (FAKE_PAD_FILE), as `sets pad --json` prints it.
+    static void writePadState(const QString &path, int brightness, const QString &style, bool clearOnExit)
+    {
+        writeAtomic(path, QJsonDocument(QJsonObject{{"brightness", brightness},
+                                                    {"style", style},
+                                                    {"keepalive_seconds", 2.0},
+                                                    {"clear_on_exit", clearOnExit}})
+                              .toJson(QJsonDocument::Compact));
+    }
+    static QJsonObject padState(const QString &path)
+    {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    }
     // A set whose key 0 uses images/aaaa.png, in a sets root on disk.
     static void picturesSet(QTemporaryDir &dir)
     {

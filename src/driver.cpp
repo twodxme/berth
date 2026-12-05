@@ -34,7 +34,18 @@ void Driver::listSets() { setsCall("list", "list", {}); }
 void Driver::showSet(const QString &folder) { setsCall("show", "show", {folder}); }
 void Driver::activate(const QString &folder) { setsCall("activate", "activate", {folder}); }
 void Driver::remove(const QString &folder) { setsCall("remove", "delete", {folder}); }
-void Driver::pad() { setsCall("pad", "pad", {}); }
+
+void Driver::pad(const QJsonObject &changes)
+{
+    QStringList flags;
+    if (changes.contains("brightness"))
+        flags << "--brightness" << QString::number(changes.value("brightness").toInt());
+    if (changes.contains("style"))
+        flags << "--style" << changes.value("style").toString();
+    if (changes.contains("clearOnExit"))
+        flags << (changes.value("clearOnExit").toBool() ? "--clear-on-exit" : "--no-clear-on-exit");
+    setsCall("pad", "pad", flags);
+}
 
 void Driver::writeSet(const QString &folder, const QJsonObject &set)
 {
