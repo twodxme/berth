@@ -1,10 +1,11 @@
 #pragma once
 
-#include <QFileSystemWatcher>
 #include <QJsonObject>
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
+
+#include "padfilewatcher.h"
 
 class Driver;
 
@@ -41,7 +42,6 @@ class PadSettings : public QObject {
 
 public:
     static constexpr int ThrottleMs = 100;
-    static constexpr int WatchDebounceMs = 150;
 
     // `setsRoot` is the streamdock root holding pad.yaml; empty means
     // ~/.config/streamdock, the CLI's own default.
@@ -89,15 +89,12 @@ private:
     void sendNext();
     void apply(const QJsonObject &settings, bool fromChange);
     void setError(const QString &message);
-    void onFileEvent();
     void onFinished(const QString &op, const QJsonValue &result);
     void onFailed(const QString &op, const QString &message);
 
     Driver *m_driver;
-    QString m_padFile;
-    QFileSystemWatcher m_watcher;
-    QTimer m_watchDebounce, m_throttle;
-    QByteArray m_fileSeen;
+    PadFileWatcher m_file;
+    QTimer m_throttle;
 
     bool m_loaded = false;
     int m_brightness = 0;

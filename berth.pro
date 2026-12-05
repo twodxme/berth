@@ -16,6 +16,7 @@ HEADERS += \
     src/liveview.h \
     src/setlist.h \
     src/status.h \
+    src/padfilewatcher.h \
     src/padlayout.h \
     src/padsettings.h \
     src/portalfilepicker.h \
@@ -35,6 +36,7 @@ SOURCES += \
     src/status.cpp \
     src/main.cpp \
     src/imageimport.cpp \
+    src/padfilewatcher.cpp \
     src/padlayout.cpp \
     src/padsettings.cpp \
     src/portalfilepicker.cpp \

@@ -1649,6 +1649,62 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(ruleData(rules, 0, "setMissing").toBool(), true, 5000);
     }
 
+    void appRulesIgnoresLiveSwitch()
+    {
+        // The pad switching set (by hand or by app) makes SetList read the
+        // list again; the folders are the same, so the rules are not read.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"Work","live":false}])");
+        env.set("FAKE_RULES_FILE", dir.filePath("rules").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        writeAtomic(dir.filePath("rules"), "code work\n");
+        Driver setsDriver(fake(), dir.path()), rulesDriver(fake(), dir.path());
+        SetList sets(&setsDriver);
+        AppRules rules(&rulesDriver, &sets, dir.path());
+        QSignalSpy reset(&sets, &QAbstractItemModel::modelReset);
+        sets.refresh();
+        rules.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(reset.count(), 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(rules.rowCount(), 1, 5000);
+        QTest::qWait(200);
+        QFile::remove(dir.filePath("log"));
+        sets.setLiveFolder("work");
+        QTRY_COMPARE_WITH_TIMEOUT(reset.count(), 2, 5000);
+        sets.setLiveFolder("daily");
+        QTRY_COMPARE_WITH_TIMEOUT(reset.count(), 3, 5000);
+        QTest::qWait(300);
+        const QStringList calls = callsLogged(dir.filePath("log"));
+        QCOMPARE(calls.filter("sets list").size(), 2);
+        QVERIFY2(calls.filter("sets rules").isEmpty(), qPrintable(calls.join("\n")));
+        QCOMPARE(ruleData(rules, 0, "setMissing").toBool(), false);
+
+        // A folder going away does read them again.
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true}])");
+        sets.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(ruleData(rules, 0, "setMissing").toBool(), true, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(callsLogged(dir.filePath("log")).filter("sets rules").size(), 1, 5000);
+    }
+
+    void appRulesKnowsSetsReadBeforeIt()
+    {
+        // The set list was read before AppRules was made: its folders count.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_SETS", R"([{"folder":"daily","name":"Daily","live":true}])");
+        env.set("FAKE_RULES_FILE", dir.filePath("rules").toUtf8());
+        writeAtomic(dir.filePath("rules"), "code daily\nmpv gone\n");
+        Driver setsDriver(fake(), dir.path()), rulesDriver(fake(), dir.path());
+        SetList sets(&setsDriver);
+        sets.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(sets.count(), 1, 5000);
+        AppRules rules(&rulesDriver, &sets, dir.path());
+        rules.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(rules.rowCount(), 2, 5000);
+        QCOMPARE(ruleData(rules, 0, "setMissing").toBool(), false);
+        QCOMPARE(ruleData(rules, 1, "setMissing").toBool(), true);
+    }
+
     void appRulesOpenApps()
     {
         QTemporaryDir dir;

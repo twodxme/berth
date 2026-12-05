@@ -1,46 +1,19 @@
 #include "apprules.h"
 
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QStandardPaths>
-
 #include "driver.h"
 #include "setlist.h"
 
-namespace {
-QByteArray readFile(const QString &path)
-{
-    QFile file(path);
-    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
-}
-}  // namespace
-
 AppRules::AppRules(Driver *driver, SetList *sets, const QString &setsRoot, QObject *parent)
-    : QAbstractListModel(parent), m_driver(driver), m_sets(sets)
+    : QAbstractListModel(parent), m_driver(driver), m_sets(sets), m_file(setsRoot)
 {
-    const QString root = !setsRoot.isEmpty()
-        ? setsRoot
-        : QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/streamdock";
-    m_padFile = QDir(root).filePath("pad.yaml");
-
     connect(m_driver, &Driver::finished, this, &AppRules::onFinished);
     connect(m_driver, &Driver::failed, this, &AppRules::onFailed);
+    connect(&m_file, &PadFileWatcher::changedElsewhere, this, &AppRules::read);
     // SetList resets itself whenever it has read the list again.
     connect(m_sets, &QAbstractItemModel::modelReset, this, &AppRules::onSetsChanged);
-
-    // As in PadSettings: pad.yaml is replaced atomically, so the folder is
-    // watched too and the file is watched again once events settle.
-    m_watchDebounce.setSingleShot(true);
-    m_watchDebounce.setInterval(WatchDebounceMs);
-    connect(&m_watchDebounce, &QTimer::timeout, this, &AppRules::onFileEvent);
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_watchDebounce, qOverload<>(&QTimer::start));
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_watchDebounce, qOverload<>(&QTimer::start));
-    if (QFileInfo::exists(root))
-        m_watcher.addPath(root);
-    if (QFileInfo::exists(m_padFile))
-        m_watcher.addPath(m_padFile);
-    m_fileSeen = readFile(m_padFile);
+    // A list read before we were made counts too.
+    if (m_sets->rowCount() > 0)
+        onSetsChanged();
 }
 
 int AppRules::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : m_rules.size(); }
@@ -145,10 +118,16 @@ void AppRules::apply(const QJsonArray &rules)
 
 void AppRules::onSetsChanged()
 {
-    m_setsKnown = true;
-    m_folders.clear();
+    QSet<QString> folders;
     for (int row = 0; row < m_sets->rowCount(); ++row)
-        m_folders.insert(m_sets->data(m_sets->index(row), SetList::FolderRole).toString());
+        folders.insert(m_sets->data(m_sets->index(row), SetList::FolderRole).toString());
+    // SetList also resets when only the live set moved (every app switch):
+    // nothing a rule depends on changed then.
+    if (m_setsKnown && folders == m_folders)
+        return;
+    const bool firstList = !m_setsKnown;
+    m_setsKnown = true;
+    m_folders = folders;
     for (int row = 0; row < m_rules.size(); ++row) {
         Rule &rule = m_rules[row];
         const bool missing = isMissing(rule.set);
@@ -157,8 +136,10 @@ void AppRules::onSetsChanged()
         rule.missing = missing;
         emit dataChanged(index(row), index(row), {SetMissingRole});
     }
-    // A set renamed or deleted elsewhere may have taken rules with it.
-    read();
+    // A set renamed or deleted elsewhere may have taken rules with it. The
+    // first list only says what the sets are; the rules are read on refresh().
+    if (!firstList)
+        read();
 }
 
 void AppRules::setError(const QString &message, bool fromChange, bool fromApps)
@@ -176,20 +157,6 @@ void AppRules::clearError(bool fromChange)
     if (m_errorFromApps || (m_errorFromChange && !fromChange))
         return;
     setError({}, false, false);
-}
-
-void AppRules::onFileEvent()
-{
-    if (QFileInfo::exists(m_padFile) && !m_watcher.files().contains(m_padFile))
-        m_watcher.addPath(m_padFile);
-    const QString root = QFileInfo(m_padFile).path();
-    if (QFileInfo::exists(root) && !m_watcher.directories().contains(root))
-        m_watcher.addPath(root);
-    const QByteArray contents = readFile(m_padFile);
-    if (contents == m_fileSeen)
-        return;
-    m_fileSeen = contents;
-    read();
 }
 
 void AppRules::onFinished(const QString &op, const QJsonValue &result)
@@ -221,7 +188,7 @@ void AppRules::onFinished(const QString &op, const QJsonValue &result)
     const bool wrote = m_busyWriting;
     // Our own change replaced pad.yaml; the watcher must not read it again.
     if (wrote)
-        m_fileSeen = readFile(m_padFile);
+        m_file.noteOwnWrite();
     apply(result.toArray());
     clearError(wrote);
     sendNext();

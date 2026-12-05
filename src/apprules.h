@@ -1,12 +1,12 @@
 #pragma once
 
 #include <QAbstractListModel>
-#include <QFileSystemWatcher>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
 #include <QStringList>
-#include <QTimer>
+
+#include "padfilewatcher.h"
 
 class Driver;
 class SetList;
@@ -20,7 +20,8 @@ class SetList;
 // Rows: roles `app` (lowercase window class), `set` (folder) and
 // `setMissing` (the folder is not in the set list, so the service ignores
 // the rule). The rules are read again when pad.yaml changes and when the
-// set list does; setMissing is false until the set list has been read.
+// set list's folders change (not when only the live set moves); setMissing
+// is false until the set list has been read.
 //
 // Changes go out one at a time, in order; the model shows a change once the
 // service reports the rules back.
@@ -38,7 +39,6 @@ class AppRules : public QAbstractListModel {
 
 public:
     enum Role { AppRole = Qt::UserRole + 1, SetRole, SetMissingRole };
-    static constexpr int WatchDebounceMs = 150;
 
     // `setsRoot` is the streamdock root holding pad.yaml; empty means
     // ~/.config/streamdock, the CLI's own default. `sets` gives the folders
@@ -78,16 +78,12 @@ private:
     bool isMissing(const QString &folder) const;
     void setError(const QString &message, bool fromChange, bool fromApps);
     void clearError(bool fromChange);
-    void onFileEvent();
     void onFinished(const QString &op, const QJsonValue &result);
     void onFailed(const QString &op, const QString &message);
 
     Driver *m_driver;
     SetList *m_sets;
-    QString m_padFile;
-    QFileSystemWatcher m_watcher;
-    QTimer m_watchDebounce;
-    QByteArray m_fileSeen;
+    PadFileWatcher m_file;
 
     QList<Rule> m_rules;
     QStringList m_openApps;

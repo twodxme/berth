@@ -1,48 +1,17 @@
 #include "padsettings.h"
 
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QStandardPaths>
-
 #include "driver.h"
 
-namespace {
-QByteArray readFile(const QString &path)
-{
-    QFile file(path);
-    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
-}
-}  // namespace
-
 PadSettings::PadSettings(Driver *driver, const QString &setsRoot, QObject *parent)
-    : QObject(parent), m_driver(driver)
+    : QObject(parent), m_driver(driver), m_file(setsRoot)
 {
-    const QString root = !setsRoot.isEmpty()
-        ? setsRoot
-        : QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/streamdock";
-    m_padFile = QDir(root).filePath("pad.yaml");
-
     connect(m_driver, &Driver::finished, this, &PadSettings::onFinished);
     connect(m_driver, &Driver::failed, this, &PadSettings::onFailed);
+    connect(&m_file, &PadFileWatcher::changedElsewhere, this, &PadSettings::read);
 
     m_throttle.setSingleShot(true);
     m_throttle.setInterval(ThrottleMs);
     connect(&m_throttle, &QTimer::timeout, this, &PadSettings::sendNext);
-
-    // pad.yaml is replaced atomically, which drops the watch on the file:
-    // the folder's watch sees the new one arrive, and the file is watched
-    // again once the burst of events settles.
-    m_watchDebounce.setSingleShot(true);
-    m_watchDebounce.setInterval(WatchDebounceMs);
-    connect(&m_watchDebounce, &QTimer::timeout, this, &PadSettings::onFileEvent);
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_watchDebounce, qOverload<>(&QTimer::start));
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_watchDebounce, qOverload<>(&QTimer::start));
-    if (QFileInfo::exists(root))
-        m_watcher.addPath(root);
-    if (QFileInfo::exists(m_padFile))
-        m_watcher.addPath(m_padFile);
-    m_fileSeen = readFile(m_padFile);
 }
 
 void PadSettings::setBrightness(int value)
@@ -199,21 +168,6 @@ void PadSettings::setError(const QString &message)
     emit errorChanged();
 }
 
-void PadSettings::onFileEvent()
-{
-    if (QFileInfo::exists(m_padFile) && !m_watcher.files().contains(m_padFile))
-        m_watcher.addPath(m_padFile);
-    const QString root = QFileInfo(m_padFile).path();
-    if (QFileInfo::exists(root) && !m_watcher.directories().contains(root))
-        m_watcher.addPath(root);
-    // Folder events also come from other files; only a new pad.yaml counts.
-    const QByteArray contents = readFile(m_padFile);
-    if (contents == m_fileSeen)
-        return;
-    m_fileSeen = contents;
-    read();
-}
-
 void PadSettings::onFinished(const QString &op, const QJsonValue &result)
 {
     if (op != "pad")
@@ -221,7 +175,7 @@ void PadSettings::onFinished(const QString &op, const QJsonValue &result)
     m_busy = false;
     // Our own write replaced pad.yaml; the watcher must not read it again.
     if (m_busyWriting)
-        m_fileSeen = readFile(m_padFile);
+        m_file.noteOwnWrite();
     apply(result.toObject(), m_busyWriting);
     sendNext();
 }
