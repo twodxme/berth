@@ -3540,6 +3540,106 @@ private slots:
         QTest::qWait(300);
     }
 
+    void deckAgentKey()
+    {
+        // The agent key: live "agent" takes the lowest slot (1-15) no other
+        // agent entry in the set uses, on any page; the slot is clamped,
+        // undoable, dropped by switching away and by Clear, and kept on save.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "agents,agent-slots,folders");
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{
+            {"settings", QJsonObject{{"name", "Work"}}},
+            {"pages", QJsonArray{QJsonObject{{"name", "main"},
+                                             {"keys", QJsonArray{QJsonObject{{"position", 0}, {"live", "agent"},
+                                                                             {"agent_slot", 1}, {"glow", true}},
+                                                                 QJsonObject{{"position", 5}, {"label", "Plain"}}}}},
+                                 QJsonObject{{"name", "second"},
+                                             {"extra", true},
+                                             {"keys", QJsonArray{QJsonObject{{"position", 1}, {"live", "agent"},
+                                                                             {"agent_slot", 2}}}}}}}};
+        write(dir.filePath("show/work.json"), QJsonDocument(set).toJson());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("agent-slots"), 5000);
+        model.load("work");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "work", 5000);
+        QCOMPARE(model.item(0).value("agentSlot").toInt(), 1);
+        QCOMPARE(model.item(5).value("agentSlot").toInt(), 0);
+        // Slots 1 and 2 are taken (one on another page): the next is 3.
+        model.setLive(5, "agent");
+        QCOMPARE(model.item(5).value("live").toString(), QString("agent"));
+        QCOMPARE(model.item(5).value("agentSlot").toInt(), 3);
+        model.undo();
+        QCOMPARE(model.item(5).value("live").toString(), QString());
+        QCOMPARE(model.item(5).value("agentSlot").toInt(), 0);
+        QVERIFY(!model.canUndo());
+        model.redo();
+        // Another key and a strip screen take the next ones.
+        model.setLive(6, "agent");
+        QCOMPARE(model.item(6).value("agentSlot").toInt(), 4);
+        model.setLive(16, "agent");
+        QCOMPARE(model.item(16).value("agentSlot").toInt(), 5);
+        // Clamped to 1-15, one undo step each.
+        model.setAgentSlot(5, 0);
+        QCOMPARE(model.item(5).value("agentSlot").toInt(), 1);
+        model.setAgentSlot(5, 20);
+        QCOMPARE(model.item(5).value("agentSlot").toInt(), 15);
+        model.setAgentSlot(5, 7);
+        QCOMPARE(model.item(5).value("agentSlot").toInt(), 7);
+        model.undo();
+        QCOMPARE(model.item(5).value("agentSlot").toInt(), 15);
+        model.redo();
+        // Only an agent key has a slot.
+        model.setAgentSlot(7, 4);
+        QCOMPARE(model.item(7).value("agentSlot").toInt(), 0);
+        // Another Shows drops the slot; coming back picks the lowest free.
+        model.setLive(0, "clock");
+        QCOMPARE(model.item(0).value("agentSlot").toInt(), 0);
+        model.setLive(0, "agent");
+        QCOMPARE(model.item(0).value("agentSlot").toInt(), 1);
+        // Clear drops the slot with the screen.
+        model.clearItem(6);
+        QCOMPARE(model.item(6).value("live").toString(), QString());
+        QCOMPARE(model.item(6).value("agentSlot").toInt(), 0);
+        const QJsonObject saved = savedSet(model, dir);
+        int seen = 0;
+        for (const QJsonValue &k : saved.value("pages").toArray().at(0).toObject().value("keys").toArray()) {
+            const QJsonObject key = k.toObject();
+            if (key.value("position") == 0) {
+                QCOMPARE(key, (QJsonObject{{"position", 0}, {"live", "agent"}, {"agent_slot", 1}, {"glow", true}}));
+                ++seen;
+            }
+            if (key.value("position") == 5) {
+                QCOMPARE(key, (QJsonObject{{"position", 5}, {"label", "Plain"}, {"live", "agent"},
+                                           {"agent_slot", 7}}));
+                ++seen;
+            }
+            QVERIFY(key.value("position") != 6 || !key.contains("agent_slot"));
+        }
+        QCOMPARE(seen, 2);
+        QTest::qWait(300);
+    }
+
+    void deckAgentNeedsTheAgentSlotsFeature()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "timer,agents");
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("agents"), 5000);
+        loadDeck(model);
+        model.setLive(3, "agent");
+        QCOMPARE(model.item(3).value("live").toString(), QString());
+        QVERIFY(!model.canUndo());
+    }
+
     void modelSaveRoundTripsTimerAndAgents()
     {
         // A timer key and an agents key survive save and load with the

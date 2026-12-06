@@ -42,6 +42,8 @@ Item {
     readonly property bool uncommitted: editable && (titleField.activeFocus && titleField.text.trim() !== info.label
                                                      || isTimer && minutesField.activeFocus
                                                         && minutesField.text !== String(timerMinutes)
+                                                     || isAgent && slotField.activeFocus
+                                                        && slotField.text !== String(info.agentSlot)
                                                      || chip.uncommitted || holdChip.uncommitted)
 
     // The title the field last loaded. Another item, or `force` (revert),
@@ -58,6 +60,8 @@ Item {
         loadedLabel = info.label
         if (selectionChanged || force || !minutesField.activeFocus)
             minutesField.text = String(timerMinutes)
+        if (selectionChanged || force || !slotField.activeFocus)
+            slotField.text = info.agentSlot ? String(info.agentSlot) : ""
         chip.reload(selectionChanged || force)
         holdChip.reload(selectionChanged || force)
     }
@@ -68,6 +72,8 @@ Item {
             applyFace(info.icon, info.color)
         if (minutesField.activeFocus)
             applyMinutes()
+        if (slotField.activeFocus)
+            applySlot()
         chip.commit()
         holdChip.commit()
     }
@@ -83,6 +89,15 @@ Item {
         if (editable && isTimer && minutes >= 1 && minutes <= 1440 && minutes * 60 !== info.timerSeconds)
             deck.setTimerSeconds(index, minutes * 60)
         minutesField.text = String(timerMinutes)
+    }
+    // The agent number typed (digits only) becomes the slot the screen
+    // follows; the model keeps it within 1 to 15. Anything else puts the slot
+    // it has back in the field.
+    function applySlot() {
+        const text = slotField.text
+        if (editable && isAgent && /^[0-9]{1,2}$/.test(text))
+            deck.setAgentSlot(index, parseInt(text, 10))
+        slotField.text = info.agentSlot ? String(info.agentSlot) : ""
     }
     // The face with `icon` and `color` and the typed title, and `iconImage`
     // (an app's icon; left out: the one the key has). Leaving the title
@@ -108,7 +123,7 @@ Item {
         applyFace(info.icon, info.color, path)
     }
     // The live screen it shows ("volume", "media", "clock", "system", and
-    // "timer" or "agents" where the service lists them), or "" for its own
+    // "timer", "agent" or "agents" where the service lists them), or "" for its own
     // face. While live, only its colour and its action apply (a timer has no
     // action: a tap starts it). A kind the service does not draw there, or a
     // picture (which wins), shows the face editor, as the pad then shows its
@@ -117,10 +132,14 @@ Item {
     readonly property bool timerOffered: deck.liveScreens && deck.features.indexOf("timer") >= 0
                                          && index >= 0 && index < deck.gridCount
     readonly property bool agentsOffered: deck.liveScreens && deck.features.indexOf("agents") >= 0
+    // One agent per screen, a key or a strip screen: the service lists "agent-slots".
+    readonly property bool agentOffered: deck.liveScreens && deck.features.indexOf("agent-slots") >= 0
     readonly property bool isLive: !info.image && (["volume", "media", "clock", "system"].includes(liveKind)
                                                    || liveKind === "timer" && timerOffered
-                                                   || liveKind === "agents" && agentsOffered)
+                                                   || liveKind === "agents" && agentsOffered
+                                                   || liveKind === "agent" && agentOffered)
     readonly property bool isTimer: isLive && liveKind === "timer"
+    readonly property bool isAgent: isLive && liveKind === "agent"
     // What Shows offers.
     readonly property var showsChoices: [
         {kind: "", text: qsTr("Its own picture")},
@@ -129,6 +148,7 @@ Item {
         {kind: "clock", text: qsTr("Clock")},
         {kind: "system", text: qsTr("CPU and memory")}
     ].concat(timerOffered ? [{kind: "timer", text: qsTr("Timer")}] : [],
+             agentOffered ? [{kind: "agent", text: qsTr("Agent")}] : [],
              agentsOffered ? [{kind: "agents", text: qsTr("Agents")}] : [])
     // The live screen the pad draws: none for an unknown kind or under a picture.
     readonly property string shownLive: isLive ? liveKind : ""
@@ -137,7 +157,8 @@ Item {
     function liveName(kind) {
         return kind === "volume" ? qsTr("the volume") : kind === "media" ? qsTr("the song playing")
              : kind === "clock" ? qsTr("the clock") : kind === "system" ? qsTr("CPU and memory")
-             : kind === "timer" ? qsTr("a timer") : kind === "agents" ? qsTr("your agents") : kind
+             : kind === "timer" ? qsTr("a timer") : kind === "agents" ? qsTr("your agents")
+             : kind === "agent" ? qsTr("one agent") : kind
     }
     function applyLive(kind) {
         // A title typed and not applied yet goes in first.
@@ -403,15 +424,63 @@ Item {
                             border.width: 1
                             border.color: Qt.rgba(1, 1, 1, 0.06)
                         }
-                        Text {
-                            objectName: "keyLiveNote"
+                        ColumnLayout {
                             anchors.centerIn: parent
                             width: parent.width - inspector.unit * 2
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.Wrap
-                            text: qsTr("This screen shows %1 live.").arg(inspector.liveName(inspector.liveKind))
-                            color: "#c7c7cc"
-                            font.pixelSize: 13
+                            spacing: inspector.unit
+                            Text {
+                                objectName: "keyLiveNote"
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.Wrap
+                                text: qsTr("This screen shows %1 live.").arg(inspector.liveName(inspector.liveKind))
+                                color: "#c7c7cc"
+                                font.pixelSize: 13
+                            }
+                            // An agent screen: which agent it follows (slots fill
+                            // most urgent first).
+                            ColumnLayout {
+                                objectName: "keyAgent"
+                                visible: inspector.isAgent
+                                Layout.fillWidth: true
+                                spacing: inspector.unit / 2
+                                Text {
+                                    objectName: "keyAgentCaption"
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    text: qsTr("Agent number")
+                                    color: "#8e8e93"
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                    font.capitalization: Font.AllUppercase
+                                    font.letterSpacing: 0.6
+                                }
+                                InspectorField {
+                                    id: slotField
+                                    objectName: "keyAgentSlot"
+                                    unit: inspector.unit
+                                    Layout.alignment: Qt.AlignHCenter
+                                    implicitWidth: inspector.unit * 7
+                                    horizontalAlignment: TextInput.AlignRight
+                                    inputMethodHints: Qt.ImhDigitsOnly
+                                    validator: RegularExpressionValidator { regularExpression: /[0-9]{1,2}/ }
+                                    placeholderText: "1-15"
+                                    Accessible.name: qsTr("Agent number")
+                                    // Enter, or leaving the field (empty text included,
+                                    // which never finishes editing), applies or puts the
+                                    // slot back.
+                                    onAccepted: inspector.applySlot()
+                                    onActiveFocusChanged: if (!activeFocus) inspector.applySlot()
+                                    function enter(event) {
+                                        if (!acceptableInput)
+                                            inspector.applySlot()
+                                        event.accepted = false
+                                    }
+                                    Keys.onReturnPressed: (event) => enter(event)
+                                    Keys.onEnterPressed: (event) => enter(event)
+                                }
+                            }
                         }
                     }
                     IconGrid {

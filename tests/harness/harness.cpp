@@ -250,7 +250,9 @@ static void liveImage(const QString &path, const QString &kind)
                                      {"system", "23%", "CPU", "#7fbbb3", 23},
                                      {"timer", "25:00", "TIMER", "#e67e80", 100},
                                      {"timer-600", "10:00", "TIMER", "#e67e80", 100},
-                                     {"agents", "1", "2 WORKING", "#a7c080", -1}};
+                                     {"agents", "1", "2 WORKING", "#a7c080", -1},
+                                     {"agent", "Fix", "WORKING", "#a7c080", -1},
+                                     {"agent-3", "Docs", "BLOCKED", "#e67e80", -1}};
     const Sample *s = nullptr;
     for (const Sample &sample : samples)
         if (kind == sample.kind)
@@ -484,7 +486,7 @@ int main(int argc, char *argv[])
     qputenv("FAKE_RENDER_IMAGE", preview.toUtf8());
     // render-key --live KIND draws the live screen's sample face.
     QDir().mkpath(root + "/livefaces");
-    for (const char *kind : {"volume", "media", "clock", "system", "timer", "timer-600", "agents"})
+    for (const char *kind : {"volume", "media", "clock", "system", "timer", "timer-600", "agents", "agent", "agent-3"})
         liveImage(root + "/livefaces/" + kind + ".png", kind);
     qputenv("FAKE_LIVE_DIR", (root + "/livefaces").toUtf8());
     if (scenario == "h")
@@ -498,6 +500,11 @@ int main(int argc, char *argv[])
         || scenario == "key-agents" || scenario == "about-pad" || scenario == "about-pad-small"
         || scenario == "about-pad-stopped")
         qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles,info");
+    // One agent per key: a service that lists "agent-slots" (key-agent-old-service's does not).
+    if (scenario == "key-agent" || scenario == "key-agent-small" || scenario == "strip-agent" || scenario == "strip-agent-small"
+        || scenario == "key-agent-old-service")
+        qputenv("FAKE_FEATURES", scenario == "key-agent-old-service" ? "timer,agents,folders,pad-actions,toggles,info,hold"
+                                                                     : "timer,agents,folders,pad-actions,toggles,info,hold,agent-slots");
     // When held: a service that lists "hold"; key-hold-old-service's does not.
     if (scenario.startsWith("key-hold") || scenario.startsWith("control-hold"))
         qputenv("FAKE_FEATURES", scenario == "key-hold-old-service" ? "timer,agents,folders,pad-actions,toggles,info"
@@ -602,7 +609,7 @@ int main(int argc, char *argv[])
                                                    || scenario == "folder-small" || scenario == "key-timer-small"
                                                    || scenario == "about-pad-small" || scenario == "key-context-menu"
                                                    || scenario == "de-shortcuts-small" || scenario == "key-hold-small"
-                                                   || scenario == "control-hold-small"
+                                                   || scenario == "control-hold-small" || scenario == "key-agent-small" || scenario == "strip-agent-small"
                                              ? "de\n" : "en\n");
     const QString catalogs = QString(HARNESS_DIR) + "/i18n";
     Translator translator(root + "/lang/language", catalogs);
@@ -2934,7 +2941,9 @@ int main(int argc, char *argv[])
             report("control-hold: round button row problems=[%s] %s\n", qPrintable(bad1), bad1.isEmpty() ? "OK" : "FAILED");
             grab(small ? "control-hold-button-small" : "control-hold-button");
         }
-    } else if (scenario.startsWith("key-live") || scenario.startsWith("key-timer") || scenario == "key-agents") {
+    } else if (scenario.startsWith("key-live") || scenario.startsWith("key-timer") || scenario == "key-agents"
+               || scenario == "key-agent" || scenario == "key-agent-small" || scenario == "strip-agent" || scenario == "strip-agent-small"
+               || scenario == "key-agent-old-service") {
         // Shows: a strip cell and a key become live screens, previewed with
         // the sample values and saved as `live`; back to their own picture.
         // Shown: drawn, under no fading editor (a waiting control is dimmed).
@@ -3372,6 +3381,152 @@ int main(int argc, char *argv[])
                    qPrintable(deck.item(7).value("action").toString()),
                    deck.item(7).value("live").toString().isEmpty() && deck.item(7).value("action") == "none"
                        ? "OK" : "FAILED");
+        } else if (scenario == "key-agent" || scenario == "key-agent-small") {
+            // Key 8 shows one agent: the lowest free slot (1), previewed as a
+            // sample agent; its Agent number field applies on Enter and on
+            // leaving, within 1 to 15, and the slot is saved. German at the
+            // smallest window (key-agent-small) must not clip anything.
+            if (scenario == "key-agent-small") {
+                window->resize(900, 640);
+                QTest::qWait(300);
+            }
+            deck.setSelected(7);
+            QTest::qWait(400);
+            choose(keyEditor, "agent", "key-agent-menu");
+            QTest::qWait(800);
+            QQuickItem *field = keyEditor ? findItem(keyEditor, "keyAgentSlot") : nullptr;
+            QQuickItem *chip = item("actionChip-7");
+            const QVariantMap key8 = deck.item(7);
+            report("key-agent: live=%s slot=%d field='%s' chip shown=%d preview=%d render asked=%d %s\n",
+                   qPrintable(key8.value("live").toString()), key8.value("agentSlot").toInt(),
+                   field ? qPrintable(field->property("text").toString()) : "?", shown(chip), int(previewIs(7, "agent")),
+                   int(cliLog().contains("--live agent") && cliLog().contains("\"agent_slot\":1")),
+                   key8.value("live") == "agent" && key8.value("agentSlot") == 1 && field && shown(field)
+                           && field->property("text") == "1" && shown(chip) && previewIs(7, "agent")
+                           && cliLog().contains("--live agent") && cliLog().contains("\"agent_slot\":1")
+                       ? "OK" : "FAILED");
+            const QString bad = problems(keyEditor, {"keyShows", "keyLiveNote", "titleField", "swatch-foreground",
+                                                     "appIconsButton", "keyAgentCaption", "keyAgentSlot", "actionChip-7"});
+            report("key-agent: problems=[%s] %s\n", qPrintable(bad), bad.isEmpty() ? "OK" : "FAILED");
+            grab(scenario);
+            auto typeSlot = [&](const QByteArray &text, bool enter) {
+                if (!field)
+                    return;
+                clickItem(field);
+                QTest::qWait(100);
+                key(Qt::Key_A, Qt::ControlModifier);
+                for (char ch : text)
+                    QTest::keyClick(window, ch);
+                if (enter)
+                    key(Qt::Key_Return);
+                QTest::qWait(300);
+            };
+            // 3, with Enter: the key follows agent 3 and the preview says so.
+            typeSlot("3", true);
+            report("key-agent: typed 3 slot=%d preview agent-3=%d %s\n", deck.item(7).value("agentSlot").toInt(),
+                   int(previewIs(7, "agent-3")),
+                   deck.item(7).value("agentSlot") == 3 && previewIs(7, "agent-3") ? "OK" : "FAILED");
+            // 20, then left: kept within 15. 0: within 1.
+            typeSlot("20", false);
+            key(Qt::Key_Tab);
+            QTest::qWait(300);
+            report("key-agent: 20 then left slot=%d field='%s' %s\n", deck.item(7).value("agentSlot").toInt(),
+                   field ? qPrintable(field->property("text").toString()) : "?",
+                   deck.item(7).value("agentSlot") == 15 && field && field->property("text") == "15" ? "OK" : "FAILED");
+            typeSlot("0", true);
+            report("key-agent: 0 slot=%d %s\n", deck.item(7).value("agentSlot").toInt(),
+                   deck.item(7).value("agentSlot") == 1 ? "OK" : "FAILED");
+            // Letters never get in; emptied and left puts the slot back.
+            typeSlot("x", false);
+            const bool noLetters = field && field->property("text").toString() == "1";
+            key(Qt::Key_Backspace);
+            QTest::qWait(100);
+            key(Qt::Key_Backspace);
+            QTest::qWait(100);
+            key(Qt::Key_Tab);
+            QTest::qWait(300);
+            report("key-agent: empty then left slot=%d field='%s' letters refused=%d %s\n",
+                   deck.item(7).value("agentSlot").toInt(), field ? qPrintable(field->property("text").toString()) : "?",
+                   int(noLetters),
+                   deck.item(7).value("agentSlot") == 1 && field && field->property("text") == "1" && noLetters
+                       ? "OK" : "FAILED");
+            typeSlot("7", true);
+            deck.save();
+            QTest::qWait(800);
+            const QJsonObject saved = savedEntry(7);
+            report("key-agent: saved 8=%s %s\n", QJsonDocument(saved).toJson(QJsonDocument::Compact).constData(),
+                   saved == QJsonObject{{"position", 7}, {"label", Names[7]}, {"icon", "dot"}, {"color", "muted"},
+                                        {"live", "agent"}, {"agent_slot", 7}}
+                       ? "OK" : "FAILED");
+            // Back to its own picture: the slot goes.
+            choose(keyEditor, "own");
+            QTest::qWait(400);
+            report("key-agent: own picture live='%s' slot=%d field shown=%d %s\n",
+                   qPrintable(deck.item(7).value("live").toString()), deck.item(7).value("agentSlot").toInt(),
+                   int(shown(findItem(keyEditor, "keyAgentSlot"))),
+                   deck.item(7).value("live").toString().isEmpty() && deck.item(7).value("agentSlot") == 0
+                           && !shown(findItem(keyEditor, "keyAgentSlot"))
+                       ? "OK" : "FAILED");
+        } else if (scenario == "strip-agent" || scenario == "strip-agent-small") {
+            // A strip screen shows an agent too: the label editor gets the
+            // Agent number field, the slot is the lowest free (1), saved.
+            // strip-agent-small: German at the smallest window.
+            if (scenario == "strip-agent-small") {
+                window->resize(900, 640);
+                QTest::qWait(300);
+            }
+            deck.setSelected(15);
+            QTest::qWait(400);
+            if (auto *row = item("labelPictureRow"))
+                clickItem(row);
+            QTest::qWait(400);
+            choose(labelEditor, "agent", "strip-agent-menu");
+            QTest::qWait(800);
+            QQuickItem *field = labelEditor ? findItem(labelEditor, "keyAgentSlot") : nullptr;
+            QQuickItem *chip = labelEditor ? findItem(labelEditor, "actionChip-15") : nullptr;
+            const QVariantMap cell = deck.item(15);
+            report("strip-agent: live=%s slot=%d field='%s' chip shown=%d preview=%d %s\n",
+                   qPrintable(cell.value("live").toString()), cell.value("agentSlot").toInt(),
+                   field ? qPrintable(field->property("text").toString()) : "?", shown(chip), int(previewIs(15, "agent")),
+                   cell.value("live") == "agent" && cell.value("agentSlot") == 1 && field && shown(field)
+                           && field->property("text") == "1" && !shown(chip) && previewIs(15, "agent")
+                       ? "OK" : "FAILED");
+            const QString bad = problems(labelEditor, {"keyShows", "keyLiveNote", "keyAgentCaption", "keyAgentSlot"});
+            report("strip-agent: problems=[%s] %s\n", qPrintable(bad), bad.isEmpty() ? "OK" : "FAILED");
+            grab(scenario);
+            if (field) {
+                clickItem(field);
+                QTest::qWait(100);
+                key(Qt::Key_A, Qt::ControlModifier);
+                QTest::keyClick(window, '4');
+                key(Qt::Key_Return);
+                QTest::qWait(300);
+            }
+            deck.save();
+            QTest::qWait(800);
+            const QJsonObject saved = savedEntry(15);
+            report("strip-agent: saved 16=%s %s\n", QJsonDocument(saved).toJson(QJsonDocument::Compact).constData(),
+                   saved.value("live") == "agent" && saved.value("agent_slot") == 4 ? "OK" : "FAILED");
+        } else if (scenario == "key-agent-old-service") {
+            // A service without "agent-slots": Shows offers no Agent (Agents
+            // stays), and an agent key from a newer set shows its face editor.
+            deck.setSelected(7);
+            QTest::qWait(400);
+            QQuickItem *box = keyEditor ? findItem(keyEditor, "keyShows") : nullptr;
+            if (box)
+                clickItem(box);
+            QTest::qWait(400);
+            QQuickItem *agentEntry = findItem(overlay(), "keyShows-agent"), *agentsEntry = findItem(overlay(), "keyShows-agents");
+            report("key-agent-old-service: Agent entry=%d Agents entry=%d slot field shown=%d %s\n", shown(agentEntry),
+                   shown(agentsEntry), int(shown(findItem(keyEditor, "keyAgentSlot"))),
+                   box && !shown(agentEntry) && shown(agentsEntry) && !shown(findItem(keyEditor, "keyAgentSlot"))
+                       ? "OK" : "FAILED");
+            grab("key-agent-old-service");
+            key(Qt::Key_Escape);
+            QTest::qWait(300);
+            deck.setLive(7, "agent");
+            report("key-agent-old-service: setLive agent live='%s' %s\n", qPrintable(deck.item(7).value("live").toString()),
+                   deck.item(7).value("live").toString().isEmpty() ? "OK" : "FAILED");
         } else if (scenario == "key-timer-small") {
             // German at the smallest window: the timer's Minutes and note fit
             // beside the face; the list with Timer and Agents fits too.

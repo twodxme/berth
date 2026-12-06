@@ -331,7 +331,9 @@ ERR
     # harness gets a real preview picture; a key with --icon-image gets that
     # picture instead, so an app's icon shows on its key, and a key with
     # --live KIND gets $FAKE_LIVE_DIR/KIND.png (if there), its sample face;
-    # a timer whose key JSON has timer_seconds N gets timer-N.png first.
+    # a timer whose key JSON has timer_seconds N gets timer-N.png first, and
+    # --live agent with agent_slot N gets agent-N.png first (the service
+    # draws a sample agent).
     icon_image=
     live=
     prev=
@@ -342,7 +344,10 @@ ERR
     done
     if [ -n "${FAKE_RENDER_IMAGE:-}" ] && [ "$4" = --out ]; then
         seconds=$(printf '%s' "$3" | sed -n 's/.*"timer_seconds":\([0-9]*\).*/\1/p')
-        if [ "$live" = timer ] && [ -n "$seconds" ] && [ -r "${FAKE_LIVE_DIR:-}/timer-$seconds.png" ]; then
+        slot=$(printf '%s' "$3" | sed -n 's/.*"agent_slot":\([0-9]*\).*/\1/p')
+        if [ "$live" = agent ] && [ -n "$slot" ] && [ -r "${FAKE_LIVE_DIR:-}/agent-$slot.png" ]; then
+            cp "$FAKE_LIVE_DIR/agent-$slot.png" "$5"
+        elif [ "$live" = timer ] && [ -n "$seconds" ] && [ -r "${FAKE_LIVE_DIR:-}/timer-$seconds.png" ]; then
             cp "$FAKE_LIVE_DIR/timer-$seconds.png" "$5"
         elif [ -n "$live" ] && [ -r "${FAKE_LIVE_DIR:-}/$live.png" ]; then
             cp "$FAKE_LIVE_DIR/$live.png" "$5"

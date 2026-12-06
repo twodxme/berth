@@ -131,7 +131,7 @@ public:
                              const QString &iconImage = {});
     Q_INVOKABLE void setImage(int index, const QString &relativePath);
     // What a screen shows: `kind` is a live screen ("volume", "media",
-    // "clock" or "system"; "timer" on a key and "agents" where the service
+    // "clock" or "system"; "timer" on a key, "agent" and "agents" where the service
     // lists them) drawn by the service over its colour, or "" for its own
     // face again (kept underneath meanwhile). A picture would hide a live
     // screen, so choosing one drops the picture. A timer starts at 25
@@ -145,6 +145,10 @@ public:
     // One undo step: a timer key's length, kept within 1 minute to 24 hours.
     // Anything but a timer key changes nothing.
     Q_INVOKABLE void setTimerSeconds(int index, int seconds);
+    // One undo step: which agent an agent screen follows, kept within 1 to
+    // 15. Choosing "agent" (see setLive) picks the lowest slot no other agent
+    // screen in the set uses. Anything but an agent screen changes nothing.
+    Q_INVOKABLE void setAgentSlot(int index, int slot);
     Q_INVOKABLE void setAction(int index, const QString &kind, const QString &value);
     // What an item does when held, in the shape of item()'s action fields:
     // {action, command, target, other}. The same forms as a press.
@@ -249,6 +253,8 @@ private:
     bool drawsLive(int index, const QString &kind) const;
     // `index` is a key the service draws as a timer (no action of its own).
     bool isTimerKey(int index) const;
+    // `index` shows an agent screen (live "agent", no picture over it).
+    bool isAgentKey(int index) const;
     // Inside a folder, position 0 is the service's back key.
     bool isBackKey(int index) const { return !m_path.isEmpty() && index == 0; }
     // Drop open folders `m_set` no longer has; true when any went.

@@ -31,7 +31,7 @@ const QString FolderPrefix = QStringLiteral("folder:");
 const char *const FaceFields[] = {"image", "icon", "icon_image", "live", "label", "color"};
 const char *const Contents[] = {"image", "icon",    "icon_image", "live",
                                 "label", "color",   "command",    "action", "timer_seconds",
-                                "hold_command", "hold_action"};
+                                "hold_command", "hold_action", "agent_slot"};
 // The live screens every service that draws live screens draws (a set
 // entry's `live`); "timer" and "agents" need their feature listed.
 const QStringList LiveKinds{"volume", "media", "clock", "system"};
@@ -41,6 +41,30 @@ constexpr int MinTimerSeconds = 60;
 constexpr int MaxTimerSeconds = 24 * 60 * 60;
 // The press an agents key gets when it does nothing else.
 const QString AgentsNext = QStringLiteral("agents:next");
+// The agent screen shows one agent: the slot (1 to 15) it follows.
+constexpr int MinAgentSlot = 1;
+constexpr int MaxAgentSlot = 15;
+
+// The lowest slot no `live: agent` entry anywhere in `set` (every page, and
+// the controls) uses; the last slot when all are taken.
+int freeAgentSlot(const QJsonObject &set)
+{
+    QSet<int> used;
+    auto scan = [&used](const QJsonArray &list) {
+        for (const QJsonValue &value : list) {
+            const QJsonObject entry = value.toObject();
+            if (entry.value("live").toString() == "agent" && entry.contains("agent_slot"))
+                used.insert(entry.value("agent_slot").toInt());
+        }
+    };
+    for (const QJsonValue &page : set.value("pages").toArray())
+        scan(page.toObject().value("keys").toArray());
+    scan(set.value("controls").toArray());
+    for (int slot = MinAgentSlot; slot <= MaxAgentSlot; ++slot)
+        if (!used.contains(slot))
+            return slot;
+    return MaxAgentSlot;
+}
 
 bool isScreen(int index) { return index >= 0 && index < ScreenCount; }
 bool isControl(int index) { return index >= ControlBase && index < ControlBase + ControlCount; }
@@ -730,7 +754,7 @@ QVariantMap DeckModel::item(int index) const
     QVariantMap result{{"kind", "empty"}, {"image", QString()}, {"icon", QString()}, {"iconImage", QString()},
                        {"iconImageUrl", QString()}, {"live", QString()}, {"label", QString()},
                        {"color", QString()}, {"action", "none"}, {"command", QString()}, {"target", QString()},
-                       {"other", QString()}, {"timerSeconds", 0}, {"hasHold", false}, {"edited", false},
+                       {"other", QString()}, {"timerSeconds", 0}, {"agentSlot", 0}, {"hasHold", false}, {"edited", false},
                        {"previewUrl", QString()}};
     if (!isScreen(index) && !isControl(index))
         return result;
@@ -754,6 +778,9 @@ QVariantMap DeckModel::item(int index) const
     if (live == "timer")
         result["timerSeconds"] = std::clamp(json.value("timer_seconds").toInt(DefaultTimerSeconds), MinTimerSeconds,
                                             MaxTimerSeconds);
+    // An agent screen's slot; 0 for anything else.
+    if (live == "agent")
+        result["agentSlot"] = std::clamp(json.value("agent_slot").toInt(MinAgentSlot), MinAgentSlot, MaxAgentSlot);
     if (!iconImage.isEmpty() && !setPath().isEmpty())
         result["iconImageUrl"] = QUrl::fromLocalFile(QDir(setPath()).filePath(iconImage)).toString();
     result["label"] = label;
@@ -861,6 +888,7 @@ void DeckModel::setImage(int index, const QString &relativePath)
         json.remove("color");
         json.remove("live");
         json.remove("timer_seconds");
+        json.remove("agent_slot");
     });
 }
 
@@ -873,6 +901,8 @@ bool DeckModel::drawsLive(int index, const QString &kind) const
         return isKey(index) && hasFeature("timer");
     if (kind == "agents")
         return hasFeature("agents");
+    if (kind == "agent")
+        return hasFeature("agent-slots");
     return LiveKinds.contains(kind);
 }
 
@@ -880,9 +910,16 @@ void DeckModel::setLive(int index, const QString &kind)
 {
     if (!isScreen(index) || !(kind.isEmpty() || drawsLive(index, kind)))
         return;
+    // A new agent screen follows the lowest slot nothing else in the set does.
+    const int freeSlot = freeAgentSlot(m_set);
     edit(index, [&](QJsonObject &json) {
         const QString was = json.value("live").toString();
         put(json, "live", kind);
+        // A slot belongs to the agent screen only.
+        if (kind != "agent")
+            json.remove("agent_slot");
+        else if (was != "agent" || !json.contains("agent_slot"))
+            json.insert("agent_slot", freeSlot);
         if (!kind.isEmpty())
             json.remove("image");
         // What the old screen brought goes with it: a timer's length, and
@@ -924,6 +961,22 @@ void DeckModel::setTimerSeconds(int index, int seconds)
         return;
     edit(index, [&](QJsonObject &json) {
         json.insert("timer_seconds", std::clamp(seconds, MinTimerSeconds, MaxTimerSeconds));
+    });
+}
+
+bool DeckModel::isAgentKey(int index) const
+{
+    const QJsonObject entry = current(m_set, index);
+    return entry.value("live").toString() == "agent" && entry.value("image").toString().isEmpty()
+        && drawsLive(index, "agent");
+}
+
+void DeckModel::setAgentSlot(int index, int slot)
+{
+    if (!isAgentKey(index))
+        return;
+    edit(index, [&](QJsonObject &json) {
+        json.insert("agent_slot", std::clamp(slot, MinAgentSlot, MaxAgentSlot));
     });
 }
 
