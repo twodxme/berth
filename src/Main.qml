@@ -52,7 +52,7 @@ ApplicationWindow {
 
     // A menu that is open counts too: its keys are its own.
     readonly property bool dialogOpen: confirm.visible || folderConfirm.visible || crop.visible || overlay.visible
-                                       || rules.visible
+                                       || rules.visible || about.visible
                                        || setMenu.dialogOpen || setMenu.popupOpen || inPopup(activeFocusItem)
 
     function inPopup(item) {
@@ -320,7 +320,8 @@ ApplicationWindow {
         // Some keyboards report "?" with Shift held, some without.
         sequences: ["?", "Shift+?"]
         context: Qt.ApplicationShortcut
-        enabled: !confirm.visible && !folderConfirm.visible && !crop.visible && !rules.visible && !setMenu.dialogOpen
+        enabled: !confirm.visible && !folderConfirm.visible && !crop.visible && !rules.visible && !about.visible
+                 && !setMenu.dialogOpen
         onActivated: overlay.visible ? overlay.close() : overlay.open()
     }
     Shortcut {
@@ -519,6 +520,7 @@ ApplicationWindow {
                 onPictureDropped: (index, path) => win.cropPicture(index, path)
                 onChangeRequested: actionLibrary.focusSearch()
                 onRulesRequested: rules.open()
+                onAboutRequested: about.open()
                 onFailed: (message) => win.problem = message
                 onClearRequested: (index) => win.clearItem(index)
             }
@@ -687,6 +689,16 @@ ApplicationWindow {
     ShortcutsOverlay {
         id: overlay
         unit: win.unit
+        onAboutRequested: {
+            overlay.close()
+            about.open()
+        }
+    }
+
+    AboutPadDialog {
+        id: about
+        unit: win.unit
+        onClosed: padView.forceActiveFocus()
     }
 
     AppRulesDialog {

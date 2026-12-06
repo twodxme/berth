@@ -3,6 +3,7 @@
 // Offscreen harness for the Berth window: drives the real Main.qml against
 // tests/fake-streamdock and a scratch live folder, and saves screenshots.
 // Usage: harness <scenario> <outdir>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -20,6 +21,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QTest>
 #include <QTimer>
 
@@ -32,6 +34,7 @@
 #include "iconcatalog.h"
 #include "imageimport.h"
 #include "liveview.h"
+#include "padinfo.h"
 #include "padsettings.h"
 #include "setlist.h"
 #include "status.h"
@@ -488,8 +491,11 @@ int main(int argc, char *argv[])
     // A pad service that lists its features, the pad's own brightness
     // actions among them; knob-preset-small's service predates the list.
     if (scenario == "knob-preset" || scenario.startsWith("folder-") || scenario.startsWith("key-timer")
-        || scenario == "key-agents")
+        || scenario == "key-agents" || scenario == "about-pad" || scenario == "about-pad-small")
         qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles,info");
+    // about-pad-old: a service that lists its features, `info` not among them.
+    if (scenario == "about-pad-old")
+        qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles");
     // A streamdock that predates `sets`: every call fails as too old.
     if (scenario == "status-tooold" || scenario == "pad-tooold")
         qputenv("FAKE_OLD", "1");
@@ -585,6 +591,7 @@ int main(int argc, char *argv[])
     // at the smallest window.
     writeFile(root + "/lang/language", scenario.startsWith("de") || scenario == "key-live-small" || scenario == "knob-preset-small"
                                                    || scenario == "folder-small" || scenario == "key-timer-small"
+                                                   || scenario == "about-pad-small"
                                              ? "de\n" : "en\n");
     const QString catalogs = QString(HARNESS_DIR) + "/i18n";
     Translator translator(root + "/lang/language", catalogs);
@@ -629,6 +636,8 @@ int main(int argc, char *argv[])
     Driver rulesDriver(program, setsRoot);
     AppRules appRules(&rulesDriver, &sets, setsRoot);
     appRules.refresh();
+    Driver infoDriver(program, setsRoot);
+    PadInfo padInfo(&infoDriver, BERTH_VERSION);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &library, &ActionLibrary::retranslate);
@@ -647,6 +656,7 @@ int main(int argc, char *argv[])
     context->setContextProperty("picker", &picker);
     context->setContextProperty("padSettings", &padSettings);
     context->setContextProperty("appRules", &appRules);
+    context->setContextProperty("padInfo", &padInfo);
     // The README picture is 1280 x 800 from the start: offscreen, a window
     // that grows after it is shown keeps drawing at its first size.
     if (scenario == "screenshot")
@@ -783,7 +793,7 @@ int main(int argc, char *argv[])
                                     QString("padSettingsTitle"), QString("padAwayOff"), QString("padAwayOffText"),
                                     QString("padNightDim"), QString("padNightDimText"), QString("padNightNote"),
                                     QString("padNightBrightness"), QString("padNightBrightnessValue"),
-                                    QString("padAppRules"), QString("padAppRulesText")}) {
+                                    QString("padAppRules"), QString("padAppRulesText"), QString("padAbout")}) {
             auto *it = item(name);
             if (!it) {
                 bad << name + " missing";
@@ -3543,6 +3553,125 @@ int main(int argc, char *argv[])
                 report("folder-edit: kept: key4=%s pages=%d %s\n", qPrintable(deck.item(3).value("kind").toString()),
                        int(kept.size()), deck.item(3).value("kind") == "empty" && kept.size() == 2 ? "OK" : "FAILED");
             }
+        }
+    } else if (scenario.startsWith("about-pad")) {
+        // About this pad, opened from Pad settings.
+        const bool small = scenario == "about-pad-small", old = scenario == "about-pad-old";
+        if (small) {
+            window->resize(900, 640);
+            QTest::qWait(300);
+        }
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(600);
+        auto infoCalls = [&] { return int(cliLog().split('\n').filter(QRegularExpression("^info ")).size()); };
+        const int callsBefore = infoCalls();
+        if (QQuickItem *button = item("padAbout"))
+            clickItem(button);
+        QTest::qWait(800);
+        QObject *dialogObject = engine.rootObjects().first()->findChild<QObject *>("aboutPadDialog");
+        QQuickItem *card = dialogObject ? dialogObject->property("background").value<QQuickItem *>() : nullptr;
+        const bool open = card && card->isVisible() && card->opacity() > 0.99;
+        report("%s: dialog open=%d info calls=%d %s\n", qPrintable(scenario), open, infoCalls() - callsBefore,
+               open && infoCalls() - callsBefore == (old ? 0 : 1) ? "OK" : "FAILED");
+        auto text = [&](const QString &name) {
+            QQuickItem *it = item(name);
+            return it && it->isVisible() ? it->property("text").toString() : QString("<hidden>");
+        };
+        // Every row inside the card, its words whole.
+        auto fit = [&] {
+            QStringList bad;
+            if (!card)
+                return QString("no dialog");
+            const QRectF box = card->mapRectToScene(QRectF(0, 0, card->width(), card->height()));
+            if (!QRectF(0, 0, window->width(), window->height()).contains(box))
+                bad << "dialog outside the window";
+            int rows = 0;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+                const QString name = it->objectName();
+                if (it->isVisible() && (name.startsWith("aboutLabel-") || name.startsWith("aboutValue-")
+                                        || name.startsWith("aboutDetail-") || name.startsWith("aboutSection-")
+                                        || name.startsWith("aboutNote-") || name == "aboutOldNote"
+                                        || name == "aboutCopySerial")) {
+                    ++rows;
+                    const QRectF r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height()));
+                    if (!box.contains(r))
+                        bad << name + " outside";
+                    if (r.width() < 1 || r.height() < 1)
+                        bad << name + " empty";
+                    if (it->property("truncated").toBool())
+                        bad << name + " truncated";
+                    if (it->property("contentWidth").isValid() && it->property("contentWidth").toReal() > it->width() + 1)
+                        bad << name + " too wide";
+                }
+                for (QQuickItem *c : it->childItems())
+                    walk(c);
+            };
+            walk(card->parentItem());
+            if (rows == 0)
+                bad << "no rows";
+            return bad.join(", ");
+        };
+        if (old) {
+            QQuickItem *copy = item("aboutCopy");
+            const QString note = text("aboutOldNote");
+            const QString bad = fit();
+            report("about-pad-old: note='%s' copy enabled=%d rows=%d problems=[%s] %s\n", qPrintable(note),
+                   copy && copy->isEnabled(), item("aboutValue-serial") != nullptr, qPrintable(bad),
+                   note.startsWith("This pad service cannot tell") && copy && !copy->isEnabled()
+                           && !item("aboutValue-serial") && bad.isEmpty() ? "OK" : "FAILED");
+            grab("about-pad-old");
+        } else {
+            const QString bad = fit();
+            const QString serial = text("aboutValue-serial"), since = text("aboutDetail-connectedSince");
+            const QString layout = text("aboutValue-layout");
+            const QString wantSince = small ? "Seit 2 Std. 14 Min. verbunden" : "Connected for 2 h 14 min";
+            const QString wantLayout = small ? "15 Tasten, 3 kleine Bildschirme, 2 runde Tasten, Drehknopf"
+                                             : "15 keys, 3 small screens, 2 buttons, knob";
+            report("%s: serial='%s' since='%s' layout='%s' problems=[%s] %s\n", qPrintable(scenario), qPrintable(serial),
+                   qPrintable(since), qPrintable(layout), qPrintable(bad),
+                   serial == "TESTSERIAL01" && since == wantSince && layout == wantLayout && bad.isEmpty() ? "OK"
+                                                                                                          : "FAILED");
+            grab(scenario);
+        }
+        if (scenario == "about-pad") {
+            // Copy: every row as "Label: value", and the button says so.
+            QGuiApplication::clipboard()->clear();
+            if (QQuickItem *copy = item("aboutCopy"))
+                clickItem(copy);
+            QTest::qWait(300);
+            const QStringList lines = QGuiApplication::clipboard()->text().split('\n');
+            report("about-pad: copied %d lines, button '%s' %s\n", int(lines.size()), qPrintable(text("aboutCopy")),
+                   lines.size() == 18 && lines.contains("Serial number: TESTSERIAL01")
+                           && lines.contains("Berth version: " BERTH_VERSION) && text("aboutCopy") == "Copied"
+                       ? "OK" : "FAILED");
+            // The serial number alone.
+            if (QQuickItem *copySerial = item("aboutCopySerial"))
+                clickItem(copySerial);
+            QTest::qWait(300);
+            report("about-pad: serial copied='%s' %s\n", qPrintable(QGuiApplication::clipboard()->text()),
+                   QGuiApplication::clipboard()->text() == "TESTSERIAL01" ? "OK" : "FAILED");
+            // Asked again every 10 s while open, never while closed.
+            QTest::qWait(10200);
+            const int whileOpen = infoCalls() - callsBefore;
+            key(Qt::Key_Escape);
+            QTest::qWait(10500);
+            const int afterClose = infoCalls() - callsBefore;
+            report("about-pad: info calls while open=%d after close=%d open=%d %s\n", whileOpen, afterClose,
+                   card && card->isVisible(), whileOpen == 2 && afterClose == 2 && !(card && card->isVisible())
+                       ? "OK" : "FAILED");
+            // From the "?" too.
+            if (QQuickItem *help = item("shortcutsButton"))
+                clickItem(help);
+            QTest::qWait(500);
+            if (QQuickItem *entry = item("shortcutsAbout"))
+                clickItem(entry);
+            QTest::qWait(800);
+            QQuickItem *shortcuts = nullptr;
+            if (QObject *o = engine.rootObjects().first()->findChild<QObject *>("shortcutsOverlay"))
+                shortcuts = o->property("background").value<QQuickItem *>();
+            report("about-pad: from ? open=%d shortcuts closed=%d %s\n", card && card->isVisible(),
+                   !(shortcuts && shortcuts->isVisible()),
+                   card && card->isVisible() && !(shortcuts && shortcuts->isVisible()) ? "OK" : "FAILED");
         }
     } else if (scenario == "screenshot") {
         // The README picture: the demo set, the default accent, and the

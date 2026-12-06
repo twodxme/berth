@@ -376,6 +376,34 @@ ERR
         out="$out${out:+, }\"$name\""
     done
     echo "{\"features\": [$out]}" ;;
+"info "*)
+    # A made-up pad (never a real serial or port): connected for 2 h 14 min,
+    # its program running for 1 d 3 h. FAKE_INFO_RAW is printed as it is
+    # instead; FAKE_NO_INFO=1 is a service from before the command.
+    if [ "${FAKE_NO_INFO:-}" = 1 ]; then
+        cat >&2 <<'ERR'
+Usage: streamdock [OPTIONS] COMMAND [ARGS]...
+Try 'streamdock --help' for help.
+╭─ Error ──────────────────────────────────────╮
+│ No such command 'info'.                      │
+╰──────────────────────────────────────────────╯
+ERR
+        exit 2
+    fi
+    if [ -n "${FAKE_INFO_RAW+set}" ]; then
+        printf '%s\n' "$FAKE_INFO_RAW"
+        exit 0
+    fi
+    now=$(date +%s)
+    cat <<JSON
+{"device": {"product": "Stream Dock N1", "usb_product": "Stream Dock N1", "manufacturer": "TESTMAKER",
+ "serial": "TESTSERIAL01", "vid_pid": "5548:1002", "port": "bus 1, port 4", "speed_mbps": 480, "count": 1,
+ "firmware": "V3.TEST.01", "connected": true, "connected_since": $((now - 8040))},
+ "service": {"version": "0.1.0", "started": $((now - 97200))},
+ "pad": {"keys": 15, "screens": 3, "buttons": 2, "knob": true, "key_px": 128, "set": "Daily", "page": "main",
+ "brightness": 80, "effective_brightness": 80, "style": "slate"}}
+JSON
+    ;;
 *)
     echo "fake-streamdock: unexpected: $*" >&2
     exit 2 ;;

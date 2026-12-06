@@ -19,6 +19,7 @@ HEADERS += \
     src/status.h \
     src/padfilewatcher.h \
     src/padlayout.h \
+    src/padinfo.h \
     src/padsettings.h \
     src/portalfilepicker.h \
     src/theme.h \
@@ -40,9 +41,14 @@ SOURCES += \
     src/imageimport.cpp \
     src/padfilewatcher.cpp \
     src/padlayout.cpp \
+    src/padinfo.cpp \
     src/padsettings.cpp \
     src/portalfilepicker.cpp \
     src/theme.cpp \
     src/translator.cpp
 
 RESOURCES += src/resources.qrc
+
+# The package's version, shown in About this pad.
+BERTH_VERSION = $$system(sed -n 's/^pkgver=//p' $$PWD/pkgbuild/PKGBUILD)
+DEFINES += BERTH_VERSION=\\\"$$BERTH_VERSION\\\"

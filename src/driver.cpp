@@ -66,6 +66,15 @@ void Driver::rules(const QJsonObject &change)
 // Not setsCall: `sets apps` reads Hyprland, not the sets root, and refuses --root.
 void Driver::apps() { run("apps", {"sets", "apps", "--json"}); }
 
+void Driver::info()
+{
+    QStringList args{"info"};
+    if (!m_root.isEmpty())
+        args << "--root" << m_root;
+    args << "--json";
+    run("info", args);
+}
+
 void Driver::writeSet(const QString &folder, const QJsonObject &set)
 {
     // The set travels on stdin: it can be large and must not hit argv limits.

@@ -20,6 +20,8 @@ Item {
     signal clearRequested(int index)
     // Pad settings' Switch sets by app: the window opens the rules.
     signal rulesRequested()
+    // Pad settings' About this pad: the window opens it.
+    signal aboutRequested()
 
     // The height the window gives the inspector: the pad's settings are
     // taller than the rest and get the room they need, on the grid; the
@@ -143,6 +145,7 @@ Item {
         height: Math.max(implicitHeight, parent.height)
         unit: inspector.unit
         onRulesRequested: inspector.rulesRequested()
+        onAboutRequested: inspector.aboutRequested()
         opacity: inspector.isPad ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }

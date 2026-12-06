@@ -22,6 +22,7 @@ set -- ${@:-a b c d e f g h i j k l m n o p q r s t v de de-d de-e de-min pad pa
     inspector-empty inspector-key-icon inspector-key-picture inspector-knob inspector-button inspector-row-drop \
     inspector-icon-keys inspector-revert apps-library apps-noicon icon-picker-apps de-icon-picker-apps inspector-follow-live pill-startup pill-noset \
     key-live key-live-off key-live-small key-live-oldservice key-timer key-agents key-timer-small knob-preset knob-preset-small folder-make folder-edit folder-small \
+    about-pad about-pad-small about-pad-old \
     keys-nav keys-delete keys-esc keys-slash shortcuts screenshot}
 for s in "$@"; do
     echo "=== $s"

@@ -17,6 +17,7 @@
 #include "iconcatalog.h"
 #include "imageimport.h"
 #include "liveview.h"
+#include "padinfo.h"
 #include "padsettings.h"
 #include "portalfilepicker.h"
 #include "setlist.h"
@@ -50,7 +51,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("berth");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(BERTH_VERSION);
 
     // Matches the window to berth.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
@@ -101,6 +102,9 @@ int main(int argc, char *argv[]) {
     padSettings.refresh();
     AppRules appRules(&rulesDriver, &sets, setsRoot);
     appRules.refresh();
+    // About this pad: asked only while its dialog is open.
+    Driver infoDriver(program, setsRoot);
+    PadInfo padInfo(&infoDriver, QCoreApplication::applicationVersion());
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &library, &ActionLibrary::retranslate);
@@ -119,6 +123,7 @@ int main(int argc, char *argv[]) {
     context->setContextProperty("picker", &picker);
     context->setContextProperty("padSettings", &padSettings);
     context->setContextProperty("appRules", &appRules);
+    context->setContextProperty("padInfo", &padInfo);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

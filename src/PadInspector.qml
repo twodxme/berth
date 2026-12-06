@@ -15,6 +15,8 @@ Item {
 
     // Switch sets by app was clicked: the window opens the rules.
     signal rulesRequested()
+    // About this pad was clicked: the window opens it.
+    signal aboutRequested()
 
     // Too old a service, or not read yet: nothing to change. A stopped
     // service still takes changes (they are only written down), so the
@@ -526,6 +528,13 @@ Item {
                         }
                     }
                     Item { Layout.fillWidth: true }
+                    // Which pad this is: serial number, firmware, uptime.
+                    InspectorButton {
+                        objectName: "padAbout"
+                        unit: inspector.unit
+                        text: qsTr("About this pad")
+                        onClicked: inspector.aboutRequested()
+                    }
                 }
             }
 

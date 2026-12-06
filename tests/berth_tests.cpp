@@ -12,6 +12,8 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSignalSpy>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QtTest>
 
 #include "actionlibrary.h"
@@ -24,6 +26,7 @@
 #include "imageimport.h"
 #include "liveview.h"
 #include "padlayout.h"
+#include "padinfo.h"
 #include "padsettings.h"
 #include "setlist.h"
 #include "status.h"
@@ -3924,6 +3927,223 @@ private slots:
         // Not on a control.
         model->applyAction(100, lib.entry(0));
         QCOMPARE(model->item(100).value("action").toString(), QString("none"));
+    }
+    // About this pad: `info --json` as the service prints it, made up.
+    static QJsonObject padInfoFixture()
+    {
+        return QJsonDocument::fromJson(R"({
+            "device": {"product": "Stream Dock N1", "usb_product": "Stream Dock N1", "manufacturer": "TESTMAKER",
+                       "serial": "TESTSERIAL01", "vid_pid": "5548:1002", "port": "bus 1, port 4",
+                       "speed_mbps": 480, "count": 1, "firmware": "V3.TEST.01", "connected": true,
+                       "connected_since": 1000000.0},
+            "service": {"version": "0.1.0", "started": 900000.0},
+            "pad": {"keys": 15, "screens": 3, "buttons": 2, "knob": true, "key_px": 128, "set": "Daily",
+                    "page": "main", "brightness": 80, "effective_brightness": 80, "style": "slate"}})")
+            .object();
+    }
+    // The rows of sections() as name -> "value" or "value | detail".
+    static QMap<QString, QString> padInfoRows(const QVariantList &sections)
+    {
+        QMap<QString, QString> rows;
+        for (const QVariant &section : sections)
+            for (const QVariant &row : section.toMap().value("rows").toList()) {
+                const QVariantMap r = row.toMap();
+                const QString detail = r.value("detail").toString();
+                rows[r.value("name").toString()] = r.value("value").toString() + (detail.isEmpty() ? "" : " | " + detail);
+            }
+        return rows;
+    }
+
+    void padInfoFormatsDurations()
+    {
+        QCOMPARE(PadInfo::formatDuration(45), QString("45 s"));
+        QCOMPARE(PadInfo::formatDuration(0), QString("0 s"));
+        QCOMPARE(PadInfo::formatDuration(-5), QString("0 s"));
+        QCOMPARE(PadInfo::formatDuration(60), QString("1 min"));
+        QCOMPARE(PadInfo::formatDuration(3 * 60 + 59), QString("3 min"));
+        QCOMPARE(PadInfo::formatDuration(2 * 3600 + 14 * 60 + 30), QString("2 h 14 min"));
+        QCOMPARE(PadInfo::formatDuration(3600), QString("1 h"));
+        QCOMPARE(PadInfo::formatDuration(86400 + 3 * 3600 + 59), QString("1 d 3 h"));
+        QCOMPARE(PadInfo::formatDuration(2 * 86400), QString("2 d"));
+    }
+
+    void driverReadsPadInfo()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake(), "/some/root");
+        QSignalSpy finished(&driver, &Driver::finished), failed(&driver, &Driver::failed);
+        driver.info();
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(finished.first().at(0).toString(), QString("info"));
+        const QJsonObject info = finished.first().at(1).toJsonValue().toObject();
+        QCOMPARE(info.value("device").toObject().value("serial").toString(), QString("TESTSERIAL01"));
+        QCOMPARE(info.value("pad").toObject().value("keys").toInt(), 15);
+        QCOMPARE(callsLogged(dir.filePath("log")), QStringList{"info --root /some/root --json"});
+        // A service from before the command says it is too old.
+        env.set("FAKE_NO_INFO", "1");
+        driver.info();
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.first().at(0).toString(), QString("info"));
+        QCOMPARE(failed.first().at(1).toString(), Driver::tooOldMessage());
+    }
+
+    void padInfoShowsTheRows()
+    {
+        PadInfo info(nullptr, "9.9.9");
+        QCOMPARE(info.sections(0), QVariantList());
+        QSignalSpy changed(&info, &PadInfo::changed);
+        info.setInfo(padInfoFixture());
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(info.loaded());
+        const double now = 1000000 + 2 * 3600 + 14 * 60;
+        const QVariantList sections = info.sections(now);
+        QCOMPARE(sections.size(), 3);
+        QCOMPARE(sections.at(0).toMap().value("title").toString(), QString("Device"));
+        QCOMPARE(sections.at(1).toMap().value("title").toString(), QString("Connection"));
+        QCOMPARE(sections.at(2).toMap().value("title").toString(), QString("Pad"));
+        QCOMPARE(sections.at(0).toMap().value("note").toString(), QString());
+        const auto rows = padInfoRows(sections);
+        QCOMPARE(rows.value("name"), QString("Stream Dock N1"));
+        QCOMPARE(rows.value("maker"), QString("TESTMAKER"));
+        QCOMPARE(rows.value("usbId"), QString("5548:1002"));
+        QCOMPARE(rows.value("serial"), QString("TESTSERIAL01"));
+        QCOMPARE(rows.value("firmware"), QString("V3.TEST.01"));
+        QCOMPARE(rows.value("port"), QString("bus 1, port 4"));
+        QCOMPARE(rows.value("speed"), QString("480 Mbit/s"));
+        QCOMPARE(rows.value("connected"), QString("Yes"));
+        QVERIFY(rows.value("connectedSince").endsWith(" | Connected for 2 h 14 min"));
+        QVERIFY(rows.value("started").endsWith(" | Pad program running for 1 d 6 h"));
+        QCOMPARE(rows.value("berthVersion"), QString("9.9.9"));
+        QCOMPARE(rows.value("serviceVersion"), QString("0.1.0"));
+        QCOMPARE(rows.value("layout"), QString("15 keys, 3 small screens, 2 buttons, knob"));
+        QCOMPARE(rows.value("keyPicture"), QString("128 px"));
+        QCOMPARE(rows.value("set"), QString("Daily"));
+        QCOMPARE(rows.value("page"), QString("main"));
+        QCOMPARE(rows.value("brightness"), QString("80%"));
+        QCOMPARE(rows.value("style"), QString("Slate"));
+        // A second later the uptime moves on without asking again.
+        QVERIFY(padInfoRows(info.sections(now + 60)).value("connectedSince").endsWith("Connected for 2 h 15 min"));
+    }
+
+    void padInfoSaysWhatIsMissing()
+    {
+        PadInfo info(nullptr, "9.9.9");
+        QJsonObject all = padInfoFixture();
+        QJsonObject device = all.value("device").toObject();
+        device.remove("firmware");
+        device.insert("serial", QJsonValue::Null);
+        device.insert("count", 2);
+        all.insert("device", device);
+        QJsonObject pad = all.value("pad").toObject();
+        pad.insert("effective_brightness", 25);
+        pad.remove("knob");
+        all.insert("pad", pad);
+        QJsonObject service = all.value("service").toObject();
+        service.insert("started", QJsonValue::Null);
+        all.insert("service", service);
+        info.setInfo(all);
+        QVariantList sections = info.sections(1000100);
+        auto rows = padInfoRows(sections);
+        QCOMPARE(rows.value("firmware"), QString("Not available"));
+        QCOMPARE(rows.value("serial"), QString("Not available"));
+        QCOMPARE(rows.value("started"), QString("Not available"));
+        QCOMPARE(rows.value("brightness"), QString("80% (now 25%)"));
+        QCOMPARE(rows.value("layout"), QString("15 keys, 3 small screens, 2 buttons"));
+        bool missingFlag = false;
+        for (const QVariant &row : sections.at(0).toMap().value("rows").toList())
+            if (row.toMap().value("name") == "firmware")
+                missingFlag = row.toMap().value("missing").toBool();
+        QVERIFY(missingFlag);
+        QCOMPARE(sections.at(0).toMap().value("note").toString(),
+                 QString("2 pads are attached. These details are for one of them."));
+        QVERIFY(!info.copySerial());
+
+        // Away: the pad is off.
+        pad.insert("effective_brightness", QJsonValue::Null);
+        all.insert("pad", pad);
+        info.setInfo(all);
+        QCOMPARE(padInfoRows(info.sections(1000100)).value("brightness"), QString("80% (off while away)"));
+
+        // No pad on USB: the device section says so, the connection says No.
+        all.insert("device", QJsonValue::Null);
+        info.setInfo(all);
+        sections = info.sections(1000100);
+        rows = padInfoRows(sections);
+        QCOMPARE(sections.at(0).toMap().value("note").toString(), QString("No pad attached"));
+        QCOMPARE(sections.at(0).toMap().value("rows").toList().size(), 0);
+        QCOMPARE(rows.value("connected"), QString("No"));
+        QCOMPARE(rows.value("connectedSince"), QString("Not available"));
+        // Not off while away when there is no pad to be off.
+        QCOMPARE(rows.value("brightness"), QString("80%"));
+
+        // Nothing known at all.
+        info.setInfo(QJsonObject());
+        rows = padInfoRows(info.sections(1000100));
+        QCOMPARE(rows.value("layout"), QString("Not available"));
+        QCOMPARE(rows.value("brightness"), QString("Not available"));
+        QCOMPARE(rows.value("serviceVersion"), QString("Not available"));
+        QCOMPARE(rows.value("berthVersion"), QString("9.9.9"));
+    }
+
+    void padInfoCopiesEveryRow()
+    {
+        PadInfo info(nullptr, "9.9.9");
+        info.setInfo(padInfoFixture());
+        const double now = 1000000 + 3 * 60;
+        info.copy(now);
+        const QStringList lines = QGuiApplication::clipboard()->text().split('\n');
+        QCOMPARE(lines, info.text(now).split('\n'));
+        QCOMPARE(lines.size(), 18);
+        QCOMPARE(lines.at(0), QString("Name: Stream Dock N1"));
+        QCOMPARE(lines.at(3), QString("Serial number: TESTSERIAL01"));
+        QCOMPARE(lines.at(6), QString("Speed: 480 Mbit/s"));
+        QCOMPARE(lines.at(7), QString("Connected: Yes"));
+        QVERIFY(lines.at(8).startsWith("Connected since: "));
+        QVERIFY(lines.at(8).endsWith(" (Connected for 3 min)"));
+        QCOMPARE(lines.at(12), QString("Layout: 15 keys, 3 small screens, 2 buttons, knob"));
+        QCOMPARE(lines.at(17), QString("Key style: Slate"));
+        for (const QString &line : lines)
+            QVERIFY2(line.contains(": "), qPrintable(line));
+        // The serial number alone.
+        QVERIFY(info.copySerial());
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("TESTSERIAL01"));
+        // No pad: its note is a line of its own.
+        QJsonObject all = padInfoFixture();
+        all.insert("device", QJsonValue::Null);
+        info.setInfo(all);
+        QVERIFY(info.text(now).split('\n').contains("No pad attached"));
+    }
+
+    void padInfoRefreshesFromTheService()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake());
+        PadInfo info(&driver, "9.9.9");
+        QSignalSpy changed(&info, &PadInfo::changed);
+        QVERIFY(!info.loaded());
+        info.refresh();
+        info.refresh();  // still out: not asked twice
+        QVERIFY(changed.wait(5000));
+        QVERIFY(info.loaded());
+        QCOMPARE(info.error(), QString());
+        QCOMPARE(padInfoRows(info.sections(QDateTime::currentSecsSinceEpoch())).value("serial"),
+                 QString("TESTSERIAL01"));
+        QVERIFY(padInfoRows(info.sections(QDateTime::currentSecsSinceEpoch())).value("connectedSince")
+                    .endsWith("Connected for 2 h 14 min"));
+        QCOMPARE(callsLogged(dir.filePath("log")), QStringList{"info --json"});
+        // A failure is told, and the last rows stay.
+        env.set("FAKE_INFO_RAW", R"({"error": "cannot read sysfs"})");
+        const int revision = info.revision();
+        info.refresh();
+        QVERIFY(changed.wait(5000));
+        QCOMPARE(info.error(), QString("cannot read sysfs"));
+        QVERIFY(info.revision() > revision);
+        QCOMPARE(padInfoRows(info.sections(0)).value("serial"), QString("TESTSERIAL01"));
     }
 };
 

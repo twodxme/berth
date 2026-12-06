@@ -6,9 +6,13 @@ import QtQuick.Layouts
 DialogCard {
     id: overlay
 
+    objectName: "shortcutsOverlay"
     title: qsTr("Shortcuts")
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     padding: unit * 3
+
+    // About this pad was clicked: the window opens it.
+    signal aboutRequested()
 
     ColumnLayout {
         spacing: overlay.unit * 2
@@ -67,6 +71,14 @@ DialogCard {
             wrapMode: Text.Wrap
             color: "#8a8a92"
             text: qsTr("Drop a picture file on a screen to use it there.")
+        }
+
+        // Which pad this is, from the "?" too.
+        InspectorButton {
+            objectName: "shortcutsAbout"
+            unit: overlay.unit
+            text: qsTr("About this pad")
+            onClicked: overlay.aboutRequested()
         }
     }
 }

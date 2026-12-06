@@ -13,7 +13,7 @@
 //
 // `op` in finished/failed is the Driver's own method name: "list", "show",
 // "write", "activate", "create", "rename", "duplicate", "remove", "pad",
-// "rules", "apps", "renderKey" (so "remove", not the CLI's "delete").
+// "rules", "apps", "info", "renderKey" (so "remove", not the CLI's "delete").
 //
 // Exactly one of finished/failed fires per call. `result` is the CLI's parsed
 // stdout JSON, except for write/activate/remove (`{"ok":true}`, passed
@@ -67,6 +67,9 @@ public:
     void rules(const QJsonObject &change = {});
     // The window classes of the open windows, lowercase and sorted.
     void apps();
+    // What pad is attached, since when, and how it is set up (`info --json`):
+    // {"device": {...} or null, "service": {...}, "pad": {...}}.
+    void info();
     // `iconImage`, when given, is the full path of the key's icon picture
     // (its icon_image), passed as --icon-image; `live`, when given, draws the
     // key as that live screen with sample values (--live).
