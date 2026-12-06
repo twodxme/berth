@@ -257,6 +257,11 @@ FocusScope {
                 else
                     deck.applyAction(chip.index, event.source.entry)
                 chip.forceActiveFocus()
+                // "Run a command": its command is typed here, in this chip.
+                if (event.source.entry.kind === "command" && event.source.entry.value === "") {
+                    event.source.consumed = true
+                    chip.focusCommand()
+                }
             }
         }
     }

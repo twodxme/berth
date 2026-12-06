@@ -29,6 +29,8 @@ Item {
     readonly property var inputs: knob ? [control + 1, control + 2, control] : [control]
     // The row the library's Enter fills: the one last focused, else Press.
     property int targetIndex: control
+    // The hold row, not a press row, was last used.
+    property bool targetHold: false
     // The two round buttons and the knob press can be held, on a service
     // that lists it; the knob's turns never are.
     readonly property bool holdOffered: control >= 0 && deck.features.indexOf("hold") >= 0
@@ -125,6 +127,7 @@ Item {
 
     onControlChanged: {
         targetIndex = control
+        targetHold = false
         editingLabel = false
     }
 
@@ -290,8 +293,11 @@ Item {
                             Layout.fillWidth: true
                             compact: true
                             index: row.modelData
-                            target: inspector.knob && inspector.targetIndex === row.modelData
-                            onActiveFocusChanged: if (activeFocus) inspector.targetIndex = row.modelData
+                            target: inspector.knob && inspector.targetIndex === row.modelData && !inspector.targetHold
+                            onActiveFocusChanged: if (activeFocus) {
+                                inspector.targetIndex = row.modelData
+                                inspector.targetHold = false
+                            }
                             onChangeRequested: inspector.changeRequested()
                         }
                     }
@@ -317,7 +323,11 @@ Item {
                         compact: true
                         hold: true
                         index: inspector.holdOffered ? inspector.control : -1
-                        onActiveFocusChanged: if (activeFocus) inspector.targetIndex = inspector.control
+                        target: inspector.knob && inspector.targetHold
+                        onActiveFocusChanged: if (activeFocus) {
+                            inspector.targetIndex = inspector.control
+                            inspector.targetHold = true
+                        }
                         onChangeRequested: inspector.holdChangeRequested()
                     }
                 }

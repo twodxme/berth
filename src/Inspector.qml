@@ -39,6 +39,8 @@ Item {
     readonly property bool isPad: index === deck.padIndex
     // Where the library's Enter puts an action: the selected key, or the
     // control row that has (or last had) the keyboard. None for the pad.
+    // ... and whether that is its hold (the chip last used) rather than its press.
+    readonly property bool targetHold: isControl ? controlEditor.targetHold : isScreen && keyEditor.targetHold
     readonly property int targetIndex: isControl ? controlEditor.targetIndex : isPad ? -1 : index
     // The screen a chosen picture goes on: the key, or the control's strip cell.
     readonly property int pictureIndex: isControl ? controlEditor.strip : isPad ? -1 : index

@@ -2684,7 +2684,8 @@ int main(int argc, char *argv[])
             window->resize(900, 640);
             QTest::qWait(300);
         }
-        if (scenario.startsWith("key-hold") && scenario != "key-hold-timer-hidden" && scenario != "key-hold-old-service") {
+        if (scenario.startsWith("key-hold") && scenario != "key-hold-timer-hidden" && scenario != "key-hold-old-service"
+            && scenario != "key-hold-command") {
             // Key 2 (index 1): a press is set first, then the hold.
             deck.setSelected(1);
             QTest::qWait(400);
@@ -2724,6 +2725,12 @@ int main(int argc, char *argv[])
                            && deck.item(1).value("command") == "echo tap" && deck.item(1).value("label") == "Web"
                        ? "OK" : "FAILED");
             // "Open folder" dragged to the hold: refused (found by search).
+            // The press chip is the one used now, so the list offers Open folder again.
+            if (QQuickItem *pc = item("actionChip-1")) {
+                const QPointF pp = pc->mapToScene(QPointF(pc->width() / 6, pc->height() / 2));
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, pp.toPoint());
+                QTest::qWait(200);
+            }
             library.setQuery(folderTitle);
             QTest::qWait(400);
             const int pages = deck.folderPath().size();
@@ -2765,6 +2772,79 @@ int main(int argc, char *argv[])
             report("key-hold: cleared hold=%s mark=%d %s\n", qPrintable(deck.holdItem(1).value("action").toString()),
                    int(deck.item(1).value("hasHold").toBool()),
                    deck.holdItem(1).value("action") == "none" && !deck.item(1).value("hasHold").toBool() ? "OK" : "FAILED");
+        } else if (scenario == "key-hold-command") {
+            // "Run a command" dragged onto a chip opens that chip's own field;
+            // Enter in the library fills the chip last used.
+            QString runTitle;
+            for (int i = 0; i < library.rowCount(); ++i)
+                if (library.entry(i).value("kind") == "command" && library.entry(i).value("value").toString().isEmpty())
+                    runTitle = library.entry(i).value("title").toString();
+            auto fieldFocused = [&](const QString &name) {
+                QQuickItem *f = item(name);
+                return f && f->hasActiveFocus();
+            };
+            deck.setSelected(1);
+            QTest::qWait(400);
+            deck.setAction(1, "command", "echo tap");
+            QTest::qWait(300);
+            library.setQuery(runTitle);
+            QTest::qWait(400);
+            dragRow(runTitle, item("holdChip-1"));
+            const bool holdField = fieldFocused("holdCommandField-1"), pressField = fieldFocused("commandField-1");
+            for (char ch : QByteArray("echo held")) QTest::keyClick(window, ch);
+            key(Qt::Key_Return);
+            QTest::qWait(300);
+            report("key-hold-command: drop on hold: hold field focused=%d press field focused=%d hold='%s' press='%s' %s\n",
+                   holdField, pressField, qPrintable(deck.holdItem(1).value("command").toString()),
+                   qPrintable(deck.item(1).value("command").toString()),
+                   holdField && !pressField && deck.holdItem(1).value("command") == "echo held"
+                           && deck.item(1).value("command") == "echo tap"
+                       ? "OK" : "FAILED");
+            grab("key-hold-command");
+            // The hold was the last used; a drop on the press still opens the press field.
+            dragRow(runTitle, item("actionChip-1"));
+            const bool pressField2 = fieldFocused("commandField-1"), holdField2 = fieldFocused("holdCommandField-1");
+            for (char ch : QByteArray("echo press")) QTest::keyClick(window, ch);
+            key(Qt::Key_Return);
+            QTest::qWait(300);
+            report("key-hold-command: drop on press: press field focused=%d hold field focused=%d press='%s' hold='%s' %s\n",
+                   pressField2, holdField2, qPrintable(deck.item(1).value("command").toString()),
+                   qPrintable(deck.holdItem(1).value("command").toString()),
+                   pressField2 && !holdField2 && deck.item(1).value("command") == "echo press"
+                           && deck.holdItem(1).value("command") == "echo held"
+                       ? "OK" : "FAILED");
+            // Enter fills the chip last used: click the hold chip, then Enter in the library.
+            QQuickItem *hold = item("holdChip-1");
+            const QPointF at = hold->mapToScene(QPointF(hold->width() / 6, hold->height() / 2));
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, at.toPoint());
+            QTest::qWait(200);
+            library.setQuery("Terminal");
+            QTest::qWait(300);
+            QMetaObject::invokeMethod(item("actionLibrary"), "focusSearch");
+            QTest::qWait(200);
+            key(Qt::Key_Return);
+            QTest::qWait(300);
+            report("key-hold-command: Enter with hold chip used: hold='%s' press='%s' %s\n",
+                   qPrintable(deck.holdItem(1).value("command").toString()),
+                   qPrintable(deck.item(1).value("command").toString()),
+                   deck.holdItem(1).value("command") == "omarchy-launch-terminal"
+                           && deck.item(1).value("command") == "echo press"
+                       ? "OK" : "FAILED");
+            // And the press chip, once it is the one used.
+            QQuickItem *press = item("actionChip-1");
+            const QPointF at2 = press->mapToScene(QPointF(press->width() / 6, press->height() / 2));
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, at2.toPoint());
+            QTest::qWait(200);
+            library.setQuery("Browser");
+            QMetaObject::invokeMethod(item("actionLibrary"), "focusSearch");
+            QTest::qWait(300);
+            key(Qt::Key_Return);
+            QTest::qWait(300);
+            report("key-hold-command: Enter with press chip used: press='%s' hold='%s' %s\n",
+                   qPrintable(deck.item(1).value("command").toString()),
+                   qPrintable(deck.holdItem(1).value("command").toString()),
+                   deck.item(1).value("command") != "echo press" && deck.holdItem(1).value("command") == "omarchy-launch-terminal"
+                       ? "OK" : "FAILED");
         } else if (scenario == "key-hold-timer-hidden") {
             deck.setSelected(5);
             QTest::qWait(400);
@@ -2817,12 +2897,35 @@ int main(int argc, char *argv[])
                            && deck.item(102).value("command") == "pamixer -t"
                            && deck.holdItem(103).value("action") == "none"
                        ? "OK" : "FAILED");
+            // The hold chip is the one target: only it is highlighted, and Enter in
+            // the library fills it.
+            QQuickItem *holdChipItem = item("holdChip-102");
+            const QPointF hp = holdChipItem->mapToScene(QPointF(holdChipItem->width() / 6, holdChipItem->height() / 2));
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, hp.toPoint());
+            QTest::qWait(300);
+            const bool holdTarget = item("holdChip-102")->property("target").toBool();
+            const bool pressTarget = item("actionChip-102")->property("target").toBool();
+            report("control-hold: hold chip used: hold highlighted=%d press highlighted=%d %s\n", holdTarget, pressTarget,
+                   holdTarget && !pressTarget ? "OK" : "FAILED");
             grab(small ? "control-hold-small" : "control-hold-knob-press");
+            library.setQuery(titleOf("command", "omarchy-audio-output-volume mute-toggle"));
+            QMetaObject::invokeMethod(item("actionLibrary"), "focusSearch");
+            QTest::qWait(300);
+            key(Qt::Key_Return);
+            QTest::qWait(300);
+            report("control-hold: Enter fills hold='%s' press='%s' %s\n",
+                   qPrintable(deck.holdItem(102).value("command").toString()),
+                   qPrintable(deck.item(102).value("command").toString()),
+                   deck.holdItem(102).value("command") == "omarchy-audio-output-volume mute-toggle"
+                           && deck.item(102).value("command") == "pamixer -t"
+                       ? "OK" : "FAILED");
+            library.setQuery("");
+            QTest::qWait(200);
             deck.save();
             QTest::qWait(800);
             const QJsonObject saved = savedControl("knob_press");
             report("control-hold: saved %s %s\n", QJsonDocument(saved).toJson(QJsonDocument::Compact).constData(),
-                   saved.value("hold_command") == "omarchy-audio-output-volume raise" && saved.value("command") == "pamixer -t"
+                   saved.value("hold_command") == "omarchy-audio-output-volume mute-toggle" && saved.value("command") == "pamixer -t"
                        ? "OK" : "FAILED");
             // A round button gets the same row.
             deck.setSelected(100);

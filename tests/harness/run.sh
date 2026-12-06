@@ -24,7 +24,7 @@ set -- ${@:-a b c d e f g h i j k l m n o p q r s t v de de-d de-e de-min pad pa
     key-live key-live-off key-live-small key-live-oldservice key-timer key-agents key-timer-small knob-preset knob-preset-small folder-make folder-edit folder-small \
     about-pad about-pad-small about-pad-old about-pad-stopped \
     keys-nav keys-delete keys-esc keys-slash shortcuts key-drag-swap key-copy-paste key-paste-other-set key-context-menu de-shortcuts-small \
-    key-hold key-hold-timer-hidden key-hold-old-service control-hold-knob-press key-hold-small control-hold-small screenshot}
+    key-hold key-hold-command key-hold-timer-hidden key-hold-old-service control-hold-knob-press key-hold-small control-hold-small screenshot}
 for s in "$@"; do
     echo "=== $s"
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi QSG_RENDER_LOOP=basic QT_FORCE_STDERR_LOGGING=1 \

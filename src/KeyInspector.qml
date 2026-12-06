@@ -168,10 +168,15 @@ Item {
     // When held: on a key a service with the feature lists, but not on a
     // timer (it resets itself) or a strip cell. The chips shrink to a line
     // each to make room.
+    // The hold chip, not the press chip, was the one last used.
+    property bool targetHold: false
     readonly property bool holdOffered: showAction && !isTimer && deck.features.indexOf("hold") >= 0
                                         && index >= 0 && index < deck.gridCount
 
-    onIndexChanged: reload(true)
+    onIndexChanged: {
+        targetHold = false
+        reload(true)
+    }
     Component.onCompleted: reload(true)
     Connections {
         target: deck
@@ -625,6 +630,7 @@ Item {
                 unit: inspector.unit
                 Layout.fillWidth: true
                 index: inspector.showAction ? inspector.index : -1
+                onActiveFocusChanged: if (activeFocus) inspector.targetHold = false
                 onChangeRequested: inspector.changeRequested()
             }
             // A folder key: edit the keys inside it.
@@ -663,6 +669,7 @@ Item {
                     unit: inspector.unit
                     Layout.fillWidth: true
                     index: inspector.holdOffered ? inspector.index : -1
+                    onActiveFocusChanged: if (activeFocus) inspector.targetHold = true
                     onChangeRequested: inspector.holdChangeRequested()
                 }
             }

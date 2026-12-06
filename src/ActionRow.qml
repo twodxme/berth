@@ -162,7 +162,8 @@ Item {
         onReleased: {
             if (!proxy.Drag.active)
                 return
-            if (proxy.Drag.drop() !== Qt.IgnoreAction)
+            proxy.consumed = false
+            if (proxy.Drag.drop() !== Qt.IgnoreAction && !proxy.consumed)
                 row.dropped()
         }
         onDoubleClicked: row.activated()
@@ -173,6 +174,9 @@ Item {
     Item {
         id: proxy
         readonly property var entry: row.entry
+        // A drop target that dealt with the entry's follow-up itself (a
+        // chip opening its command field) sets this.
+        property bool consumed: false
         width: row.unit * 6
         height: width
         visible: Drag.active
