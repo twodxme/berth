@@ -2,7 +2,7 @@
 
 # Berth
 
-Edit what your Stream Dock N1 shows. Berth draws the pad as it is right now, lets you pick any key or control, and change its picture, label, colour and action. Save, and the pad follows.
+Edit what your Stream Dock N1 shows. Berth draws the pad as it is right now, lets you pick any key or control, and change its picture, label, colour and action. Save, and the pad follows. More at [twodxme.com/berth](https://twodxme.com/berth/).
 
 ## The window
 
