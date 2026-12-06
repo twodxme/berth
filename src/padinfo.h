@@ -43,14 +43,15 @@ public:
 
     Q_INVOKABLE QVariantList sections(double now) const;
     // Every row as a "Label: value" line (a detail in brackets after it),
-    // and every note as a line of its own.
+    // and every note as a line of its own; plain spaces throughout.
     Q_INVOKABLE QString text(double now) const;
     // text(now) to the clipboard.
     Q_INVOKABLE void copy(double now) const;
     // The serial number alone to the clipboard; false when it is unknown.
     Q_INVOKABLE bool copySerial() const;
 
-    // "45 s", "3 min", "2 h 14 min", "1 d 3 h", in whole units, rounded down.
+    // "45 s", "3 min", "2 h 14 min", "1 d 3 h", in whole units, rounded down,
+    // with no-break spaces so it never wraps.
     static QString formatDuration(qint64 seconds);
 
 signals:

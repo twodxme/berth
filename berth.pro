@@ -49,6 +49,4 @@ SOURCES += \
 
 RESOURCES += src/resources.qrc
 
-# The package's version, shown in About this pad.
-BERTH_VERSION = $$system(sed -n 's/^pkgver=//p' $$PWD/pkgbuild/PKGBUILD)
-DEFINES += BERTH_VERSION=\\\"$$BERTH_VERSION\\\"
+include(version.pri)

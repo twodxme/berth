@@ -12,5 +12,4 @@ SOURCES += harness.cpp $$SRC/actionlibrary.cpp $$SRC/appcatalog.cpp $$SRC/apprul
            $$SRC/theme.cpp $$SRC/translator.cpp
 RESOURCES += $$SRC/resources.qrc
 DEFINES += HARNESS_DIR=\\\"$$PWD\\\"
-BERTH_VERSION = $$system(sed -n 's/^pkgver=//p' $$PWD/../../pkgbuild/PKGBUILD)
-DEFINES += BERTH_VERSION=\\\"$$BERTH_VERSION\\\"
+include(../../version.pri)

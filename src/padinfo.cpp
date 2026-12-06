@@ -29,6 +29,18 @@ QString field(const QJsonObject &object, const QString &key)
     return {};
 }
 
+// A number and its unit stay on one line: "2 h 14 min" never wraps.
+const QChar nbsp(0x00A0);
+QString unbroken(QString text) { return text.replace(' ', nbsp); }
+// A count's number stays with its first word: "3 small" never wraps apart.
+QString countText(QString text)
+{
+    const int space = text.indexOf(' ');
+    if (space >= 0)
+        text[space] = nbsp;
+    return text;
+}
+
 QString localTime(double epoch)
 {
     return QLocale().toString(QDateTime::fromSecsSinceEpoch(qint64(epoch)), QLocale::ShortFormat);
@@ -84,12 +96,12 @@ QString PadInfo::formatDuration(qint64 seconds)
     seconds = qMax<qint64>(0, seconds);
     const qint64 days = seconds / 86400, hours = seconds % 86400 / 3600, minutes = seconds % 3600 / 60;
     if (days > 0)
-        return hours > 0 ? tr("%1 d %2 h").arg(days).arg(hours) : tr("%1 d").arg(days);
+        return unbroken(hours > 0 ? tr("%1 d %2 h").arg(days).arg(hours) : tr("%1 d").arg(days));
     if (hours > 0)
-        return minutes > 0 ? tr("%1 h %2 min").arg(hours).arg(minutes) : tr("%1 h").arg(hours);
+        return unbroken(minutes > 0 ? tr("%1 h %2 min").arg(hours).arg(minutes) : tr("%1 h").arg(hours));
     if (minutes > 0)
-        return tr("%1 min").arg(minutes);
-    return tr("%1 s").arg(seconds);
+        return unbroken(tr("%1 min").arg(minutes));
+    return unbroken(tr("%1 s").arg(seconds));
 }
 
 QVariantList PadInfo::sections(double now) const
@@ -142,11 +154,11 @@ QVariantList PadInfo::sections(double now) const
     // Pad: how it is laid out and set up.
     QStringList layout;
     if (pad.value("keys").isDouble())
-        layout << tr("%n keys", "", pad.value("keys").toInt());
+        layout << countText(tr("%n keys", "", pad.value("keys").toInt()));
     if (pad.value("screens").isDouble())
-        layout << tr("%n small screens", "", pad.value("screens").toInt());
+        layout << countText(tr("%n small screens", "", pad.value("screens").toInt()));
     if (pad.value("buttons").isDouble())
-        layout << tr("%n buttons", "", pad.value("buttons").toInt());
+        layout << countText(tr("%n buttons", "", pad.value("buttons").toInt()));
     if (pad.value("knob").toBool())
         layout << tr("knob");
     const QString keyPx = field(pad, "key_px");
@@ -161,6 +173,8 @@ QVariantList PadInfo::sections(double now) const
         else if (effective.isDouble() && effective.toInt() != set)
             brightness += " " + tr("(now %1%)").arg(effective.toInt());
     }
+    // The main page has the breadcrumb's name for it.
+    const QString page = field(pad, "page");
     const QString style = field(pad, "style");
     const QString styleName = style == "slate" ? tr("Slate")
                             : style == "neon"  ? tr("Neon")
@@ -170,7 +184,7 @@ QVariantList PadInfo::sections(double now) const
     padRows << row("layout", tr("Layout"), layout.join(", "))
             << row("keyPicture", tr("Key picture"), keyPx.isEmpty() ? QString() : tr("%1 px").arg(keyPx))
             << row("set", tr("Set"), field(pad, "set"))
-            << row("page", tr("Page"), field(pad, "page"))
+            << row("page", tr("Page"), page == "main" ? tr("Main") : page)
             << row("brightness", tr("Brightness"), brightness)
             << row("style", tr("Key style"), styleName);
 
@@ -195,7 +209,8 @@ QString PadInfo::text(double now) const
         if (!section.value("note").toString().isEmpty())
             lines << section.value("note").toString();
     }
-    return lines.join('\n');
+    // Plain spaces on the clipboard.
+    return lines.join('\n').replace(nbsp, ' ');
 }
 
 void PadInfo::copy(double now) const

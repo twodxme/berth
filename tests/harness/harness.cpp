@@ -27,6 +27,7 @@
 
 #include "actionlibrary.h"
 #include "appcatalog.h"
+#include "berth_version.h"
 #include "apprules.h"
 #include "deckmodel.h"
 #include "driver.h"
@@ -3622,15 +3623,19 @@ int main(int argc, char *argv[])
             grab("about-pad-old");
         } else {
             const QString bad = fit();
-            const QString serial = text("aboutValue-serial"), since = text("aboutDetail-connectedSince");
-            const QString layout = text("aboutValue-layout");
+            const QString serial = text("aboutValue-serial");
+            // No-break spaces keep numbers with their units; compared as spaces.
+            const QString since = text("aboutDetail-connectedSince").replace(QChar(0x00A0), ' ');
+            const QString layout = text("aboutValue-layout").replace(QChar(0x00A0), ' ');
+            const QString page = text("aboutValue-page");
             const QString wantSince = small ? "Seit 2 Std. 14 Min. verbunden" : "Connected for 2 h 14 min";
             const QString wantLayout = small ? "15 Tasten, 3 kleine Bildschirme, 2 runde Tasten, Drehknopf"
                                              : "15 keys, 3 small screens, 2 buttons, knob";
-            report("%s: serial='%s' since='%s' layout='%s' problems=[%s] %s\n", qPrintable(scenario), qPrintable(serial),
-                   qPrintable(since), qPrintable(layout), qPrintable(bad),
-                   serial == "TESTSERIAL01" && since == wantSince && layout == wantLayout && bad.isEmpty() ? "OK"
-                                                                                                          : "FAILED");
+            report("%s: serial='%s' since='%s' layout='%s' page='%s' problems=[%s] %s\n", qPrintable(scenario),
+                   qPrintable(serial), qPrintable(since), qPrintable(layout), qPrintable(page), qPrintable(bad),
+                   serial == "TESTSERIAL01" && since == wantSince && layout == wantLayout
+                           && page == (small ? "Hauptseite" : "Main") && bad.isEmpty()
+                       ? "OK" : "FAILED");
             grab(scenario);
         }
         if (scenario == "about-pad") {

@@ -10,6 +10,7 @@
 
 #include "actionlibrary.h"
 #include "appcatalog.h"
+#include "berth_version.h"
 #include "apprules.h"
 #include "cli.h"
 #include "deckmodel.h"

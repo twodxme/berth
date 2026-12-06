@@ -3941,7 +3941,9 @@ private slots:
                     "page": "main", "brightness": 80, "effective_brightness": 80, "style": "slate"}})")
             .object();
     }
-    // The rows of sections() as name -> "value" or "value | detail".
+    static QString nbspToSpace(QString text) { return text.replace(QChar(0x00A0), ' '); }
+    // The rows of sections() as name -> "value" or "value | detail", no-break
+    // spaces read as spaces.
     static QMap<QString, QString> padInfoRows(const QVariantList &sections)
     {
         QMap<QString, QString> rows;
@@ -3949,22 +3951,27 @@ private slots:
             for (const QVariant &row : section.toMap().value("rows").toList()) {
                 const QVariantMap r = row.toMap();
                 const QString detail = r.value("detail").toString();
-                rows[r.value("name").toString()] = r.value("value").toString() + (detail.isEmpty() ? "" : " | " + detail);
+                rows[r.value("name").toString()] =
+                    nbspToSpace(r.value("value").toString() + (detail.isEmpty() ? "" : " | " + detail));
             }
         return rows;
     }
 
     void padInfoFormatsDurations()
     {
-        QCOMPARE(PadInfo::formatDuration(45), QString("45 s"));
-        QCOMPARE(PadInfo::formatDuration(0), QString("0 s"));
-        QCOMPARE(PadInfo::formatDuration(-5), QString("0 s"));
-        QCOMPARE(PadInfo::formatDuration(60), QString("1 min"));
-        QCOMPARE(PadInfo::formatDuration(3 * 60 + 59), QString("3 min"));
-        QCOMPARE(PadInfo::formatDuration(2 * 3600 + 14 * 60 + 30), QString("2 h 14 min"));
-        QCOMPARE(PadInfo::formatDuration(3600), QString("1 h"));
-        QCOMPARE(PadInfo::formatDuration(86400 + 3 * 3600 + 59), QString("1 d 3 h"));
-        QCOMPARE(PadInfo::formatDuration(2 * 86400), QString("2 d"));
+        // No-break spaces keep a duration on one line; here they read as spaces.
+        const auto formatDuration = [](qint64 s) { return nbspToSpace(PadInfo::formatDuration(s)); };
+        QVERIFY(PadInfo::formatDuration(2 * 3600 + 14 * 60).contains(QChar(0x00A0)));
+        QVERIFY(!PadInfo::formatDuration(2 * 3600 + 14 * 60).contains(' '));
+        QCOMPARE(formatDuration(45), QString("45 s"));
+        QCOMPARE(formatDuration(0), QString("0 s"));
+        QCOMPARE(formatDuration(-5), QString("0 s"));
+        QCOMPARE(formatDuration(60), QString("1 min"));
+        QCOMPARE(formatDuration(3 * 60 + 59), QString("3 min"));
+        QCOMPARE(formatDuration(2 * 3600 + 14 * 60 + 30), QString("2 h 14 min"));
+        QCOMPARE(formatDuration(3600), QString("1 h"));
+        QCOMPARE(formatDuration(86400 + 3 * 3600 + 59), QString("1 d 3 h"));
+        QCOMPARE(formatDuration(2 * 86400), QString("2 d"));
     }
 
     void driverReadsPadInfo()
@@ -4021,9 +4028,17 @@ private slots:
         QCOMPARE(rows.value("layout"), QString("15 keys, 3 small screens, 2 buttons, knob"));
         QCOMPARE(rows.value("keyPicture"), QString("128 px"));
         QCOMPARE(rows.value("set"), QString("Daily"));
-        QCOMPARE(rows.value("page"), QString("main"));
+        // The main page by the breadcrumb's name; another page by its own.
+        QCOMPARE(rows.value("page"), QString("Main"));
         QCOMPARE(rows.value("brightness"), QString("80%"));
         QCOMPARE(rows.value("style"), QString("Slate"));
+        QJsonObject inFolder = padInfoFixture();
+        QJsonObject folderPad = inFolder.value("pad").toObject();
+        folderPad.insert("page", "Tools");
+        inFolder.insert("pad", folderPad);
+        PadInfo folder(nullptr, "9.9.9");
+        folder.setInfo(inFolder);
+        QCOMPARE(padInfoRows(folder.sections(now)).value("page"), QString("Tools"));
         // A second later the uptime moves on without asking again.
         QVERIFY(padInfoRows(info.sections(now + 60)).value("connectedSince").endsWith("Connected for 2 h 15 min"));
     }
@@ -4105,8 +4120,10 @@ private slots:
         QVERIFY(lines.at(8).endsWith(" (Connected for 3 min)"));
         QCOMPARE(lines.at(12), QString("Layout: 15 keys, 3 small screens, 2 buttons, knob"));
         QCOMPARE(lines.at(17), QString("Key style: Slate"));
+        QCOMPARE(lines.at(15), QString("Page: Main"));
         for (const QString &line : lines)
             QVERIFY2(line.contains(": "), qPrintable(line));
+        QVERIFY(!QGuiApplication::clipboard()->text().contains(QChar(0x00A0)));
         // The serial number alone.
         QVERIFY(info.copySerial());
         QCOMPARE(QGuiApplication::clipboard()->text(), QString("TESTSERIAL01"));
