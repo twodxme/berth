@@ -4,3 +4,4 @@ build/
 /pkgbuild/src/
 *.pkg.tar.*
 tests/harness/shots/
+berth_version.h
