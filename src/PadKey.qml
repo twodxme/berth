@@ -362,6 +362,21 @@ Item {
         Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
     }
 
+    // Does something when held: a small accent mark in the lower right corner.
+    Rectangle {
+        objectName: "holdMark"
+        visible: key.info.hasHold && !key.back
+        readonly property real size: Math.max(6, Math.round(key.width * 0.12))
+        width: size
+        height: size
+        radius: size / 2
+        x: parent.width - size - key.width * 0.08
+        y: parent.height - size - key.width * 0.08
+        color: theme.accent
+        border.width: 1
+        border.color: "#2a2b2f"
+    }
+
     // Edited, not saved yet.
     Rectangle {
         visible: key.edited

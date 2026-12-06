@@ -23,6 +23,8 @@ Item {
     signal pictureDropped(int index, string path)
     // Change… on the action: the library takes the keyboard.
     signal changeRequested()
+    // Change… on the hold: the library fills the hold.
+    signal holdChangeRequested()
     // Done, in a strip cell's editor.
     signal done()
     // Something the user should hear about, for the window's error banner.
@@ -40,7 +42,7 @@ Item {
     readonly property bool uncommitted: editable && (titleField.activeFocus && titleField.text.trim() !== info.label
                                                      || isTimer && minutesField.activeFocus
                                                         && minutesField.text !== String(timerMinutes)
-                                                     || chip.uncommitted)
+                                                     || chip.uncommitted || holdChip.uncommitted)
 
     // The title the field last loaded. Another item, or `force` (revert),
     // always puts the saved one back.
@@ -57,6 +59,7 @@ Item {
         if (selectionChanged || force || !minutesField.activeFocus)
             minutesField.text = String(timerMinutes)
         chip.reload(selectionChanged || force)
+        holdChip.reload(selectionChanged || force)
     }
     function commit() {
         if (!editable)
@@ -66,6 +69,7 @@ Item {
         if (minutesField.activeFocus)
             applyMinutes()
         chip.commit()
+        holdChip.commit()
     }
     // A timer's length in whole minutes, as the Minutes field shows it
     // (a length set by hand in seconds is rounded; a hint shows it exactly).
@@ -157,6 +161,15 @@ Item {
         if (showAction)
             chip.focusCommand()
     }
+    function focusHoldCommand() {
+        if (holdOffered)
+            holdChip.focusCommand()
+    }
+    // When held: on a key a service with the feature lists, but not on a
+    // timer (it resets itself) or a strip cell. The chips shrink to a line
+    // each to make room.
+    readonly property bool holdOffered: showAction && !isTimer && deck.features.indexOf("hold") >= 0
+                                        && index >= 0 && index < deck.gridCount
 
     onIndexChanged: reload(true)
     Component.onCompleted: reload(true)
@@ -607,6 +620,8 @@ Item {
             ActionChip {
                 id: chip
                 visible: !inspector.isTimer
+                compact: inspector.holdOffered
+                showIcon: !inspector.holdOffered
                 unit: inspector.unit
                 Layout.fillWidth: true
                 index: inspector.showAction ? inspector.index : -1
@@ -621,6 +636,35 @@ Item {
                          && deck.features.indexOf("folders") >= 0 && deck.folderOf(inspector.index) !== ""
                 text: qsTr("Open folder")
                 onClicked: deck.openFolder(inspector.index)
+            }
+            // What it does when held down.
+            ColumnLayout {
+                objectName: "keyHold"
+                visible: inspector.holdOffered
+                Layout.fillWidth: true
+                spacing: inspector.unit
+                Text {
+                    objectName: "keyHoldCaption"
+                    Layout.preferredHeight: inspector.unit * 3
+                    verticalAlignment: Text.AlignVCenter
+                    text: qsTr("When held")
+                    color: "#8e8e93"
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    font.capitalization: Font.AllUppercase
+                    font.letterSpacing: 0.6
+                }
+                ActionChip {
+                    id: holdChip
+                    hold: true
+                    compact: true
+                    // Short on room: the title gets the icon's.
+                    showIcon: false
+                    unit: inspector.unit
+                    Layout.fillWidth: true
+                    index: inspector.holdOffered ? inspector.index : -1
+                    onChangeRequested: inspector.holdChangeRequested()
+                }
             }
         }
 

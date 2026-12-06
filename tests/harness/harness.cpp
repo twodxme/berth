@@ -498,6 +498,10 @@ int main(int argc, char *argv[])
         || scenario == "key-agents" || scenario == "about-pad" || scenario == "about-pad-small"
         || scenario == "about-pad-stopped")
         qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles,info");
+    // When held: a service that lists "hold"; key-hold-old-service's does not.
+    if (scenario.startsWith("key-hold") || scenario.startsWith("control-hold"))
+        qputenv("FAKE_FEATURES", scenario == "key-hold-old-service" ? "timer,agents,folders,pad-actions,toggles,info"
+                                                                    : "timer,agents,folders,pad-actions,toggles,info,hold,agent-slots");
     // about-pad-old: a service that lists its features, `info` not among them.
     if (scenario == "about-pad-old")
         qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles");
@@ -597,7 +601,8 @@ int main(int argc, char *argv[])
     writeFile(root + "/lang/language", scenario.startsWith("de") || scenario == "key-live-small" || scenario == "knob-preset-small"
                                                    || scenario == "folder-small" || scenario == "key-timer-small"
                                                    || scenario == "about-pad-small" || scenario == "key-context-menu"
-                                                   || scenario == "de-shortcuts-small"
+                                                   || scenario == "de-shortcuts-small" || scenario == "key-hold-small"
+                                                   || scenario == "control-hold-small"
                                              ? "de\n" : "en\n");
     const QString catalogs = QString(HARNESS_DIR) + "/i18n";
     Translator translator(root + "/lang/language", catalogs);
@@ -2595,6 +2600,236 @@ int main(int argc, char *argv[])
                     delete drag;
                 }
             }
+        }
+    } else if (scenario.startsWith("key-hold") || scenario.startsWith("control-hold")) {
+        // When held: the section under When pressed on a key, a row under
+        // Press on a round button and the knob press. Dragging a library
+        // entry onto it sets the hold; "Open folder" is not taken; a timer key,
+        // a knob turn and a service without "hold" show none.
+        auto shown = [&](QQuickItem *it) {
+            if (!it || !it->isVisible())
+                return false;
+            for (QQuickItem *p = it->parentItem(); p; p = p->parentItem())
+                if (!p->isVisible() || p->opacity() < 0.99)
+                    return false;
+            return true;
+        };
+        // Drags the library row `row` onto `target` with the mouse, as a hand would.
+        auto dragRow = [&](const QString &row, QQuickItem *target) {
+            auto *from = item("actionRow-" + row);
+            if (!from || !target) {
+                report("%s: no row %s or target FAILED\n", qPrintable(scenario), qPrintable(row));
+                return false;
+            }
+            const QPointF a = from->mapToScene(QPointF(from->width() / 2, from->height() / 2));
+            const QPointF b = target->mapToScene(QPointF(target->width() / 3, target->height() / 2));
+            QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, a.toPoint());
+            for (int step = 1; step <= 20; ++step) {
+                QTest::mouseMove(window, (a + (b - a) * step / 20.0).toPoint());
+                QTest::qWait(16);
+            }
+            QTest::qWait(200);
+            QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, b.toPoint());
+            QTest::qWait(400);
+            return true;
+        };
+        // The library's title (in the scenario's language) of its entry of `kind`
+        // with `value` ("" for any value).
+        auto titleOf = [&](const QString &kind, const QString &value) {
+            for (int i = 0; i < library.rowCount(); ++i) {
+                const QVariantMap e = library.entry(i);
+                if (e.value("kind") == kind && (value.isEmpty() || e.value("value") == value))
+                    return e.value("title").toString();
+            }
+            return QString();
+        };
+        // Named items shown whole inside the inspector: not missing, cut off or outside.
+        auto fits = [&](const QStringList &names) {
+            QStringList bad;
+            QQuickItem *area = item("inspectorArea");
+            const QRectF box = area ? area->mapRectToScene(QRectF(0, 0, area->width(), area->height())) : QRectF();
+            for (const QString &name : names) {
+                QQuickItem *it = item(name);
+                if (!it || !shown(it)) {
+                    bad << name + " missing";
+                    continue;
+                }
+                const QRectF r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height()));
+                if (!box.contains(r))
+                    bad << name + " outside";
+                QQuickItem *text = it->property("contentItem").value<QQuickItem *>();
+                for (QQuickItem *t : {it, text})
+                    if (t && t->property("truncated").toBool())
+                        bad << name + " truncated";
+            }
+            return bad.join(", ");
+        };
+        auto savedKey = [&](int position) {
+            for (const QJsonValue &k : QJsonDocument::fromJson(written()).object().value("pages").toArray()
+                                           .at(0).toObject().value("keys").toArray())
+                if (k.toObject().value("position").toInt() == position)
+                    return k.toObject();
+            return QJsonObject();
+        };
+        auto savedControl = [&](const QString &name) {
+            for (const QJsonValue &c : QJsonDocument::fromJson(written()).object().value("controls").toArray())
+                if (c.toObject().value("name").toString() == name)
+                    return c.toObject();
+            return QJsonObject();
+        };
+        const bool small = scenario.endsWith("-small");
+        // Before any hold mode leaves it out.
+        const QString folderTitle = titleOf("folder", {});
+        if (small) {
+            window->resize(900, 640);
+            QTest::qWait(300);
+        }
+        if (scenario.startsWith("key-hold") && scenario != "key-hold-timer-hidden" && scenario != "key-hold-old-service") {
+            // Key 2 (index 1): a press is set first, then the hold.
+            deck.setSelected(1);
+            QTest::qWait(400);
+            deck.setAction(1, "command", "echo tap");
+            QTest::qWait(300);
+            QQuickItem *section = item("keyHold");
+            QQuickItem *chip = item("holdChip-1");
+            report("key-hold: section shown=%d caption='%s' chip shown=%d %s\n", shown(section),
+                   item("keyHoldCaption") ? qPrintable(item("keyHoldCaption")->property("text").toString()) : "",
+                   shown(chip), shown(section) && shown(chip) ? "OK" : "FAILED");
+            const QString bad0 = fits({"keyHold", "keyHoldCaption", "holdChip-1", "actionChip-1", "titleField"});
+            report("key-hold: empty problems=[%s] %s\n", qPrintable(bad0), bad0.isEmpty() ? "OK" : "FAILED");
+            // "Open folder" is not offered to a hold: not in the list while
+            // Change… fills it, and a drop of it changes nothing.
+            if (QQuickItem *change = item("holdChange")) {
+                clickItem(change);
+                QTest::qWait(400);
+                library.setQuery(folderTitle);
+                QTest::qWait(400);
+                const bool hidden = !item("actionRow-" + folderTitle);
+                report("key-hold: Change... hold mode, Open folder listed=%d %s\n", !hidden, hidden ? "OK" : "FAILED");
+                grab(small ? "key-hold-library-small" : "key-hold-library");
+                key(Qt::Key_Escape);
+                QTest::qWait(300);
+                library.setQuery("");
+                QTest::qWait(300);
+            } else {
+                report("key-hold: no Change... FAILED\n");
+            }
+            // A drag of the press chip's own kind: Terminal on the hold.
+            dragRow("Terminal", item("holdChip-1"));
+            const QVariantMap hold = deck.holdItem(1);
+            report("key-hold: dropped Terminal hold=%s command='%s' press='%s' face='%s' %s\n",
+                   qPrintable(hold.value("action").toString()), qPrintable(hold.value("command").toString()),
+                   qPrintable(deck.item(1).value("command").toString()), qPrintable(deck.item(1).value("label").toString()),
+                   hold.value("action") == "command" && hold.value("command") == "omarchy-launch-terminal"
+                           && deck.item(1).value("command") == "echo tap" && deck.item(1).value("label") == "Web"
+                       ? "OK" : "FAILED");
+            // "Open folder" dragged to the hold: refused (found by search).
+            library.setQuery(folderTitle);
+            QTest::qWait(400);
+            const int pages = deck.folderPath().size();
+            dragRow(folderTitle, item("holdChip-1"));
+            report("key-hold: Open folder dropped hold stays '%s' %s\n",
+                   qPrintable(deck.holdItem(1).value("command").toString()),
+                   deck.holdItem(1).value("command") == "omarchy-launch-terminal" && deck.item(1).value("action") == "command"
+                           && deck.folderPath().size() == pages
+                       ? "OK" : "FAILED");
+            library.setQuery("");
+            QTest::qWait(300);
+            // The pad's key wears the corner mark.
+            QQuickItem *padKey = item("padKey1");
+            QQuickItem *mark = padKey ? findItem(padKey, "holdMark") : nullptr;
+            QQuickItem *plain = item("padKey2") ? findItem(item("padKey2"), "holdMark") : nullptr;
+            report("key-hold: corner mark shown=%d, plain key's=%d %s\n", shown(mark), shown(plain),
+                   shown(mark) && !shown(plain) ? "OK" : "FAILED");
+            const QString bad = fits({"keyHold", "keyHoldCaption", "holdChip-1", "actionChip-1", "titleField"});
+            report("key-hold: problems=[%s] %s\n", qPrintable(bad), bad.isEmpty() ? "OK" : "FAILED");
+            grab(small ? "key-hold-small" : "key-hold");
+            deck.save();
+            QTest::qWait(800);
+            const QJsonObject saved = savedKey(1);
+            report("key-hold: saved %s %s\n", QJsonDocument(saved).toJson(QJsonDocument::Compact).constData(),
+                   saved.value("hold_command") == "omarchy-launch-terminal" && saved.value("command") == "echo tap"
+                           && !saved.contains("hold_action")
+                       ? "OK" : "FAILED");
+            // A set hold on the service's other form: an action.
+            deck.setHoldAction(1, "set", "daily");
+            QTest::qWait(300);
+            deck.save();
+            QTest::qWait(800);
+            const QJsonObject again = savedKey(1);
+            report("key-hold: saved set hold %s %s\n", QJsonDocument(again).toJson(QJsonDocument::Compact).constData(),
+                   again.value("hold_action") == "set:daily" && !again.contains("hold_command") ? "OK" : "FAILED");
+            // Clear takes the hold too.
+            deck.clearItem(1);
+            QTest::qWait(300);
+            report("key-hold: cleared hold=%s mark=%d %s\n", qPrintable(deck.holdItem(1).value("action").toString()),
+                   int(deck.item(1).value("hasHold").toBool()),
+                   deck.holdItem(1).value("action") == "none" && !deck.item(1).value("hasHold").toBool() ? "OK" : "FAILED");
+        } else if (scenario == "key-hold-timer-hidden") {
+            deck.setSelected(5);
+            QTest::qWait(400);
+            const bool plainShown = shown(item("keyHold"));
+            deck.setLive(5, "timer");
+            QTest::qWait(500);
+            const bool timerShown = shown(item("keyHold"));
+            report("key-hold-timer-hidden: plain key shows section=%d, as a timer=%d, minutes field shown=%d %s\n",
+                   plainShown, timerShown, shown(item("timerMinutes")),
+                   plainShown && !timerShown && shown(item("timerMinutes")) ? "OK" : "FAILED");
+            grab("key-hold-timer-hidden");
+            // Becoming a timer dropped the hold it had.
+            deck.setLive(5, "");
+            QTest::qWait(300);
+            deck.setHoldAction(5, "command", "echo held");
+            deck.setLive(5, "timer");
+            QTest::qWait(300);
+            report("key-hold-timer-hidden: hold on a timer='%s' %s\n", qPrintable(deck.holdItem(5).value("command").toString()),
+                   deck.holdItem(5).value("action") == "none" ? "OK" : "FAILED");
+        } else if (scenario == "key-hold-old-service") {
+            deck.setSelected(5);
+            QTest::qWait(400);
+            report("key-hold-old-service: hold offered=%d section shown=%d press chip compact=%d %s\n",
+                   int(deck.hasFeature("hold")), shown(item("keyHold")),
+                   int(item("actionChip-5") && item("actionChip-5")->property("compact").toBool()),
+                   !deck.hasFeature("hold") && !shown(item("keyHold")) && item("actionChip-5")
+                           && !item("actionChip-5")->property("compact").toBool()
+                       ? "OK" : "FAILED");
+            deck.setSelected(102);
+            QTest::qWait(500);
+            report("key-hold-old-service: knob hold row shown=%d %s\n", shown(item("controlHoldRow")),
+                   !shown(item("controlHoldRow")) ? "OK" : "FAILED");
+            grab("key-hold-old-service");
+        } else if (scenario.startsWith("control-hold")) {
+            // The knob press: Press, then When held under it, none for the turns.
+            deck.setSelected(102);
+            QTest::qWait(500);
+            QQuickItem *row = item("controlHoldRow");
+            const QString bad0 = fits({"controlHoldRow", "holdChip-102", "actionChip-102", "actionChip-103",
+                                       "actionChip-104", "labelPictureRow"});
+            report("control-hold: knob row shown=%d turn chips hold=%d/%d problems=[%s] %s\n", shown(row),
+                   item("holdChip-103") != nullptr, item("holdChip-104") != nullptr, qPrintable(bad0),
+                   shown(row) && !item("holdChip-103") && !item("holdChip-104") && bad0.isEmpty() ? "OK" : "FAILED");
+            dragRow(titleOf("command", "omarchy-audio-output-volume raise"), item("holdChip-102"));
+            const QVariantMap hold = deck.holdItem(102);
+            report("control-hold: dropped hold='%s' press='%s' turn='%s' %s\n",
+                   qPrintable(hold.value("command").toString()), qPrintable(deck.item(102).value("command").toString()),
+                   qPrintable(deck.holdItem(103).value("action").toString()),
+                   hold.value("command") == "omarchy-audio-output-volume raise"
+                           && deck.item(102).value("command") == "pamixer -t"
+                           && deck.holdItem(103).value("action") == "none"
+                       ? "OK" : "FAILED");
+            grab(small ? "control-hold-small" : "control-hold-knob-press");
+            deck.save();
+            QTest::qWait(800);
+            const QJsonObject saved = savedControl("knob_press");
+            report("control-hold: saved %s %s\n", QJsonDocument(saved).toJson(QJsonDocument::Compact).constData(),
+                   saved.value("hold_command") == "omarchy-audio-output-volume raise" && saved.value("command") == "pamixer -t"
+                       ? "OK" : "FAILED");
+            // A round button gets the same row.
+            deck.setSelected(100);
+            QTest::qWait(500);
+            const QString bad1 = fits({"controlHoldRow", "holdChip-100", "actionChip-100", "labelPictureRow"});
+            report("control-hold: round button row problems=[%s] %s\n", qPrintable(bad1), bad1.isEmpty() ? "OK" : "FAILED");
+            grab(small ? "control-hold-button-small" : "control-hold-button");
         }
     } else if (scenario.startsWith("key-live") || scenario.startsWith("key-timer") || scenario == "key-agents") {
         // Shows: a strip cell and a key become live screens, previewed with

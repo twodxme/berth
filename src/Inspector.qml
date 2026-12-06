@@ -14,6 +14,8 @@ Item {
     signal pictureDropped(int index, string path)
     // Change… on an action: the library search takes the keyboard.
     signal changeRequested()
+    // Change… on a hold: the library search takes the keyboard and fills it.
+    signal holdChangeRequested()
     // Something the user should hear about, for the window's error banner.
     signal failed(string message)
     // Clear key in the key's editor.
@@ -27,7 +29,8 @@ Item {
     // taller than the rest and get the room they need, on the grid; the
     // knob's editor has "Knob does" over its three rows.
     readonly property int wantedHeight: isPad ? Math.max(unit * 21, Math.ceil(padEditor.implicitHeight / unit) * unit)
-                                      : isControl && controlEditor.knob ? unit * 24
+                                      : isControl && controlEditor.knob ? unit * (controlEditor.holdOffered ? 28 : 24)
+                                      : isScreen && keyEditor.holdOffered ? unit * 24
                                       : unit * 21
 
     readonly property int index: deck.selected
@@ -57,6 +60,13 @@ Item {
         controlEditor.reload(selectionChanged, force)
     }
     // Enter on the pad: the keyboard comes here.
+    // The library's "Run a command" was put on a hold: its command is typed here.
+    function focusHoldCommand() {
+        if (isScreen)
+            keyEditor.focusHoldCommand()
+        else if (isControl)
+            controlEditor.focusHoldCommand()
+    }
     function focusFirst() {
         if (isScreen)
             keyEditor.focusFirst()
@@ -114,6 +124,7 @@ Item {
         onChooseImage: (index) => inspector.chooseImage(index)
         onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
         onChangeRequested: inspector.changeRequested()
+        onHoldChangeRequested: inspector.holdChangeRequested()
         onFailed: (message) => inspector.failed(message)
         onClearRequested: (index) => inspector.clearRequested(index)
     }
@@ -131,6 +142,7 @@ Item {
         onChooseImage: (index) => inspector.chooseImage(index)
         onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
         onChangeRequested: inspector.changeRequested()
+        onHoldChangeRequested: inspector.holdChangeRequested()
         onFailed: (message) => inspector.failed(message)
     }
 

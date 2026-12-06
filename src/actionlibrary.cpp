@@ -75,6 +75,15 @@ void ActionLibrary::setFeatures(const QStringList &features)
     rebuild();
 }
 
+void ActionLibrary::setForHold(bool forHold)
+{
+    if (forHold == m_forHold)
+        return;
+    m_forHold = forHold;
+    rebuild();
+    emit forHoldChanged();
+}
+
 void ActionLibrary::setQuery(const QString &query)
 {
     if (query == m_query)
@@ -153,6 +162,8 @@ void ActionLibrary::rebuild()
     m_items.clear();
     for (Item e : all) {
         if (!e.feature.isEmpty() && !m_features.contains(e.feature))
+            continue;
+        if (m_forHold && e.kind == "folder")
             continue;
         // Bundled rows hold English source strings; the switch and app rows
         // are translated (or named) already.

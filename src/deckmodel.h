@@ -146,6 +146,18 @@ public:
     // Anything but a timer key changes nothing.
     Q_INVOKABLE void setTimerSeconds(int index, int seconds);
     Q_INVOKABLE void setAction(int index, const QString &kind, const QString &value);
+    // What an item does when held, in the shape of item()'s action fields:
+    // {action, command, target, other}. The same forms as a press.
+    Q_INVOKABLE QVariantMap holdItem(int index) const;
+    // A key (not a timer key or a folder's back key), a round button or the
+    // knob press takes a hold, on a service that lists "hold".
+    Q_INVOKABLE bool holds(int index) const;
+    // One undo step, as setAction but for the hold. Kind "folder", an item
+    // that takes no hold, or a service without the feature: nothing changes.
+    Q_INVOKABLE void setHoldAction(int index, const QString &kind, const QString &value);
+    // The library entry's action as the hold; the face stays. "Open folder"
+    // is refused. A strip index means its round button.
+    Q_INVOKABLE void applyHoldAction(int index, const QVariantMap &entry);
     // A timer key (see setLive) takes no library entry: nothing changes.
     // One undo step: give `index` the library entry's action ({title, icon,
     // color, kind, value}) and, where there is a screen (a key, or the strip

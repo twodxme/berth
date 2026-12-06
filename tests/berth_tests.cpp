@@ -4361,6 +4361,193 @@ private slots:
         QCOMPARE(model->item(1).value("action").toString(), QString("none"));
     }
 
+    // --- When held ---
+
+    static QJsonObject holdSet()
+    {
+        return QJsonObject{
+            {"settings", QJsonObject{{"name", "Hold"}}},
+            {"controls", QJsonArray{QJsonObject{{"name", "circle_1"}, {"command", "one"}, {"hold_command", "h1"}},
+                                    QJsonObject{{"name", "circle_2"}, {"action", "set:work"}},
+                                    QJsonObject{{"name", "knob_press"}, {"command", "pamixer -t"}},
+                                    QJsonObject{{"name", "knob_cw"}, {"command", "up"}}}},
+            {"pages", QJsonArray{QJsonObject{
+                          {"name", "main"},
+                          {"keys", QJsonArray{QJsonObject{{"position", 0}, {"label", "Tap"}, {"command", "echo tap"},
+                                                          {"hold_command", "echo hold"}, {"mystery", 7}},
+                                              QJsonObject{{"position", 1}, {"label", "Timer"}, {"live", "timer"}},
+                                              QJsonObject{{"position", 2}, {"label", "Plain"}, {"icon", "star"},
+                                                          {"hold_action", "set:work"}}}}}}}};
+    }
+    static void loadHold(QTemporaryDir &dir, FakeEnv &env, Driver *&driver, DeckModel *&model,
+                         const QByteArray &features = "folders,timer,hold")
+    {
+        env.set("FAKE_FEATURES", features);
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        showSet(dir, "hold", holdSet());
+        driver = new Driver(fake(), dir.filePath("root"));
+        model = new DeckModel(driver, driver);
+        model->setSetsRoot(dir.filePath("root"));
+        model->checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(!model->features().isEmpty(), 5000);
+        QVERIFY(loadInto(*model, "hold"));
+    }
+
+    void deckHoldIsReadAndWrittenLikeAnAction()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadHold(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QVERIFY(model->hasFeature("hold"));
+        QCOMPARE(model->holdItem(0).value("action").toString(), QString("command"));
+        QCOMPARE(model->holdItem(0).value("command").toString(), QString("echo hold"));
+        QCOMPARE(model->holdItem(2).value("action").toString(), QString("set"));
+        QCOMPARE(model->holdItem(2).value("target").toString(), QString("work"));
+        QCOMPARE(model->holdItem(100).value("command").toString(), QString("h1"));
+        QCOMPARE(model->holdItem(101).value("action").toString(), QString("none"));
+        // The press is not touched by the hold.
+        QCOMPARE(model->item(0).value("command").toString(), QString("echo tap"));
+        QVERIFY(!model->canUndo());
+
+        model->setHoldAction(0, "set", "work");
+        QCOMPARE(model->holdItem(0).value("action").toString(), QString("set"));
+        QCOMPARE(model->item(0).value("command").toString(), QString("echo tap"));
+        QCOMPARE(model->unsavedCount(), 1);
+        model->setHoldAction(0, "command", "echo again");
+        model->undo();
+        QCOMPARE(model->holdItem(0).value("target").toString(), QString("work"));
+        model->redo();
+        QCOMPARE(model->holdItem(0).value("command").toString(), QString("echo again"));
+        model->setHoldAction(2, "action", "pad:brighter");
+        QCOMPARE(model->holdItem(2).value("action").toString(), QString("other"));
+        QCOMPARE(model->holdItem(2).value("other").toString(), QString("pad:brighter"));
+        model->setHoldAction(2, "none", "");
+        QCOMPARE(model->holdItem(2).value("action").toString(), QString("none"));
+        // Round buttons and the knob press hold; knob turns do not.
+        model->setHoldAction(101, "command", "h2");
+        model->setHoldAction(102, "command", "h3");
+        model->setHoldAction(103, "command", "nope");
+        model->setHoldAction(104, "command", "nope");
+        QCOMPARE(model->holdItem(101).value("command").toString(), QString("h2"));
+        QCOMPARE(model->holdItem(102).value("command").toString(), QString("h3"));
+        QCOMPARE(model->holdItem(103).value("action").toString(), QString("none"));
+        QCOMPARE(model->holdItem(104).value("action").toString(), QString("none"));
+        // Strips and a timer key take none.
+        model->setHoldAction(15, "command", "nope");
+        model->setHoldAction(1, "command", "nope");
+        QCOMPARE(model->holdItem(1).value("action").toString(), QString("none"));
+
+        const QJsonObject saved = savedSet(*model, dir);
+        QCOMPARE(keyIn(saved, 0).value("hold_command").toString(), QString("echo again"));
+        QVERIFY(!keyIn(saved, 0).contains("hold_action"));
+        QCOMPARE(keyIn(saved, 0).value("mystery").toInt(), 7);
+        QCOMPARE(keyIn(saved, 0).value("command").toString(), QString("echo tap"));
+        QVERIFY(!keyIn(saved, 2).contains("hold_action"));
+        QVERIFY(!keyIn(saved, 2).contains("hold_command"));
+        QVERIFY(!keyIn(saved, 1).contains("hold_command"));
+        QCOMPARE(controlIn(saved, "circle_2").value("hold_command").toString(), QString("h2"));
+        QCOMPARE(controlIn(saved, "circle_2").value("action").toString(), QString("set:work"));
+        QCOMPARE(controlIn(saved, "knob_press").value("hold_command").toString(), QString("h3"));
+        QVERIFY(!controlIn(saved, "knob_cw").contains("hold_command"));
+    }
+
+    void deckHoldTakesLibraryEntriesButNeverAFolder()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadHold(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        model->applyHoldAction(0, terminalEntry());
+        QCOMPARE(model->holdItem(0).value("command").toString(), QString("omarchy-launch-terminal"));
+        // The key keeps its face and its press.
+        QCOMPARE(model->item(0).value("label").toString(), QString("Tap"));
+        QCOMPARE(model->item(0).value("command").toString(), QString("echo tap"));
+        model->applyHoldAction(2, QVariantMap{{"title", "Work"}, {"kind", "set"}, {"value", "work"}});
+        QCOMPARE(model->holdItem(2).value("target").toString(), QString("work"));
+        // A folder entry would create a folder: refused, nothing changes.
+        const int steps = model->unsavedCount();
+        model->applyHoldAction(2, QVariantMap{{"title", "Folder"}, {"icon", "folder"}, {"kind", "folder"}, {"value", ""}});
+        model->setHoldAction(2, "folder", "Tools");
+        QCOMPARE(model->unsavedCount(), steps);
+        QCOMPARE(model->holdItem(2).value("target").toString(), QString("work"));
+        // A timer key and a knob turn take none.
+        model->applyHoldAction(1, terminalEntry());
+        model->applyHoldAction(103, terminalEntry());
+        QCOMPARE(model->unsavedCount(), steps);
+        // A strip index means its button.
+        model->applyHoldAction(16, terminalEntry());
+        QCOMPARE(model->holdItem(101).value("command").toString(), QString("omarchy-launch-terminal"));
+    }
+
+    void deckHoldIsOfferedOnlyWhenTheServiceListsIt()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadHold(dir, env, driver, model, "folders,timer");
+        QScopedPointer<Driver> owner(driver);
+        QVERIFY(!model->hasFeature("hold"));
+        model->setHoldAction(2, "command", "x");
+        model->applyHoldAction(2, terminalEntry());
+        QVERIFY(!model->canUndo());
+        // What the file holds is still shown, and saved untouched.
+        QCOMPARE(model->holdItem(0).value("command").toString(), QString("echo hold"));
+        QCOMPARE(keyIn(savedSet(*model, dir), 0).value("hold_command").toString(), QString("echo hold"));
+    }
+
+    void deckTimerDropsTheHold()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadHold(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        model->setLive(0, "timer");
+        QCOMPARE(model->holdItem(0).value("action").toString(), QString("none"));
+        QVERIFY(!model->holds(0));
+        model->undo();
+        QVERIFY(model->holds(0));
+        QCOMPARE(model->holdItem(0).value("command").toString(), QString("echo hold"));
+    }
+
+    void deckClearAndCutTakeTheHoldWithThem()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadHold(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        model->clearItem(0);
+        QCOMPARE(model->holdItem(0).value("action").toString(), QString("none"));
+        QCOMPARE(model->item(0).value("action").toString(), QString("none"));
+        const QJsonObject saved = savedSet(*model, dir);
+        QVERIFY(!keyIn(saved, 0).contains("hold_command"));
+        QVERIFY(!keyIn(saved, 0).contains("hold_action"));
+        model->undo();
+        QCOMPARE(model->holdItem(0).value("command").toString(), QString("echo hold"));
+        // A round button clears its hold as well.
+        model->clearItem(100);
+        QCOMPARE(model->holdItem(100).value("action").toString(), QString("none"));
+        model->undo();
+        // Cut: the hold rides the clipboard and leaves the source.
+        QVERIFY(model->cutItem(2));
+        QCOMPARE(clip.entry().value("key").toMap().value("hold_action").toString(), QString("set:work"));
+        QCOMPARE(model->holdItem(2).value("action").toString(), QString("none"));
+        QCOMPARE(model->pasteItem(5), QString());
+        QCOMPARE(model->holdItem(5).value("target").toString(), QString("work"));
+    }
+
     void deckPasteRefusesAnotherKind()
     {
         QTemporaryDir dir;

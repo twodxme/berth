@@ -30,7 +30,8 @@ const QString FolderPrefix = QStringLiteral("folder:");
 // What a key shows, then everything it shows and does (emptied by a clear).
 const char *const FaceFields[] = {"image", "icon", "icon_image", "live", "label", "color"};
 const char *const Contents[] = {"image", "icon",    "icon_image", "live",
-                                "label", "color",   "command",    "action", "timer_seconds"};
+                                "label", "color",   "command",    "action", "timer_seconds",
+                                "hold_command", "hold_action"};
 // The live screens every service that draws live screens draws (a set
 // entry's `live`); "timer" and "agents" need their feature listed.
 const QStringList LiveKinds{"volume", "media", "clock", "system"};
@@ -68,10 +69,11 @@ int folderPage(const QJsonObject &set, const QString &name)
     return -1;
 }
 
-// The folder a key's action opens ("folder:<name>"), or "".
-QString folderTarget(const QJsonObject &key)
+// The folder a key's action (or, with `field` "hold_action", its hold)
+// opens ("folder:<name>"), or "".
+QString folderTarget(const QJsonObject &key, const char *field = "action")
 {
-    const QString action = key.value("action").toString();
+    const QString action = key.value(QLatin1String(field)).toString();
     return action.startsWith(FolderPrefix) ? action.mid(FolderPrefix.size()).trimmed() : QString();
 }
 
@@ -90,10 +92,13 @@ QSet<int> reachablePages(const QJsonObject &set)
             // A timer key's press is the timer: its action never runs.
             if (key.value("live").toString() == "timer")
                 continue;
-            const int target = folderPage(set, folderTarget(key));
-            if (target > 0 && !seen.contains(target)) {
-                seen.insert(target);
-                queue.append(target);
+            // A press, or a hold, can open a folder.
+            for (const char *field : {"action", "hold_action"}) {
+                const int target = folderPage(set, folderTarget(key, field));
+                if (target > 0 && !seen.contains(target)) {
+                    seen.insert(target);
+                    queue.append(target);
+                }
             }
         }
     }
@@ -208,21 +213,23 @@ void put(QJsonObject &object, const QString &key, const QString &value);
 
 // Each choice replaces whatever action the item had, also one Berth does
 // not edit itself (the inspector shows that one before it goes).
-void putAction(QJsonObject &json, const QString &kind, const QString &value)
+// `hold` writes the hold_* fields instead.
+void putAction(QJsonObject &json, const QString &kind, const QString &value, bool hold = false)
 {
+    const QString commandField = hold ? "hold_command" : "command", actionField = hold ? "hold_action" : "action";
     if (kind == "command") {
-        put(json, "command", value);
-        json.remove("action");
+        put(json, commandField, value);
+        json.remove(actionField);
     } else if (kind == "set") {
-        json.insert("action", SetPrefix + value);
-        json.remove("command");
+        json.insert(actionField, SetPrefix + value);
+        json.remove(commandField);
     } else if (kind == "action") {
         // A built-in service action ("pad:brighter").
-        put(json, "action", value);
-        json.remove("command");
+        put(json, actionField, value);
+        json.remove(commandField);
     } else if (kind == "none") {
-        json.remove("command");
-        json.remove("action");
+        json.remove(commandField);
+        json.remove(actionField);
     }
 }
 
@@ -661,12 +668,70 @@ void DeckModel::setSelected(int index)
     emit changed();
 }
 
+// What a command and an action make: `into` gets "action" ("none",
+// "command", "set", "folder" or "other"), and its "target" or "other".
+static void describeAction(QVariantMap &into, const QString &command, const QString &action)
+{
+    if (action.startsWith(SetPrefix)) {
+        into["action"] = "set";
+        into["target"] = action.mid(SetPrefix.size());
+    } else if (action.startsWith(FolderPrefix)) {
+        into["action"] = "folder";
+        into["target"] = action.mid(FolderPrefix.size()).trimmed();
+    } else if (!action.isEmpty()) {
+        // An action Berth does not edit ("sleep", "page:..."): shown, kept.
+        into["action"] = "other";
+        into["other"] = action;
+    } else if (!command.isEmpty()) {
+        into["action"] = "command";
+    }
+}
+
+QVariantMap DeckModel::holdItem(int index) const
+{
+    QVariantMap result{{"action", "none"}, {"command", QString()}, {"target", QString()}, {"other", QString()}};
+    if (!isKey(index) && !isControl(index))
+        return result;
+    const QJsonObject json = current(m_set, index);
+    result["command"] = json.value("hold_command").toString();
+    describeAction(result, result["command"].toString(), json.value("hold_action").toString());
+    return result;
+}
+
+bool DeckModel::holds(int index) const
+{
+    if (!hasFeature("hold"))
+        return false;
+    // A timer key keeps its own hold (it resets); the knob's turns never
+    // hold: only the keys, the round buttons and the knob press do.
+    if (isKey(index))
+        return !isBackKey(index) && !isTimerKey(index);
+    return index >= ControlBase && index <= ControlBase + 2;
+}
+
+void DeckModel::setHoldAction(int index, const QString &kind, const QString &value)
+{
+    // Never a folder: "Open folder" would make one behind the key.
+    if (!holds(index) || kind == "folder")
+        return;
+    edit(index, [&](QJsonObject &json) { putAction(json, kind, value, true); });
+}
+
+void DeckModel::applyHoldAction(int index, const QVariantMap &entry)
+{
+    if (const int control = PadLayout::controlForStrip(index); control != -1)
+        index = control;
+    // Only the action: the face stays as it is.
+    setHoldAction(index, entry.value("kind").toString(), entry.value("value").toString());
+}
+
 QVariantMap DeckModel::item(int index) const
 {
     QVariantMap result{{"kind", "empty"}, {"image", QString()}, {"icon", QString()}, {"iconImage", QString()},
                        {"iconImageUrl", QString()}, {"live", QString()}, {"label", QString()},
                        {"color", QString()}, {"action", "none"}, {"command", QString()}, {"target", QString()},
-                       {"other", QString()}, {"timerSeconds", 0}, {"edited", false}, {"previewUrl", QString()}};
+                       {"other", QString()}, {"timerSeconds", 0}, {"hasHold", false}, {"edited", false},
+                       {"previewUrl", QString()}};
     if (!isScreen(index) && !isControl(index))
         return result;
 
@@ -694,19 +759,10 @@ QVariantMap DeckModel::item(int index) const
     result["label"] = label;
     result["color"] = color;
     result["command"] = command;
-    if (action.startsWith(SetPrefix)) {
-        result["action"] = "set";
-        result["target"] = action.mid(SetPrefix.size());
-    } else if (action.startsWith(FolderPrefix)) {
-        result["action"] = "folder";
-        result["target"] = folderTarget(json);
-    } else if (!action.isEmpty()) {
-        // An action Berth does not edit ("sleep", "page:..."): shown, kept.
-        result["action"] = "other";
-        result["other"] = action;
-    } else if (!command.isEmpty()) {
-        result["action"] = "command";
-    }
+    describeAction(result, command, action);
+    // A hold is set (a timer key takes none: its own hold resets it).
+    result["hasHold"] = live != "timer"
+        && (!json.value("hold_command").toString().isEmpty() || !json.value("hold_action").toString().isEmpty());
     result["edited"] = isEdited(index);
     if (screen && result["kind"] != "empty")
         result["previewUrl"] = m_previewUrl.value(index);
@@ -754,7 +810,10 @@ void DeckModel::commit(const QJsonObject &next)
             QString folder = stranded.first();
             const int page = pageIn(m_set);
             for (int index = 0; index < PadLayout::GridCount && key == -1; ++index) {
-                const QString was = folderTarget(itemAt(m_set, index, page));
+                const QJsonObject before = itemAt(m_set, index, page);
+                QString was = folderTarget(before);
+                if (!stranded.contains(was))
+                    was = folderTarget(before, "hold_action");
                 if (!isBackKey(index) && stranded.contains(was)
                     && itemAt(next, index, page) != itemAt(m_set, index, page)) {
                     key = index;
@@ -835,6 +894,11 @@ void DeckModel::setLive(int index, const QString &kind)
         // A timer's press is the timer: a folder it opened would be lost.
         if (kind == "timer" && !folderTarget(json).isEmpty())
             json.remove("action");
+        // Nor does a timer take a hold: it resets on its own.
+        if (kind == "timer") {
+            json.remove("hold_command");
+            json.remove("hold_action");
+        }
         if (kind == "timer") {
             const int seconds = json.value("timer_seconds").toInt();
             if (seconds < MinTimerSeconds || seconds > MaxTimerSeconds)

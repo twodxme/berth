@@ -6,7 +6,8 @@ import QtQuick.Controls
 // A library entry dropped on the chip becomes the item's action. The raw
 // command stays editable: under a "Command" disclosure, or (compact, for the
 // control rows) in place of the title. Typed text applies when the field is
-// left, or through commit().
+// left, or through commit(). With `hold` it is the item's hold (what it does
+// held down), which takes no "Open folder".
 FocusScope {
     id: chip
 
@@ -19,11 +20,16 @@ FocusScope {
     property bool commandOpen: false
     // Drawn as the row the library's Enter fills.
     property bool target: false
+    // The hold instead of the press.
+    property bool hold: false
+    // The library entry's icon before the title (off where room is short).
+    property bool showIcon: true
 
     signal changeRequested()
 
     readonly property bool editable: deck.folder !== ""
-    property var info: deck.item(index)
+    property var info: read()
+    function read() { return hold ? deck.holdItem(index) : deck.item(index) }
     readonly property var match: info.action === "command" ? library.entryFor("command", info.command)
                                : info.action === "set" ? library.entryFor("set", info.target)
                                : info.action === "other" ? library.entryFor("action", info.other) : ({})
@@ -55,7 +61,7 @@ FocusScope {
     // library) wins: the field shows it, so leaving the field writes nothing
     // stale over it. `force` (revert, another item) always reloads.
     function reload(force) {
-        info = deck.item(index)
+        info = read()
         const key = actionKey(info)
         if (force || !commandField.activeFocus || key !== loaded)
             commandField.text = info.command
@@ -71,7 +77,10 @@ FocusScope {
         const command = commandField.text.trim()
         if (!editable || command === info.command)
             return
-        deck.setAction(index, "command", command)
+        if (hold)
+            deck.setHoldAction(index, "command", command)
+        else
+            deck.setAction(index, "command", command)
     }
     function focusCommand() {
         commandOpen = true
@@ -94,10 +103,10 @@ FocusScope {
     // Set names arrive later than the set: match titles again then.
     Connections {
         target: library
-        function onModelReset() { chip.info = deck.item(chip.index) }
+        function onModelReset() { chip.info = chip.read() }
     }
 
-    objectName: "actionChip-" + index
+    objectName: (hold ? "holdChip-" : "actionChip-") + index
     implicitWidth: unit * 28
     implicitHeight: compact ? face.height : face.height + unit / 2 + disclosure.height
                                             + (commandOpen ? unit / 2 + commandField.height : 0)
@@ -135,7 +144,7 @@ FocusScope {
             onClicked: chip.forceActiveFocus()
             ToolTip.visible: containsMouse && chip.info.action === "none"
             ToolTip.delay: 600
-            ToolTip.text: qsTr("Drop an action here")
+            ToolTip.text: chip.hold ? qsTr("Drop an action here for when it is held") : qsTr("Drop an action here")
         }
 
         ActionRow.ActionIcon {
@@ -143,7 +152,7 @@ FocusScope {
             x: chip.unit
             anchors.verticalCenter: parent.verticalCenter
             size: chip.unit * 2.5
-            visible: !!chip.match.icon && !(chip.compact && chip.commandOpen)
+            visible: chip.showIcon && !!chip.match.icon && !(chip.compact && chip.commandOpen)
             entry: chip.match
         }
 
@@ -203,9 +212,9 @@ FocusScope {
             anchors.rightMargin: 2
             anchors.verticalCenter: parent.verticalCenter
             flat: true
-            leftPadding: chip.unit
-            rightPadding: chip.unit
-            objectName: "commandToggle"
+            leftPadding: chip.unit / 2
+            rightPadding: chip.unit / 2
+            objectName: chip.hold ? "holdCommandToggle" : "commandToggle"
             text: chip.commandOpen ? qsTr("Done") : ">_"
             monospace: !chip.commandOpen
             Accessible.name: chip.commandOpen ? qsTr("Done") : qsTr("Edit the command")
@@ -218,14 +227,14 @@ FocusScope {
 
         InspectorButton {
             id: change
-            objectName: "actionChange"
+            objectName: chip.hold ? "holdChange" : "actionChange"
             unit: chip.unit
             anchors.right: parent.right
             anchors.rightMargin: 4
             anchors.verticalCenter: parent.verticalCenter
             flat: true
-            leftPadding: chip.unit
-            rightPadding: chip.unit
+            leftPadding: chip.compact ? chip.unit * 0.75 : chip.unit
+            rightPadding: chip.compact ? chip.unit * 0.75 : chip.unit
             text: qsTr("Change…")
             enabled: chip.editable
             onClicked: {
@@ -238,10 +247,15 @@ FocusScope {
             id: drop
             anchors.fill: parent
             keys: ["berth/action"]
+            // A hold never makes a folder: "Open folder" is not taken.
             onEntered: (drag) => drag.accepted = chip.editable && !!drag.source && drag.source.entry !== undefined
+                                                 && !(chip.hold && drag.source.entry.kind === "folder")
             onDropped: (event) => {
                 event.accept(Qt.CopyAction)
-                deck.applyAction(chip.index, event.source.entry)
+                if (chip.hold)
+                    deck.applyHoldAction(chip.index, event.source.entry)
+                else
+                    deck.applyAction(chip.index, event.source.entry)
                 chip.forceActiveFocus()
             }
         }
@@ -283,7 +297,7 @@ FocusScope {
 
     InspectorField {
         id: commandField
-        objectName: "commandField-" + chip.index
+        objectName: (chip.hold ? "holdCommandField-" : "commandField-") + chip.index
         unit: chip.unit
         monospace: true
         visible: chip.commandOpen

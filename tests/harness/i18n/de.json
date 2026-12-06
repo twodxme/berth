@@ -288,5 +288,7 @@
 "The folder stays in %1; the key was pasted without it.": "Der Ordner bleibt in %1; die Taste wurde ohne ihn eingefügt.",
 "A key can only be pasted onto a key.": "Eine Taste lässt sich nur auf eine Taste einfügen.",
 "A button can only be pasted onto a button.": "Eine runde Taste lässt sich nur auf eine runde Taste einfügen.",
-"The knob can only be pasted onto the knob.": "Der Drehknopf lässt sich nur auf den Drehknopf einfügen."
+"The knob can only be pasted onto the knob.": "Der Drehknopf lässt sich nur auf den Drehknopf einfügen.",
+"When held": "Beim Halten",
+"Drop an action here for when it is held": "Eine Aktion hier ablegen, die beim Halten läuft"
 }

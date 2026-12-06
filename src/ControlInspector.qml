@@ -18,6 +18,8 @@ Item {
     signal chooseImage(int index)
     signal pictureDropped(int index, string path)
     signal changeRequested()
+    // Change… on the hold row: the library fills the hold.
+    signal holdChangeRequested()
     // Something the user should hear about, for the window's error banner.
     signal failed(string message)
 
@@ -27,11 +29,16 @@ Item {
     readonly property var inputs: knob ? [control + 1, control + 2, control] : [control]
     // The row the library's Enter fills: the one last focused, else Press.
     property int targetIndex: control
+    // The two round buttons and the knob press can be held, on a service
+    // that lists it; the knob's turns never are.
+    readonly property bool holdOffered: control >= 0 && deck.features.indexOf("hold") >= 0
     // The label picture's editor is open.
     property bool editingLabel: false
     // The row names' column: as wide as the longest name, within reason.
     readonly property real labelWidth: {
         let widest = metrics.advanceWidth(qsTr("Label picture"))
+        if (holdOffered)
+            widest = Math.max(widest, metrics.advanceWidth(qsTr("When held")))
         if (knob)
             widest = Math.max(widest, metrics.advanceWidth(qsTr("Knob does")))
         for (const index of inputs)
@@ -64,7 +71,7 @@ Item {
             deck.setKnobPreset(kind)
     }
 
-    readonly property bool uncommitted: label.uncommitted || rowsUncommitted()
+    readonly property bool uncommitted: label.uncommitted || rowsUncommitted() || holdChip.uncommitted
 
     function rowsUncommitted() {
         for (let i = 0; i < rows.count; ++i)
@@ -74,12 +81,14 @@ Item {
     }
     function commit() {
         label.commit()
+        holdChip.commit()
         for (let i = 0; i < rows.count; ++i)
             if (rows.itemAt(i))
                 rows.itemAt(i).chip.commit()
     }
     function reload(selectionChanged, force) {
         label.reload(selectionChanged, force)
+        holdChip.reload(selectionChanged || force)
         for (let i = 0; i < rows.count; ++i)
             if (rows.itemAt(i))
                 rows.itemAt(i).chip.reload(selectionChanged || force)
@@ -104,6 +113,11 @@ Item {
         const chip = chipFor(targetIndex)
         if (chip)
             chip.focusCommand()
+    }
+    function focusHoldCommand() {
+        editingLabel = false
+        if (holdOffered)
+            holdChip.focusCommand()
     }
     function inputName(index) {
         return index === control ? qsTr("Press") : (translator.language, deck.controlLabel(index))
@@ -280,6 +294,31 @@ Item {
                             onActiveFocusChanged: if (activeFocus) inspector.targetIndex = row.modelData
                             onChangeRequested: inspector.changeRequested()
                         }
+                    }
+                }
+
+                // What it does when held down.
+                RowLayout {
+                    objectName: "controlHoldRow"
+                    visible: inspector.holdOffered
+                    Layout.fillWidth: true
+                    spacing: inspector.unit * 2
+                    Text {
+                        Layout.preferredWidth: inspector.labelWidth
+                        text: qsTr("When held")
+                        color: "#8e8e93"
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
+                    }
+                    ActionChip {
+                        id: holdChip
+                        unit: inspector.unit
+                        Layout.fillWidth: true
+                        compact: true
+                        hold: true
+                        index: inspector.holdOffered ? inspector.control : -1
+                        onActiveFocusChanged: if (activeFocus) inspector.targetIndex = inspector.control
+                        onChangeRequested: inspector.holdChangeRequested()
                     }
                 }
 

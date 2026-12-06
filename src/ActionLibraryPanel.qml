@@ -13,6 +13,10 @@ FocusScope {
     property int unit: 8
     // What Enter and double-click apply to: a key, or a control's input.
     property int target: deck.selected
+    // Enter and double-click fill the target's hold, not its press (Change…
+    // on a hold). Only until the keyboard leaves the library or the target
+    // changes. The list leaves out "Open folder" meanwhile.
+    property bool holdMode: false
 
     // A "Run a command" entry was applied: its command is still to be typed.
     signal commandRequested()
@@ -35,7 +39,10 @@ FocusScope {
             failed(qsTr("Select a key first"))
             return
         }
-        deck.applyAction(target, entry)
+        if (holdMode)
+            deck.applyHoldAction(target, entry)
+        else
+            deck.applyAction(target, entry)
         afterApply(entry)
     }
 
@@ -46,6 +53,13 @@ FocusScope {
 
     // The highlight stays on a row while the panel has the keyboard.
     readonly property bool keyboard: search.activeFocus || list.activeFocus
+    onKeyboardChanged: if (!keyboard) holdMode = false
+    onTargetChanged: holdMode = false
+    Binding {
+        target: library
+        property: "forHold"
+        value: panel.holdMode
+    }
 
     Item {
         id: header

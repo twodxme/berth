@@ -20,6 +20,7 @@ class SetList;
 class ActionLibrary : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
+    Q_PROPERTY(bool forHold READ forHold WRITE setForHold NOTIFY forHoldChanged)
 
 public:
     enum Role { TitleRole = Qt::UserRole + 1, IconRole, ColorRole, KindRole, ValueRole, CategoryRole, DesktopIdRole,
@@ -36,6 +37,11 @@ public:
 
     QString query() const { return m_query; }
     void setQuery(const QString &query);
+
+    // The entries are for a hold: "Open folder", which would make a folder
+    // behind the key, is left out.
+    bool forHold() const { return m_forHold; }
+    void setForHold(bool forHold);
 
     // What the pad service can do (Driver::features); none until told.
     void setFeatures(const QStringList &features);
@@ -56,6 +62,7 @@ public slots:
 
 signals:
     void queryChanged();
+    void forHoldChanged();
 
 private:
     struct Item {
@@ -75,5 +82,6 @@ private:
     QList<Item> m_all;         // translated, with switches, unfiltered
     QList<Item> m_items;       // what is served: m_all, filtered
     QString m_query;
+    bool m_forHold = false;
     QStringList m_features;
 };

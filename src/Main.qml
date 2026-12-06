@@ -506,7 +506,7 @@ ApplicationWindow {
                 unit: win.unit
                 target: inspector.targetIndex
                 onFailed: (message) => win.problem = message
-                onCommandRequested: inspector.focusCommand()
+                onCommandRequested: holdMode ? inspector.focusHoldCommand() : inspector.focusCommand()
             }
         }
 
@@ -542,7 +542,14 @@ ApplicationWindow {
                 previewsOnly: padView.previewsOnly
                 onChooseImage: (index) => win.chooseImage(index)
                 onPictureDropped: (index, path) => win.cropPicture(index, path)
-                onChangeRequested: actionLibrary.focusSearch()
+                onChangeRequested: {
+                    actionLibrary.holdMode = false
+                    actionLibrary.focusSearch()
+                }
+                onHoldChangeRequested: {
+                    actionLibrary.holdMode = true
+                    actionLibrary.focusSearch()
+                }
                 onRulesRequested: rules.open()
                 onAboutRequested: about.open()
                 onFailed: (message) => win.problem = message
