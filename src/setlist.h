@@ -17,6 +17,8 @@ class Driver;
 class SetList : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    // The first list reply has arrived, so an empty list means no sets.
+    Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     // A failure said the streamdock CLI is too old; stays set once seen.
     Q_PROPERTY(bool serviceTooOld READ serviceTooOld NOTIFY lastErrorChanged)
@@ -31,6 +33,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     int count() const { return m_sets.size(); }
+    bool loaded() const { return m_loaded; }
     QString lastError() const { return m_lastError; }
     bool serviceTooOld() const { return m_tooOld; }
 
@@ -55,6 +58,7 @@ signals:
     void removed(const QString &folder);
     void error(const QString &message);
     void countChanged();
+    void loadedChanged();
     void lastErrorChanged();
 
 private:
@@ -73,6 +77,7 @@ private:
     QList<Entry> m_sets;
     QString m_liveFolder, m_lastError;
     bool m_tooOld = false;
+    bool m_loaded = false;
     QStringList m_pending;
     QStringList m_removing;  // folders of delete calls in flight, oldest first
 };

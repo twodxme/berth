@@ -19,6 +19,9 @@ AbstractButton {
     readonly property bool dialogOpen: namePrompt.visible || deleteConfirm.visible
     readonly property bool popupOpen: menu.visible
 
+    // Opens the name question of New set, for the empty window's button too.
+    function askNewSet() { namePrompt.ask("new", qsTr("New set"), qsTr("Create"), "") }
+
     signal openRequested(string folder)
     signal makeLiveRequested()
     signal newRequested(string name)
@@ -163,7 +166,7 @@ AbstractButton {
 
         Entry {
             text: qsTr("New set…")
-            onTriggered: namePrompt.ask("new", qsTr("New set"), qsTr("Create"), "")
+            onTriggered: setMenu.askNewSet()
         }
         Entry {
             text: qsTr("Save as…")

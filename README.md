@@ -32,9 +32,16 @@ The `streamdock` service is what drives the pad. Berth never talks to the hardwa
 ## Requirements
 
 - Arch Linux with Wayland, Qt 6 (`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-wayland`).
-- A user-local `streamdock` command with the `sets` and `render-key` commands. It is not part of this package. Until that version is installed, the window shows the command's error in its status line and nothing can be edited.
+- The `streamdock` pad program and its user service. It is not part of this package (it will live at https://github.com/twodxme/streamdock). Until it is installed, the window shows the command's error in its status line and nothing can be edited. With no sets yet, the window offers "New set".
 - Live screens and app icons need a pad service whose `render-key` has `--live` and `--icon-image`. With an older one Berth turns both off and says so.
 - `xdg-desktop-portal`: needed for the picture chooser; Omarchy normally ships it.
+
+## Install
+
+- **Omarchy package:** coming; it is not published yet. Once it is, installing it will pull in nothing but Berth, and `streamdock` is listed as an optional dependency.
+- **From source:** `bin/build` builds `build/berth`, and `bin/install` builds the package with makepkg and installs it (needs sudo).
+
+Either way, Berth needs the `streamdock` pad program and its user service (see Requirements) to have anything to edit.
 
 ## Build, test, install
 

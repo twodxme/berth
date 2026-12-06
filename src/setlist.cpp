@@ -113,6 +113,10 @@ void SetList::onFinished(const QString &op, const QJsonValue &result)
         endResetModel();
         if (before != m_sets.size())
             emit countChanged();
+        if (!m_loaded) {
+            m_loaded = true;
+            emit loadedChanged();
+        }
         return;
     }
     const QString folder = result.toObject().value("folder").toString();

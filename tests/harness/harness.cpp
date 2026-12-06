@@ -541,6 +541,12 @@ int main(int argc, char *argv[])
         qputenv("FAKE_SETS", R"([{"folder":"work","name":"Work","live":false}])");
         writeFile(liveDir + "/state.json", R"({"connected":true,"asleep":false})");
     }
+    // no-sets: the service made no set yet, so the list is empty and none is live.
+    if (scenario.startsWith("no-sets")) {
+        qputenv("FAKE_SETS", "[]");
+        qputenv("FAKE_FOLDER", "evening");
+        writeFile(liveDir + "/state.json", R"({"connected":true,"asleep":false})");
+    }
     qputenv("FAKE_LOG", (root + "/cli.log").toUtf8());
     // Every icon the library uses, already rendered: the window lists the
     // icons at startup and has nothing left to render, so no render is still
@@ -609,7 +615,7 @@ int main(int argc, char *argv[])
                                                    || scenario == "folder-small" || scenario == "key-timer-small"
                                                    || scenario == "about-pad-small" || scenario == "key-context-menu"
                                                    || scenario == "de-shortcuts-small" || scenario == "key-hold-small"
-                                                   || scenario == "control-hold-small" || scenario == "key-agent-small" || scenario == "strip-agent-small"
+                                                   || scenario == "control-hold-small" || scenario == "no-sets-small" || scenario == "key-agent-small" || scenario == "strip-agent-small"
                                              ? "de\n" : "en\n");
     const QString catalogs = QString(HARNESS_DIR) + "/i18n";
     Translator translator(root + "/lang/language", catalogs);
@@ -1827,6 +1833,51 @@ int main(int argc, char *argv[])
                qPrintable(missingText),
                clipped.isEmpty() && missingText == (de ? "Satz fehlt" : "Set is missing") ? "OK" : "FAILED");
         grab(scenario + "-rules");
+    } else if (scenario == "no-sets" || scenario == "no-sets-small") {
+        // An empty list: "No sets yet" and a New set button take the pad's
+        // place; the button makes a set and the editor appears.
+        const bool small = scenario == "no-sets-small";
+        if (small)
+            window->resize(900, 640);
+        QTest::qWait(1200);
+        auto shown = [&](QQuickItem *it) { return it && it->isVisible() && it->opacity() > 0.99; };
+        QQuickItem *empty = item("emptyState"), *button = item("emptyNewSet");
+        const QString want = small ? "Noch keine Sätze" : "No sets yet";
+        const bool texts = empty && showsText(empty, want);
+        QStringList bad;
+        const QRectF win(0, 0, window->width(), window->height());
+        for (QQuickItem *it : {empty, button}) {
+            if (!shown(it)) {
+                bad << "missing";
+                continue;
+            }
+            if (!win.contains(it->mapRectToScene(QRectF(0, 0, it->width(), it->height()))))
+                bad << "outside";
+            for (QQuickItem *t : {it, it->property("contentItem").value<QQuickItem *>()})
+                if (t && t->property("truncated").toBool())
+                    bad << "truncated";
+        }
+        const QString buttonText = button ? button->property("text").toString() : QString();
+        report("%s: empty shown=%d text=%d button='%s' problems=[%s] folder='%s' %s\n", qPrintable(scenario),
+               shown(empty), texts, qPrintable(buttonText), qPrintable(bad.join(", ")), qPrintable(deck.folder()),
+               shown(empty) && texts && buttonText == (small ? "Neuer Satz" : "New set") && bad.isEmpty()
+                       && deck.folder().isEmpty() ? "OK" : "FAILED");
+        report("%s: version %s %s\n", qPrintable(scenario), BERTH_VERSION,
+               QString(BERTH_VERSION) == "0.6.0" ? "OK" : "FAILED");
+        grab(scenario + "-empty");
+        if (button)
+            clickItem(button);
+        QTest::qWait(500);
+        for (QChar ch : QString("Evening"))
+            QTest::keyClick(window, ch.toLatin1());
+        key(Qt::Key_Return);
+        QTest::qWait(1500);
+        const QString log = cliLog();
+        const bool created = log.contains("sets create Evening --root") && !log.contains("--from");
+        report("%s: created=%d folder='%s' empty shown=%d %s\n", qPrintable(scenario), created,
+               qPrintable(deck.folder()), shown(item("emptyState")),
+               created && deck.folder() == "evening" && !shown(item("emptyState")) ? "OK" : "FAILED");
+        grab(scenario + "-created");
     } else if (scenario == "pill-startup" || scenario == "pill-noset") {
         // No set open yet (or none at all): the pill says nothing rather than
         // "Not live" with a Make live that cannot work, and keeps its room.

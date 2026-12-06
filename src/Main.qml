@@ -456,12 +456,46 @@ ApplicationWindow {
                     }
                 }
 
+                // No set exists yet (the pad program makes a starter on its
+                // first run, but a list can still be empty): say so, and offer
+                // the one thing to do.
+                Item {
+                    id: emptyState
+                    objectName: "emptyState"
+                    readonly property bool wanted: sets.loaded && sets.count === 0 && deck.folder === ""
+                    visible: wanted
+                    anchors.fill: parent
+                    anchors.topMargin: toolbar.height
+                    anchors.bottomMargin: frame.inspectorHeight
+
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: win.unit * 2
+                        Label {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: qsTr("No sets yet")
+                            font.pixelSize: 20
+                            color: "#ececf0"
+                        }
+                        Button {
+                            objectName: "emptyNewSet"
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: qsTr("New set")
+                            highlighted: true
+                            font.pixelSize: 13
+                            Material.roundedScale: Math.min(4, theme.radius)
+                            onClicked: win.setMenu.askNewSet()
+                        }
+                    }
+                }
+
                 PadView {
                     id: padView
                     objectName: "padView"
                     anchors.fill: parent
                     anchors.topMargin: toolbar.height
                     anchors.bottomMargin: frame.inspectorHeight
+                    visible: !emptyState.wanted
                     unit: win.unit
                     liveFolder: win.liveFolder
                     livePage: live.page
