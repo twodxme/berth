@@ -86,6 +86,9 @@ QSet<int> reachablePages(const QJsonObject &set)
             const QJsonObject key = value.toObject();
             if (page != 0 && key.value("position").toInt() == 0)
                 continue;
+            // A timer key's press is the timer: its action never runs.
+            if (key.value("live").toString() == "timer")
+                continue;
             const int target = folderPage(set, folderTarget(key));
             if (target > 0 && !seen.contains(target)) {
                 seen.insert(target);
@@ -94,6 +97,22 @@ QSet<int> reachablePages(const QJsonObject &set)
         }
     }
     return seen;
+}
+
+// The folder pages `before` reaches that `after` still holds but no longer
+// reaches: an edit would leave them behind, unreachable on the pad.
+QStringList strandedFolders(const QJsonObject &before, const QJsonObject &after)
+{
+    const QJsonArray pages = before.value("pages").toArray();
+    const QSet<int> reachedBefore = reachablePages(before), reachedAfter = reachablePages(after);
+    QStringList stranded;
+    for (int page : reachedBefore) {
+        const QString name = pages.at(page).toObject().value("name").toString();
+        const int now = folderPage(after, name);
+        if (page > 0 && now > 0 && !reachedAfter.contains(now))
+            stranded << name;
+    }
+    return stranded;
 }
 
 // The page screen `index` lives on when page `page` is shown: a strip screen
@@ -543,6 +562,31 @@ void DeckModel::clearItemWithFolder(int keyIndex)
     commit(next);
 }
 
+void DeckModel::resolveFolderLoss(bool deleteFolder)
+{
+    if (m_folderLoss.isEmpty())
+        return;
+    QJsonObject next = m_folderLoss;
+    m_folderLoss = {};
+    // The set changed meanwhile (another set opened): the edit is stale.
+    if (!deleteFolder || m_set != m_folderLossBase) {
+        // Whoever showed the edit (a typed command) shows the set again.
+        for (int index = 0; index < ScreenCount; ++index)
+            emit itemChanged(index);
+        for (int index = ControlBase; index < ControlBase + ControlCount; ++index)
+            emit itemChanged(index);
+        return;
+    }
+    // The edit and the folders it strands, as one undo step.
+    const QStringList stranded = strandedFolders(m_set, next);
+    QJsonArray pages = next.value("pages").toArray();
+    for (int page = pages.size() - 1; page > 0; --page)
+        if (stranded.contains(pages.at(page).toObject().value("name").toString()))
+            pages.removeAt(page);
+    next.insert("pages", pages);
+    commit(next);
+}
+
 void DeckModel::setSelected(int index)
 {
     if (index != -1 && index != PadLayout::PadIndex && !isScreen(index) && !isControl(index))
@@ -641,6 +685,28 @@ void DeckModel::commit(const QJsonObject &next)
 {
     if (next == m_set)
         return;
+    // A folder key losing its folder (a library action, Change..., a timer,
+    // clearing): ask first, and keep the edit until answered.
+    if (hasFeature("folders")) {
+        const QStringList stranded = strandedFolders(m_set, next);
+        if (!stranded.isEmpty()) {
+            int key = -1;
+            QString folder = stranded.first();
+            const int page = pageIn(m_set);
+            for (int index = 0; index < PadLayout::GridCount && key == -1; ++index) {
+                const QString was = folderTarget(itemAt(m_set, index, page));
+                if (!isBackKey(index) && stranded.contains(was)
+                    && itemAt(next, index, page) != itemAt(m_set, index, page)) {
+                    key = index;
+                    folder = was;
+                }
+            }
+            m_folderLoss = next;
+            m_folderLossBase = m_set;
+            emit folderLossAsked(key, folder);
+            return;
+        }
+    }
     m_undo.append(m_set);
     m_redo.clear();
     const QJsonObject before = m_set;
@@ -705,6 +771,9 @@ void DeckModel::setLive(int index, const QString &kind)
         if (was == "timer" && kind != "timer")
             json.remove("timer_seconds");
         if (was == "agents" && kind != "agents" && json.value("action").toString() == AgentsNext)
+            json.remove("action");
+        // A timer's press is the timer: a folder it opened would be lost.
+        if (kind == "timer" && !folderTarget(json).isEmpty())
             json.remove("action");
         if (kind == "timer") {
             const int seconds = json.value("timer_seconds").toInt();

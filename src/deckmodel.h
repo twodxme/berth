@@ -171,6 +171,11 @@ public:
     // One undo step: empty the key and delete its folder page, with every
     // folder only it led to. A key opening no folder just empties.
     Q_INVOKABLE void clearItemWithFolder(int keyIndex);
+    // Any edit that would leave a folder page unreachable (its key cleared,
+    // given another action, made a timer) is held back and asked about
+    // with folderLossAsked. resolveFolderLoss(true) makes it, deleting
+    // every folder it would strand, as one undo step; false drops it.
+    Q_INVOKABLE void resolveFolderLoss(bool deleteFolder);
     // Draw again every screen that has a preview (the pad's key style
     // changed). Not an edit: nothing becomes unsaved.
     void rerenderPreviews();
@@ -191,6 +196,9 @@ signals:
     // on the pad): whoever holds typed text not applied yet applies it now,
     // in the handler, so dirty() counts it.
     void commitRequested();
+    // An edit to key `keyIndex` (-1 when it is not on the open page) would
+    // strand the folder `folder`: answer with resolveFolderLoss.
+    void folderLossAsked(int keyIndex, const QString &folder);
 
 private:
     // The page being edited in `set` (by the open folder's name): 0 for
@@ -236,6 +244,8 @@ private:
     // The open folders' page names, outermost first.
     QStringList m_path;
     QList<QJsonObject> m_undo, m_redo;
+    // The edit waiting on folderLossAsked's answer, and the set it was made on.
+    QJsonObject m_folderLoss, m_folderLossBase;
     int m_selected = -1;
 
     int m_showsInFlight = 0;

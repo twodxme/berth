@@ -3397,7 +3397,8 @@ int main(int argc, char *argv[])
         // key 8, the inspector's Open folder enters it (breadcrumb, greyed
         // back key) and Back leaves. folder-edit: Ctrl+click enters Tools,
         // an edit there saves to Tools only, the back key leaves, and Delete
-        // on the folder key asks first; Keep folder keeps the page.
+        // on the folder key, or a library action dropped on it, asks first:
+        // Delete folder or Cancel, never a folder left behind unreachable.
         // folder-small: German at the smallest window, nothing cut short.
         const bool small = scenario == "folder-small";
         if (small)
@@ -3560,22 +3561,45 @@ int main(int argc, char *argv[])
                        deck.selected(), deck.folderPath().isEmpty() && deck.selected() == 3 ? "OK" : "FAILED");
                 mirror("Tools", true, "editing main");
                 mirror("main", false, "editing main");
-                // Delete on the folder key asks; Keep folder keeps its page.
+                // Delete on the folder key asks: Delete folder or Cancel,
+                // no Keep folder (that would leave Tools unreachable).
+                auto pagesNow = [&] { return int(QJsonDocument::fromJson(written()).object().value("pages").toArray().size()); };
                 key(Qt::Key_Delete);
                 QTest::qWait(500);
-                QQuickItem *keep = findText(overlay(), "Keep folder");
-                report("folder-edit: delete asks: keep=%d delete=%d %s\n", keep != nullptr,
-                       findText(overlay(), "Delete folder") != nullptr,
-                       keep && findText(overlay(), "Delete folder") ? "OK" : "FAILED");
+                QQuickItem *cancel = findText(overlay(), "Cancel");
+                report("folder-edit: delete asks: keep=%d delete=%d cancel=%d %s\n",
+                       findText(overlay(), "Keep folder") != nullptr, findText(overlay(), "Delete folder") != nullptr,
+                       cancel != nullptr,
+                       !findText(overlay(), "Keep folder") && findText(overlay(), "Delete folder") && cancel
+                           ? "OK" : "FAILED");
                 grab("folder-delete");
-                if (keep)
-                    clickItem(keep);
+                if (cancel)
+                    clickItem(cancel);
+                QTest::qWait(500);
+                report("folder-edit: cancel keeps: key4=%s folder='%s' dirty=%d %s\n",
+                       qPrintable(deck.item(3).value("action").toString()), qPrintable(deck.folderOf(3)), deck.dirty(),
+                       deck.folderOf(3) == "Tools" && !deck.dirty() ? "OK" : "FAILED");
+                // A library action dropped on the folder key asks the same.
+                const QVariantMap terminalEntry = library.entryFor("command", "omarchy-launch-terminal");
+                deck.applyAction(3, terminalEntry);
+                QTest::qWait(500);
+                QQuickItem *del = findText(overlay(), "Delete folder");
+                report("folder-edit: action on folder key asks: delete=%d unchanged=%d %s\n", del != nullptr,
+                       deck.folderOf(3) == "Tools", del && deck.folderOf(3) == "Tools" ? "OK" : "FAILED");
+                if (del)
+                    clickItem(del);
                 QTest::qWait(500);
                 deck.save();
                 QTest::qWait(800);
-                const QJsonArray kept = QJsonDocument::fromJson(written()).object().value("pages").toArray();
-                report("folder-edit: kept: key4=%s pages=%d %s\n", qPrintable(deck.item(3).value("kind").toString()),
-                       int(kept.size()), deck.item(3).value("kind") == "empty" && kept.size() == 2 ? "OK" : "FAILED");
+                const int afterDelete = pagesNow();
+                const QString command = deck.item(3).value("command").toString();
+                // One undo brings the key and its folder back together.
+                deck.undo();
+                QTest::qWait(300);
+                report("folder-edit: delete folder: command='%s' pages=%d undo folder='%s' %s\n", qPrintable(command),
+                       afterDelete, qPrintable(deck.folderOf(3)),
+                       command == "omarchy-launch-terminal" && afterDelete == 1 && deck.folderOf(3) == "Tools"
+                           ? "OK" : "FAILED");
             }
         }
     } else if (scenario.startsWith("about-pad")) {

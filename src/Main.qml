@@ -643,37 +643,36 @@ ApplicationWindow {
         }
     }
 
-    // Clearing a key that opens a folder: the folder's keys go too, or stay.
+    // Clearing a key that opens a folder asks first, as every edit that
+    // would leave a folder unreachable does (deck.folderLossAsked).
     function clearItem(index) {
-        if (deck.features.indexOf("folders") >= 0 && deck.folderOf(index) !== "") {
-            // Worded when asked, for the folder as it is at that moment.
-            folderConfirm.index = index
-            folderConfirm.title = qsTr("Delete the folder too?")
-            folderConfirm.text = qsTr("The key opens the folder “%1”, which holds keys of its own.")
-                                     .arg(deck.folderOf(index))
-            folderConfirm.open()
-            return
-        }
         deck.clearItem(index)
+    }
+    Connections {
+        target: deck
+        function onFolderLossAsked(keyIndex, folder) {
+            // Worded when asked, for the folder as it is at that moment.
+            folderConfirm.title = qsTr("Delete the folder too?")
+            folderConfirm.text = qsTr("The key opens the folder “%1”, which holds keys of its own.").arg(folder)
+            folderConfirm.open()
+        }
     }
     ConfirmDialog {
         id: folderConfirm
         objectName: "folderConfirm"
-        property int index: -1
         unit: win.unit
         acceptText: qsTr("Delete folder")
-        discardText: qsTr("Keep folder")
+        showDiscard: false
         destructive: true
         // The keyboard goes back to the pad, whatever the answer.
         onSaveChosen: {
-            deck.clearItemWithFolder(index)
+            deck.resolveFolderLoss(true)
             padView.forceActiveFocus()
         }
-        onDiscardChosen: {
-            deck.clearItem(index)
+        onCancelChosen: {
+            deck.resolveFolderLoss(false)
             padView.forceActiveFocus()
         }
-        onCancelChosen: padView.forceActiveFocus()
     }
 
     CropDialog {

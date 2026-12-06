@@ -3766,6 +3766,101 @@ private slots:
         QVERIFY(changed.count() >= 4);
     }
 
+    void deckAsksBeforeAnyEditStrandsAFolder()
+    {
+        // Clearing the Tools key, giving it another action (library or
+        // typed) or making it a timer would leave Tools (and Deep, reached
+        // only through it) unreachable: each is held back and asked about.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model, "folders,pad-actions,timer");
+        QScopedPointer<Driver> owner(driver);
+        QSignalSpy asked(model, &DeckModel::folderLossAsked);
+        const QList<std::function<void()>> edits{
+            [&] { model->clearItem(3); },
+            [&] { model->applyAction(3, QVariantMap{{"title", "Term"}, {"kind", "command"}, {"value", "kitty"}}); },
+            [&] { model->setAction(3, "command", "kitty"); },
+            [&] { model->setLive(3, "timer"); },
+        };
+        for (const auto &edit : edits) {
+            asked.clear();
+            edit();
+            QCOMPARE(asked.count(), 1);
+            QCOMPARE(asked.first().at(0).toInt(), 3);
+            QCOMPARE(asked.first().at(1).toString(), QString("Tools"));
+            // Nothing changed while asked; Cancel keeps it that way.
+            QVERIFY(!model->dirty());
+            QCOMPARE(model->folderOf(3), QString("Tools"));
+            model->resolveFolderLoss(false);
+            QVERIFY(!model->dirty());
+            QVERIFY(!model->canUndo());
+        }
+        // An answer with nothing asked does nothing.
+        model->resolveFolderLoss(true);
+        QVERIFY(!model->dirty());
+        // A face edit keeps the folder: nothing to ask.
+        asked.clear();
+        model->setFace(3, "star", "Tools", "red");
+        QCOMPARE(asked.count(), 0);
+        QVERIFY(model->dirty());
+        model->undo();
+        // Shared is still opened from inside Tools: index 5 goes without a question.
+        model->clearItem(5);
+        QCOMPARE(asked.count(), 0);
+        QCOMPARE(model->folderOf(5), QString());
+        model->undo();
+    }
+
+    void deckDeleteFolderAnswerRemovesStrandedFoldersInOneStep()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QSignalSpy asked(model, &DeckModel::folderLossAsked);
+        model->applyAction(3, QVariantMap{{"title", "Term"}, {"kind", "command"}, {"value", "kitty"}});
+        QCOMPARE(asked.count(), 1);
+        model->resolveFolderLoss(true);
+        QCOMPARE(model->item(3).value("command").toString(), QString("kitty"));
+        QCOMPARE(model->item(3).value("label").toString(), QString("Term"));
+        // Tools and Deep (only through Tools) go; Shared (index 5) and Orphan
+        // (never reached) stay.
+        QCOMPARE(pageNames(savedSet(*model, dir)), (QStringList{"main", "Shared", "Orphan"}));
+        model->undo();
+        QCOMPARE(model->folderOf(3), QString("Tools"));
+        QVERIFY(!model->canUndo());
+        QCOMPARE(pageNames(savedSet(*model, dir)), (QStringList{"main", "Tools", "Deep", "Shared", "Orphan"}));
+        // Inside Tools, the Deep key losing its folder asks about Deep.
+        model->openFolder(3);
+        asked.clear();
+        model->clearItem(2);
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(asked.first().at(1).toString(), QString("Deep"));
+        model->resolveFolderLoss(true);
+        QCOMPARE(model->folderPath(), QStringList{"Tools"});
+        QCOMPARE(pageNames(savedSet(*model, dir)), (QStringList{"main", "Tools", "Shared", "Orphan"}));
+    }
+
+    void deckTimerOnAFolderKeyDropsTheFolderAction()
+    {
+        // A timer's press is the timer: the folder goes with a Delete answer.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model, "folders,timer");
+        QScopedPointer<Driver> owner(driver);
+        model->setLive(3, "timer");
+        model->resolveFolderLoss(true);
+        QCOMPARE(model->item(3).value("live").toString(), QString("timer"));
+        QCOMPARE(model->folderOf(3), QString());
+        QCOMPARE(pageNames(savedSet(*model, dir)), (QStringList{"main", "Shared", "Orphan"}));
+    }
+
     void deckMakeFolderUndoesPageAndLinkTogether()
     {
         QTemporaryDir dir;
