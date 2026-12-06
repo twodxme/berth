@@ -273,5 +273,7 @@
 "Copy": "Kopieren",
 "Copied": "Kopiert",
 "This pad service cannot tell which pad is attached. Update the pad service to see it here.": "Dieser Pad-Dienst kann nicht sagen, welches Pad angeschlossen ist. Aktualisiere den Pad-Dienst, um es hier zu sehen.",
-"Not running": "Läuft nicht"
+"Not running": "Läuft nicht",
+"Ctrl+click": "Strg+Klick",
+"Open the folder a key opens": "Den Ordner einer Taste öffnen"
 }

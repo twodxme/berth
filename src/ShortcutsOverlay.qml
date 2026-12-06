@@ -29,6 +29,7 @@ DialogCard {
                     { keys: "/", what: qsTr("Search the actions") },
                     { keys: qsTr("Ctrl+O"), what: qsTr("Choose an image for the selected screen") },
                     { keys: qsTr("Delete"), what: qsTr("Clear the selected key or control") },
+                    { keys: qsTr("Ctrl+click"), what: qsTr("Open the folder a key opens") },
                     { keys: qsTr("Ctrl+S"), what: qsTr("Save the set") },
                     { keys: qsTr("Ctrl+Z"), what: qsTr("Undo (also after Revert)") },
                     { keys: qsTr("Ctrl+Shift+Z"), what: qsTr("Redo") },
