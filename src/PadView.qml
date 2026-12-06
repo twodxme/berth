@@ -90,8 +90,9 @@ FocusScope {
         const from = draggedKey(drop)
         if (from >= 0) {
             drop.accept(Qt.MoveAction)
-            const moved = deck.moveItem(from, index)
+            // Focus first, so a field being edited applies to its own key.
             pad.forceActiveFocus()
+            const moved = deck.moveItem(from, index)
             deck.selected = index
             return moved
         }

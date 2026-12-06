@@ -597,6 +597,7 @@ int main(int argc, char *argv[])
     writeFile(root + "/lang/language", scenario.startsWith("de") || scenario == "key-live-small" || scenario == "knob-preset-small"
                                                    || scenario == "folder-small" || scenario == "key-timer-small"
                                                    || scenario == "about-pad-small" || scenario == "key-context-menu"
+                                                   || scenario == "de-shortcuts-small"
                                              ? "de\n" : "en\n");
     const QString catalogs = QString(HARNESS_DIR) + "/i18n";
     Translator translator(root + "/lang/language", catalogs);
@@ -3741,6 +3742,53 @@ int main(int argc, char *argv[])
                    !(shortcuts && shortcuts->isVisible()),
                    card && card->isVisible() && !(shortcuts && shortcuts->isVisible()) ? "OK" : "FAILED");
         }
+    } else if (scenario == "de-shortcuts-small") {
+        // German at the smallest window: the shortcuts card fits inside the
+        // window, its list scrolls, and About this pad stays in view.
+        window->resize(900, 640);
+        QTest::qWait(400);
+        key(Qt::Key_Question, Qt::ShiftModifier);
+        QTest::qWait(500);
+        QObject *dialog = engine.rootObjects().first()->findChild<QObject *>("shortcutsOverlay");
+        QQuickItem *card = dialog ? dialog->property("background").value<QQuickItem *>() : nullptr;
+        QQuickItem *top = window->contentItem()->parentItem() ? window->contentItem()->parentItem()
+                                                               : window->contentItem();
+        QQuickItem *list = findItem(top, "shortcutsList"), *about = findItem(top, "shortcutsAbout");
+        const QRectF win(0, 0, window->width(), window->height());
+        auto rect = [](QQuickItem *it) { return it->mapRectToScene(QRectF(0, 0, it->width(), it->height())); };
+        QStringList bad;
+        if (!card || !list || !about) {
+            bad << "card, list or About missing";
+        } else {
+            if (!win.contains(rect(card)))
+                bad << "card outside the window";
+            if (!rect(card).contains(rect(about)))
+                bad << "About outside the card";
+            if (!rect(card).contains(rect(list)))
+                bad << "list outside the card";
+        }
+        report("de-shortcuts-small: card=%s scrolls=%d problems=[%s] %s\n",
+               card ? qPrintable(QString("%1x%2 at %3,%4").arg(card->width()).arg(card->height()).arg(rect(card).x()).arg(rect(card).y())) : "none",
+               list && list->property("scrolls").toBool(), qPrintable(bad.join(", ")), bad.isEmpty() ? "OK" : "FAILED");
+        grab("de-shortcuts-small");
+        // Scrolled to the end, the last row shows.
+        if (list) {
+            list->setProperty("contentY", list->property("contentHeight").toReal() - list->height());
+            QTest::qWait(200);
+            // The bottom row (Quit) lies wholly inside the list.
+            QQuickItem *content = list->property("contentItem").value<QQuickItem *>();
+            QQuickItem *rows = content && !content->childItems().isEmpty() ? content->childItems().first() : nullptr;
+            QQuickItem *last = nullptr;
+            for (QQuickItem *row : rows ? rows->childItems() : QList<QQuickItem *>())
+                if (row->height() > 0 && (!last || row->y() > last->y()))
+                    last = row;
+            const bool inside = last && rect(list).adjusted(0, -1, 0, 1).contains(rect(last));
+            report("de-shortcuts-small: scrolled contentY=%.0f last row inside=%d %s\n",
+                   list->property("contentY").toReal(), inside,
+                   inside && list->property("contentY").toReal() > 0 ? "OK" : "FAILED");
+            grab("de-shortcuts-small-end");
+        }
+        key(Qt::Key_Escape);
     } else if (scenario == "key-drag-swap" || scenario == "key-copy-paste" || scenario == "key-paste-other-set"
                || scenario == "key-context-menu") {
         // Move, swap, cut, copy and paste. key-drag-swap: key 3 dragged onto
