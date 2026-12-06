@@ -17,6 +17,7 @@
 #include "driver.h"
 #include "iconcatalog.h"
 #include "imageimport.h"
+#include "keyclipboard.h"
 #include "liveview.h"
 #include "padinfo.h"
 #include "padsettings.h"
@@ -87,6 +88,9 @@ int main(int argc, char *argv[]) {
     AppCatalog apps;
     library.setApps(&apps);
     deck.setAppCatalog(&apps);
+    // Copy and paste, kept across sets for the session.
+    KeyClipboard keyClipboard;
+    deck.setClipboard(&keyClipboard);
     // What the service can do (live screens, app icons, its features), asked once.
     wireFeatures(deck, library);
     deck.checkService();
@@ -117,6 +121,7 @@ int main(int argc, char *argv[]) {
     context->setContextProperty("statusHelper", &statusHelper);
     context->setContextProperty("live", &live);
     context->setContextProperty("deck", &deck);
+    context->setContextProperty("keyClipboard", &keyClipboard);
     context->setContextProperty("sets", &sets);
     context->setContextProperty("library", &library);
     context->setContextProperty("icons", &icons);

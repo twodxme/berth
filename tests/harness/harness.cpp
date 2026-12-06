@@ -34,6 +34,7 @@
 #include "filepicker.h"
 #include "iconcatalog.h"
 #include "imageimport.h"
+#include "keyclipboard.h"
 #include "liveview.h"
 #include "padinfo.h"
 #include "padsettings.h"
@@ -595,7 +596,7 @@ int main(int argc, char *argv[])
     // at the smallest window.
     writeFile(root + "/lang/language", scenario.startsWith("de") || scenario == "key-live-small" || scenario == "knob-preset-small"
                                                    || scenario == "folder-small" || scenario == "key-timer-small"
-                                                   || scenario == "about-pad-small"
+                                                   || scenario == "about-pad-small" || scenario == "key-context-menu"
                                              ? "de\n" : "en\n");
     const QString catalogs = QString(HARNESS_DIR) + "/i18n";
     Translator translator(root + "/lang/language", catalogs);
@@ -617,6 +618,8 @@ int main(int argc, char *argv[])
     AppCatalog appCatalog({appsDir}, {iconsDir}, "hicolor", root + "/appicons");
     library.setApps(&appCatalog);
     deck.setAppCatalog(&appCatalog);
+    KeyClipboard keyClipboard;
+    deck.setClipboard(&keyClipboard);
     // What the service can do (live screens, app icons, its features), asked once.
     wireFeatures(deck, library);
     deck.checkService();
@@ -657,6 +660,7 @@ int main(int argc, char *argv[])
     context->setContextProperty("appCatalog", &appCatalog);
     context->setContextProperty("live", &live);
     context->setContextProperty("deck", &deck);
+    context->setContextProperty("keyClipboard", &keyClipboard);
     context->setContextProperty("sets", &sets);
     context->setContextProperty("images", &images);
     context->setContextProperty("picker", &picker);
@@ -3736,6 +3740,182 @@ int main(int argc, char *argv[])
             report("about-pad: from ? open=%d shortcuts closed=%d %s\n", card && card->isVisible(),
                    !(shortcuts && shortcuts->isVisible()),
                    card && card->isVisible() && !(shortcuts && shortcuts->isVisible()) ? "OK" : "FAILED");
+        }
+    } else if (scenario == "key-drag-swap" || scenario == "key-copy-paste" || scenario == "key-paste-other-set"
+               || scenario == "key-context-menu") {
+        // Move, swap, cut, copy and paste. key-drag-swap: key 3 dragged onto
+        // key 7 trades places, a plain click still selects. key-copy-paste:
+        // Ctrl+C, select, Ctrl+V, and Save writes both; in a text field the
+        // keys stay the field's. key-paste-other-set: a key with an app icon
+        // copied into Work, whose folder already has another picture of that
+        // name. key-context-menu: German at the smallest window, the
+        // right-click menu whole and inside the window.
+        auto padKey = [&](int i) { return item(QString("padKey%1").arg(i)); };
+        auto centre = [&](QQuickItem *it) { return it->mapToScene(QPointF(it->width() / 2, it->height() / 2)).toPoint(); };
+        auto clickKey = [&](int i, Qt::MouseButton button = Qt::LeftButton) {
+            if (QQuickItem *k = padKey(i)) {
+                QTest::mouseMove(window, centre(k));
+                QTest::qWait(60);
+                QTest::mouseClick(window, button, Qt::NoModifier, centre(k));
+                QTest::qWait(300);
+            }
+        };
+        auto label = [&](int i) { return deck.item(i).value("label").toString(); };
+        if (scenario == "key-drag-swap") {
+            QQuickItem *from = padKey(2), *to = padKey(6);
+            if (!from || !to) {
+                report("key-drag-swap: no keys FAILED\n");
+            } else {
+                const QPoint a = centre(from), b = centre(to);
+                QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, a);
+                for (int step = 1; step <= 20; ++step) {
+                    QTest::mouseMove(window, a + (b - a) * step / 20.0);
+                    QTest::qWait(16);
+                }
+                QTest::qWait(300);
+                report("key-drag-swap: hovering dragOver=%d %s\n", to->property("dragOver").toBool(),
+                       to->property("dragOver").toBool() ? "OK" : "FAILED");
+                grab("key-drag-swap-hover");
+                QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, b);
+                QTest::qWait(400);
+                report("key-drag-swap: key3='%s' key7='%s' selected=%d unsaved=%d %s\n", qPrintable(label(2)),
+                       qPrintable(label(6)), deck.selected(), deck.unsavedCount(),
+                       label(2) == "Night" && label(6) == "Files" && deck.selected() == 6 && deck.unsavedCount() == 2
+                           ? "OK" : "FAILED");
+                grab("key-drag-swap");
+                // A plain click still selects, and moves nothing.
+                clickKey(4);
+                report("key-drag-swap: click selected=%d key5='%s' %s\n", deck.selected(), qPrintable(label(4)),
+                       deck.selected() == 4 && label(4) == "Play" ? "OK" : "FAILED");
+                // One Ctrl+Z puts both back.
+                key(Qt::Key_Z, Qt::ControlModifier);
+                QTest::qWait(200);
+                report("key-drag-swap: undo key3='%s' key7='%s' dirty=%d %s\n", qPrintable(label(2)),
+                       qPrintable(label(6)), deck.dirty(),
+                       label(2) == "Files" && label(6) == "Night" && !deck.dirty() ? "OK" : "FAILED");
+            }
+        } else if (scenario == "key-copy-paste") {
+            clickKey(3);
+            key(Qt::Key_C, Qt::ControlModifier);
+            clickKey(13);
+            key(Qt::Key_V, Qt::ControlModifier);
+            QTest::qWait(300);
+            report("key-copy-paste: key14='%s' command='%s' selected=%d %s\n", qPrintable(label(13)),
+                   qPrintable(deck.item(13).value("command").toString()), deck.selected(),
+                   label(13) == "Prev" && deck.item(13).value("command") == "omarchy-launch-prev"
+                           && deck.selected() == 13 ? "OK" : "FAILED");
+            grab("key-copy-paste");
+            // Typing in the search: Ctrl+V pastes text there, never the key.
+            clickKey(9);
+            if (auto *panel = item("actionLibrary"))
+                QMetaObject::invokeMethod(panel, "focusSearch");
+            QTest::qWait(100);
+            key(Qt::Key_V, Qt::ControlModifier);
+            key(Qt::Key_X, Qt::ControlModifier);
+            report("key-copy-paste: in search key10='%s' unsaved=%d %s\n", qPrintable(label(9)), deck.unsavedCount(),
+                   label(9) == "Cut" && deck.unsavedCount() == 1 ? "OK" : "FAILED");
+            key(Qt::Key_Escape);
+            key(Qt::Key_S, Qt::ControlModifier);
+            QTest::qWait(1200);
+            const QJsonObject set = QJsonDocument::fromJson(written()).object();
+            QJsonObject k1, k13;
+            for (const QJsonValue &v : set.value("pages").toArray().at(0).toObject().value("keys").toArray()) {
+                if (v.toObject().value("position").toInt() == 3)
+                    k1 = v.toObject();
+                if (v.toObject().value("position").toInt() == 13)
+                    k13 = v.toObject();
+            }
+            k1.remove("position");
+            k13.remove("position");
+            report("key-copy-paste: saved key4=%s key14=%s %s\n",
+                   QJsonDocument(k1).toJson(QJsonDocument::Compact).constData(),
+                   QJsonDocument(k13).toJson(QJsonDocument::Compact).constData(),
+                   !k1.isEmpty() && k1 == k13 && !deck.dirty() ? "OK" : "FAILED");
+        } else if (scenario == "key-paste-other-set") {
+            const QString daily = setsRoot + "/sets/daily", work = setsRoot + "/sets/work";
+            QDir().mkpath(daily + "/icons");
+            QDir().mkpath(work + "/icons");
+            appIconPng(daily + "/icons/app.png", QColor("#e66000"), "F", 128);
+            appIconPng(work + "/icons/app.png", QColor("#1db954"), "S", 128);
+            auto bytes = [](const QString &path) {
+                QFile f(path);
+                return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+            };
+            const QByteArray ours = bytes(daily + "/icons/app.png"), theirs = bytes(work + "/icons/app.png");
+            deck.setFace(5, "", "App", "", "icons/app.png");
+            clickKey(5);
+            key(Qt::Key_C, Qt::ControlModifier);
+            deck.load("work");
+            QTest::qWait(1500);
+            clickKey(10);
+            key(Qt::Key_V, Qt::ControlModifier);
+            QTest::qWait(800);
+            const QString icon = deck.item(10).value("iconImage").toString();
+            report("key-paste-other-set: set=%s key11='%s' icon=%s copied=%d theirs kept=%d %s\n",
+                   qPrintable(deck.folder()), qPrintable(label(10)), qPrintable(icon),
+                   bytes(work + "/icons/app-2.png") == ours, bytes(work + "/icons/app.png") == theirs,
+                   deck.folder() == "work" && label(10) == "App" && icon == "icons/app-2.png"
+                           && bytes(work + "/icons/app-2.png") == ours && bytes(work + "/icons/app.png") == theirs
+                       ? "OK" : "FAILED");
+            grab("key-paste-other-set");
+        } else {
+            window->resize(900, 640);
+            QTest::qWait(400);
+            QQuickItem *top = window->contentItem()->parentItem() ? window->contentItem()->parentItem()
+                                                                   : window->contentItem();
+            const QRectF win(0, 0, window->width(), window->height());
+            auto menuFits = [&](const QString &where) {
+                QStringList bad;
+                for (const QString &name : {QString("itemMenuCut"), QString("itemMenuCopy"), QString("itemMenuPaste"),
+                                            QString("itemMenuClear")}) {
+                    QQuickItem *entry = findItem(top, name);
+                    if (!entry || !entry->isVisible()) {
+                        bad << name + " missing";
+                        continue;
+                    }
+                    const QRectF r = entry->mapRectToScene(QRectF(0, 0, entry->width(), entry->height()));
+                    if (!win.contains(r))
+                        bad << name + " outside";
+                    QQuickItem *content = entry->property("contentItem").value<QQuickItem *>();
+                    for (QQuickItem *text : content ? content->childItems() : QList<QQuickItem *>())
+                        if (text->isVisible() && text->property("implicitWidth").toReal() > text->width() + 0.5)
+                            bad << name + " cut short";
+                }
+                report("key-context-menu: %s problems=[%s] %s\n", qPrintable(where), qPrintable(bad.join(", ")),
+                       bad.isEmpty() ? "OK" : "FAILED");
+            };
+            auto entryEnabled = [&](const QString &name) {
+                QQuickItem *entry = findItem(top, name);
+                return entry && entry->property("enabled").toBool();
+            };
+            // The bottom-right key: the menu stays inside the window.
+            clickKey(14, Qt::RightButton);
+            QTest::qWait(400);
+            report("key-context-menu: selected=%d paste enabled=%d %s\n", deck.selected(),
+                   entryEnabled("itemMenuPaste"), deck.selected() == 14 && !entryEnabled("itemMenuPaste") ? "OK" : "FAILED");
+            menuFits("key 15");
+            grab("key-context-menu");
+            if (QQuickItem *copy = findItem(top, "itemMenuCopy"))
+                clickItem(copy);
+            QTest::qWait(400);
+            // On another key Paste is there now, and puts key 15 there.
+            clickKey(12, Qt::RightButton);
+            QTest::qWait(400);
+            menuFits("key 13");
+            const bool pasteOn = entryEnabled("itemMenuPaste");
+            if (QQuickItem *paste = findItem(top, "itemMenuPaste"))
+                clickItem(paste);
+            QTest::qWait(400);
+            report("key-context-menu: paste enabled=%d key13='%s' %s\n", pasteOn, qPrintable(label(12)),
+                   pasteOn && label(12) == "Code" ? "OK" : "FAILED");
+            // The knob's menu too.
+            if (QQuickItem *knob = item("padKnob")) {
+                QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, centre(knob));
+                QTest::qWait(400);
+                menuFits("knob");
+                grab("key-context-menu-knob");
+                key(Qt::Key_Escape);
+            }
         }
     } else if (scenario == "screenshot") {
         // The README picture: the demo set, the default accent, and the

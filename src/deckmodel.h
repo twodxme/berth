@@ -13,6 +13,7 @@
 
 class AppCatalog;
 class Driver;
+class KeyClipboard;
 
 // The set being edited. Indices: 0-17 are screens (the key at that position of
 // the page being edited), 100+i is the control PadLayout::Controls[i]. A
@@ -69,6 +70,9 @@ public:
     // (one with a `desktopId`) is applied; without it the key keeps the
     // entry's built-in icon only.
     void setAppCatalog(AppCatalog *apps) { m_apps = apps; }
+    // Where copy, cut and paste keep what they took; without one they do
+    // nothing. It outlives any set, so a paste can land in another one.
+    void setClipboard(KeyClipboard *clipboard) { m_clipboard = clipboard; }
 
     bool liveScreens() const { return m_liveScreens; }
     QStringList features() const;
@@ -153,6 +157,29 @@ public:
     // One undo step: empty a key or strip, or clear a control's action and
     // the strip it labels (the knob's three controls go together).
     Q_INVOKABLE void clearItem(int index);
+    // One undo step: `from` and `to` trade everything they hold (every
+    // field, also those Berth does not model), or `from` moves when `to` is
+    // empty. Keys move among keys on the open page, a round button with its
+    // strip screen to the other one (a strip index means its button).
+    // Refused (false): different kinds, the same item, the knob, or a
+    // folder's back key.
+    Q_INVOKABLE bool moveItem(int from, int to);
+    // Put the key, round button (with its strip screen) or knob (its three
+    // moves and its strip screen) at `index` on the clipboard, with the
+    // pictures it shows. Not an edit. False when it holds nothing, or there
+    // is no clipboard.
+    Q_INVOKABLE bool copyItem(int index);
+    // copyItem would take something (the clipboard aside).
+    Q_INVOKABLE bool canCopy(int index) const;
+    // copyItem, then empty it whole, as one undo step.
+    Q_INVOKABLE bool cutItem(int index);
+    // One undo step: what the clipboard holds replaces the item at `index`,
+    // which must be of the same kind. From another set, its pictures are
+    // written into this set's folder (the same path when free or holding the
+    // same bytes, else "name-2.ext", "name-3.ext", ...) and a folder key
+    // loses its folder. Returns "" or a sentence for the banner saying what
+    // was refused or left out.
+    Q_INVOKABLE QString pasteItem(int index);
     // The index selecting `index` stores: see PadLayout::pairOf.
     Q_INVOKABLE int pairOf(int index) const;
     // Folders (only on a service listing "folders"). The folder page key
@@ -232,11 +259,15 @@ private:
     void keepImages(const QJsonObject &set, const QString &dir);
     // Put back, into `dir`/images, any picture `set` names that is missing there.
     void restoreImages(const QJsonObject &set, const QString &dir);
+    // Write `bytes` into the open set's folder at `path`, or the first
+    // "name-N.ext" beside it that is free or already holds them; the path used.
+    QString placePicture(const QString &path, const QByteArray &bytes);
     void onFinished(const QString &op, const QJsonValue &result);
     void onFailed(const QString &op, const QString &message);
 
     Driver *m_driver;
     AppCatalog *m_apps = nullptr;
+    KeyClipboard *m_clipboard = nullptr;
     bool m_liveScreens = true;
     bool m_serviceAsked = false;
     QString m_folder, m_setsRoot;

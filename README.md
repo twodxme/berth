@@ -11,6 +11,7 @@ Edit what your Stream Dock N1 shows. Berth draws the pad as it is right now, let
 - **Action library** (right): ready-made actions (apps, media, volume, Omarchy, and your other sets), with a search field at the top. Drag one onto a key or control, or highlight it and press Enter to apply it to the selection. Where the pad service offers them there are also **Pad brighter** and **Pad dimmer** (the pad's own brightness, a step at a time), **Next agent** (jump to the agent waiting on you) and **Open folder** (see Folders).
 - **Inspector** (bottom): edits the selection. For a key, its picture or icon, title, colour and action; for a round button, its press and its label picture; for the knob, **Knob does** (Volume, Screen brightness, Pad brightness where offered, or Custom), then Turn right, Turn left, Press and its label picture.
 - **Folders** (where the pad service offers them): a key can open a folder, a page of keys of its own. Drop **Open folder** from the library on a key to make one, named after the key. Open it with the inspector's **Open folder** button or Ctrl+click on the key; a breadcrumb above the pad ("Main › Tools") and **Back** lead out again, and so does the folder's first key, which the pad draws as its Back key. Clearing a folder key, or giving it another action or a timer, asks first: **Delete folder** removes the folder (and folders only it led to) together with the change, as one undo step; Cancel leaves both alone.
+- **Moving and copying**: drag a key onto another key and the two trade places, with everything they hold (picture or face, action, live screen, timer length, and fields Berth does not show); dropped on an empty key, it moves. Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste the selected key, round button (with its label picture) or the knob (its three moves and its label picture), and a right click on any of them offers Cut, Copy, Paste and Clear. A key pastes onto keys, a round button onto the other round button, the knob onto the knob. Each move, cut or paste is one undo step. What you copied stays while you open other sets: pasting into another set copies the pictures it uses into that set's folder (a name already taken by a different picture gets a number, such as `app-2.png`), and a folder key pasted there arrives without its folder, which stays in its own set; the banner says so. Pasted in the same set, a folder key opens the same folder.
 - **On/off keys**: a key that toggles mute, the microphone, night light, do not disturb, screen recording or staying awake (the library's Omarchy and volume actions) is drawn dimmed on the pad while that feature is off.
 - **Shows**: any key or strip screen can show something live instead of its own picture: the volume, the song playing, the clock, or CPU and memory. The service draws it in the screen's colour and keeps it up to date; a key still runs its action when pressed. The preview draws it with sample values; the pad shows the real ones once saved. Where the pad service offers them, a key can also be a **timer** (a tap starts or pauses it, holding resets it; you set its length in minutes, and it runs no action) or show your **agents** (how many need you and how many are working; a press jumps to the waiting one unless the key already does something else). A strip screen can show agents but cannot be a timer, since it cannot be pressed.
 - **Pad settings**: click the pad's case (or press Esc, then P) and the inspector shows the pad's own settings: brightness, dimming at night (to its own night brightness, while night light is on), key style (Slate, Neon or Vivid), turning off while the screen is locked or off, whether the pad goes blank when the pad program stops, and switching sets by app: rules such as "while Code is in front, show Work", picked from the open apps or typed as a window class. They change the pad at once and belong to the pad, not to a set, so they are not part of Save, Revert or undo. While an app rule has switched the pad, the status pill says so ("On your pad: Work, for Code"); the set you are editing stays open, and your own set comes back when you leave the app.
@@ -55,6 +56,9 @@ The same list is in the window: press `?`.
 | / | Search the actions |
 | Ctrl+O | Choose an image for the selected screen |
 | Delete | Clear the selected key or control |
+| Ctrl+X | Cut the selected key or control |
+| Ctrl+C | Copy the selected key or control |
+| Ctrl+V | Paste onto the selected key or control |
 | Ctrl+click | Open the folder a key opens |
 | Ctrl+S | Save the set |
 | Ctrl+Z | Undo (also after Revert) |
@@ -63,7 +67,7 @@ The same list is in the window: press `?`.
 | ? | Show or hide this list |
 | Q | Quit (asks first with unsaved edits) |
 
-Drop a picture file on a screen to use it there.
+Drop a picture file on a screen to use it there. Drag a key onto another to swap them. Right-click an item for Cut, Copy, Paste and Clear.
 
 ## Command line
 

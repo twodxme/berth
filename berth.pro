@@ -14,6 +14,7 @@ HEADERS += \
     src/filepicker.h \
     src/iconcatalog.h \
     src/imageimport.h \
+    src/keyclipboard.h \
     src/liveview.h \
     src/setlist.h \
     src/status.h \
@@ -39,6 +40,7 @@ SOURCES += \
     src/status.cpp \
     src/main.cpp \
     src/imageimport.cpp \
+    src/keyclipboard.cpp \
     src/padfilewatcher.cpp \
     src/padlayout.cpp \
     src/padinfo.cpp \

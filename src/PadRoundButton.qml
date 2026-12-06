@@ -185,11 +185,18 @@ Item {
         id: mouse
         anchors.fill: parent
         hoverEnabled: true
-        onClicked: {
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: (mouse) => {
+            if (mouse.button === Qt.RightButton) {
+                button.view.openMenu(button.control, button, mouse.x, mouse.y)
+                return
+            }
             button.view.forceActiveFocus()
             deck.selected = button.control
         }
-        onDoubleClicked: {
+        onDoubleClicked: (mouse) => {
+            if (mouse.button !== Qt.LeftButton)
+                return
             button.view.forceActiveFocus()
             deck.selected = button.control
             button.view.activated(button.control)

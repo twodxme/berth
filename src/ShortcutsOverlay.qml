@@ -29,6 +29,9 @@ DialogCard {
                     { keys: "/", what: qsTr("Search the actions") },
                     { keys: qsTr("Ctrl+O"), what: qsTr("Choose an image for the selected screen") },
                     { keys: qsTr("Delete"), what: qsTr("Clear the selected key or control") },
+                    { keys: qsTr("Ctrl+X"), what: qsTr("Cut the selected key or control") },
+                    { keys: qsTr("Ctrl+C"), what: qsTr("Copy the selected key or control") },
+                    { keys: qsTr("Ctrl+V"), what: qsTr("Paste onto the selected key or control") },
                     { keys: qsTr("Ctrl+click"), what: qsTr("Open the folder a key opens") },
                     { keys: qsTr("Ctrl+S"), what: qsTr("Save the set") },
                     { keys: qsTr("Ctrl+Z"), what: qsTr("Undo (also after Revert)") },
@@ -72,6 +75,13 @@ DialogCard {
             wrapMode: Text.Wrap
             color: "#8a8a92"
             text: qsTr("Drop a picture file on a screen to use it there.")
+        }
+
+        Label {
+            Layout.maximumWidth: overlay.unit * 60
+            wrapMode: Text.Wrap
+            color: "#8a8a92"
+            text: qsTr("Drag a key onto another to swap them. Right-click an item for Cut, Copy, Paste and Clear.")
         }
 
         // Which pad this is, from the "?" too.

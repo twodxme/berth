@@ -8,6 +8,8 @@ import QtQuick.Shapes
 // edits: then its preview with an orange dot, so live and pending never mix.
 // When the open set is not the live one it shows its preview too. Inside a
 // folder, position 0 is the folder's back key: greyed, it goes back up.
+// Dragged onto another key it trades places with it; a right click opens
+// the pad's Cut, Copy, Paste and Clear menu.
 Item {
     id: key
 
@@ -377,10 +379,43 @@ Item {
         id: mouse
         anchors.fill: parent
         hoverEnabled: true
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        preventStealing: true
+        // A key that holds something can be dragged onto another; a short
+        // threshold, so a plain click still selects.
+        readonly property bool draggable: !key.back && deck.folder !== "" && (key.info, deck.canCopy(key.position))
+        drag.target: draggable && (pressedButtons & Qt.LeftButton) ? proxy : null
+        drag.threshold: 4
+        property bool dragged: false
+        onPressed: (event) => {
+            dragged = false
+            proxy.x = event.x - proxy.width / 2
+            proxy.y = event.y - proxy.height / 2
+        }
+        // The key's screen rides centred under the pointer.
+        onPositionChanged: (event) => {
+            if (!drag.active)
+                return
+            dragged = true
+            const at = mouse.mapToItem(proxy.parent, event.x, event.y)
+            proxy.x = at.x - proxy.width / 2
+            proxy.y = at.y - proxy.height / 2
+        }
+        onReleased: {
+            if (proxy.Drag.active && proxy.Drag.drop() === Qt.IgnoreAction)
+                key.view.forceActiveFocus()
+        }
         // Focus moves first, so a field being edited in the inspector is
         // applied to the item it belongs to before the selection changes.
         // The back key goes back up; Ctrl+click opens a folder key's folder.
         onClicked: (mouse) => {
+            if (dragged)
+                return
+            if (mouse.button === Qt.RightButton) {
+                if (!key.back)
+                    key.view.openMenu(key.position, key, mouse.x, mouse.y)
+                return
+            }
             key.view.forceActiveFocus()
             if (key.back) {
                 deck.closeFolder()
@@ -390,18 +425,64 @@ Item {
                 return
             deck.selected = key.position
         }
-        onDoubleClicked: {
-            if (key.back)
+        onDoubleClicked: (mouse) => {
+            if (key.back || mouse.button !== Qt.LeftButton)
                 return
             key.view.forceActiveFocus()
             deck.selected = key.position
             key.view.activated(key.position)
         }
         readonly property bool opensFolder: key.view.foldersOffered && key.info.action === "folder"
-        ToolTip.visible: (key.empty || key.back || opensFolder) && containsMouse
+        ToolTip.visible: (key.empty || key.back || opensFolder) && containsMouse && !drag.active
         ToolTip.delay: 500
         ToolTip.text: key.back ? qsTr("Back") : opensFolder ? qsTr("Ctrl+click opens the folder")
                                                             : qsTr("Drop an action or picture")
+    }
+
+    // What the hand carries while dragging the key: its screen, a little
+    // smaller. It rises to the top of the window so nothing covers it.
+    Item {
+        id: proxy
+        objectName: "keyDragProxy" + key.position
+        readonly property int keyPosition: key.position
+        width: Math.round(key.width * 0.8)
+        height: width
+        visible: Drag.active
+        z: 1000
+        Drag.active: mouse.drag.active
+        Drag.keys: ["berth/key"]
+        Drag.supportedActions: Qt.MoveAction
+        Drag.hotSpot.x: width / 2
+        Drag.hotSpot.y: height / 2
+
+        states: State {
+            when: mouse.drag.active
+            ParentChange { target: proxy; parent: key.Window.contentItem }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.topMargin: 4
+            anchors.bottomMargin: -6
+            radius: key.frameRadius + 2
+            color: "#000000"
+            opacity: 0.35
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: key.frameRadius
+            color: "#0c0d10"
+            border.width: 2
+            border.color: theme.accent
+            Image {
+                anchors.fill: parent
+                anchors.margins: parent.width * 0.1
+                source: key.source
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+            }
+        }
     }
 
     DropArea {

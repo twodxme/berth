@@ -24,6 +24,7 @@
 #include "driver.h"
 #include "iconcatalog.h"
 #include "imageimport.h"
+#include "keyclipboard.h"
 #include "liveview.h"
 #include "padlayout.h"
 #include "padinfo.h"
@@ -4047,6 +4048,340 @@ private slots:
         // Not on a control.
         model->applyAction(100, lib.entry(0));
         QCOMPARE(model->item(100).value("action").toString(), QString("none"));
+    }
+
+    // --- Move, swap, cut, copy, paste ---
+
+    // The key at `position` on page `page` of a written set, or {}.
+    static QJsonObject keyIn(const QJsonObject &set, int position, int page = 0)
+    {
+        for (const QJsonValue &k : set.value("pages").toArray().at(page).toObject().value("keys").toArray())
+            if (k.toObject().value("position").toInt() == position)
+                return k.toObject();
+        return {};
+    }
+    static QJsonObject controlIn(const QJsonObject &set, const QString &name)
+    {
+        for (const QJsonValue &c : set.value("controls").toArray())
+            if (c.toObject().value("name").toString() == name)
+                return c.toObject();
+        return {};
+    }
+    static QJsonObject without(QJsonObject json, const QString &field)
+    {
+        json.remove(field);
+        return json;
+    }
+    // A set the fake shows as `folder`, with its folder under dir/root/sets.
+    static void showSet(QTemporaryDir &dir, const QString &folder, const QJsonObject &set)
+    {
+        QDir().mkpath(dir.filePath("show"));
+        QDir().mkpath(dir.filePath("root/sets/" + folder));
+        write(dir.filePath("show/" + folder + ".json"), QJsonDocument(set).toJson());
+    }
+    static QByteArray readAll(const QString &path)
+    {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    }
+    static bool loadInto(DeckModel &model, const QString &folder)
+    {
+        model.load(folder);
+        return QTest::qWaitFor([&] { return model.folder() == folder; }, 5000);
+    }
+    // Two keys carrying everything a key can hold, also fields Berth does
+    // not model (hold_*, agent_slot, a made-up one), plus both round buttons.
+    static QJsonObject fullSet()
+    {
+        const QJsonObject a{{"position", 0},          {"label", "Timer"},       {"icon", "clock"},
+                            {"color", "red"},         {"live", "timer"},        {"timer_seconds", 600},
+                            {"command", "echo tap"},  {"hold_command", "echo hold"},
+                            {"mystery", QJsonObject{{"deep", QJsonArray{1, 2}}}}};
+        const QJsonObject b{{"position", 1},     {"label", "Agent"},           {"live", "agent"},
+                            {"agent_slot", 3},   {"action", "page:next"},      {"hold_action", "set:work"},
+                            {"icon_image", "icons/b.png"}};
+        return QJsonObject{
+            {"settings", QJsonObject{{"name", "Full"}}},
+            {"controls", QJsonArray{QJsonObject{{"name", "circle_1"}, {"command", "one"}, {"hold_command", "h1"}},
+                                    QJsonObject{{"name", "circle_2"}, {"action", "set:work"}},
+                                    QJsonObject{{"name", "knob_press"}, {"command", "pamixer -t"}}}},
+            {"pages", QJsonArray{QJsonObject{
+                          {"name", "main"},
+                          {"keys", QJsonArray{a, b, QJsonObject{{"position", 15}, {"label", "One"}}}}}}}};
+    }
+    static void loadFull(QTemporaryDir &dir, FakeEnv &env, Driver *&driver, DeckModel *&model)
+    {
+        env.set("FAKE_FEATURES", "folders,timer,agents");
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        showSet(dir, "full", fullSet());
+        driver = new Driver(fake(), dir.filePath("root"));
+        model = new DeckModel(driver, driver);
+        model->setSetsRoot(dir.filePath("root"));
+        model->checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(!model->features().isEmpty(), 5000);
+        QVERIFY(loadInto(*model, "full"));
+    }
+
+    void deckSwapExchangesEveryFieldInOneStep()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFull(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        const QJsonObject before = fullSet();
+        QVERIFY(model->moveItem(0, 1));
+        QVERIFY(model->canUndo());
+        QJsonObject saved = savedSet(*model, dir);
+        QCOMPARE(without(keyIn(saved, 0), "position"), without(keyIn(before, 1), "position"));
+        QCOMPARE(without(keyIn(saved, 1), "position"), without(keyIn(before, 0), "position"));
+        // One undo puts both back exactly.
+        model->undo();
+        QVERIFY(!model->canUndo());
+        saved = savedSet(*model, dir);
+        QCOMPARE(keyIn(saved, 0), keyIn(before, 0));
+        QCOMPARE(keyIn(saved, 1), keyIn(before, 1));
+        // The two round buttons swap with their strip screens.
+        QVERIFY(model->moveItem(101, 15));
+        saved = savedSet(*model, dir);
+        QCOMPARE(without(controlIn(saved, "circle_2"), "name"), without(controlIn(before, "circle_1"), "name"));
+        QCOMPARE(without(controlIn(saved, "circle_1"), "name"), without(controlIn(before, "circle_2"), "name"));
+        QCOMPARE(keyIn(saved, 16).value("label").toString(), QString("One"));
+        QVERIFY(keyIn(saved, 15).isEmpty());
+        // Mixed kinds, the knob with itself, and the same key: refused.
+        QVERIFY(!model->moveItem(0, 100));
+        QVERIFY(!model->moveItem(102, 103));
+        QVERIFY(!model->moveItem(2, 2));
+        QVERIFY(!model->moveItem(0, 15));
+    }
+
+    void deckMoveOntoEmptyClearsTheSource()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFull(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QVERIFY(model->moveItem(0, 7));
+        QCOMPARE(model->item(0).value("kind").toString(), QString("empty"));
+        QCOMPARE(model->item(7).value("label").toString(), QString("Timer"));
+        const QJsonObject saved = savedSet(*model, dir);
+        QVERIFY(keyIn(saved, 0).isEmpty());
+        QCOMPARE(keyIn(saved, 7).value("hold_command").toString(), QString("echo hold"));
+    }
+
+    void deckSwapWithAFolderKeySurvivesFolderTripsAndUndo()
+    {
+        // Review Focus 4: the folder link moves with its key, and undo/redo
+        // across opening and closing the folder restores both keys exactly.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QSignalSpy asked(model, &DeckModel::folderLossAsked);
+        const QVariantMap tools = model->item(3), apps = model->item(6);
+        QVERIFY(model->moveItem(3, 6));
+        QCOMPARE(asked.count(), 0);
+        QCOMPARE(model->folderOf(6), QString("Tools"));
+        QCOMPARE(model->folderOf(3), QString());
+        QCOMPARE(model->item(3).value("label").toString(), QString("Apps"));
+        model->openFolder(6);
+        QCOMPARE(model->folderPath(), QStringList{"Tools"});
+        // Undo inside the folder: it is still reached (from key 3 again).
+        model->undo();
+        QCOMPARE(model->folderPath(), QStringList{"Tools"});
+        model->closeFolder();
+        QCOMPARE(model->selected(), 3);
+        QCOMPARE(model->item(3).value("target").toString(), tools.value("target").toString());
+        QCOMPARE(model->item(3).value("label").toString(), tools.value("label").toString());
+        QCOMPARE(model->item(6).value("label").toString(), apps.value("label").toString());
+        QCOMPARE(model->item(6).value("action").toString(), QString("none"));
+        QVERIFY(!model->dirty());
+        model->redo();
+        model->openFolder(6);
+        QCOMPARE(model->folderPath(), QStringList{"Tools"});
+        model->closeFolder();
+        QCOMPARE(model->selected(), 6);
+        model->undo();
+        QVERIFY(!model->dirty());
+        QCOMPARE(model->folderOf(3), QString("Tools"));
+        QCOMPARE(asked.count(), 0);
+    }
+
+    void deckMoveNeverTouchesTheBackKey()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        model->openFolder(3);
+        QVERIFY(!model->moveItem(1, 0));
+        QVERIFY(!model->moveItem(0, 1));
+        QVERIFY(!model->canUndo());
+        // Inside the folder, other keys move on the folder's page.
+        QVERIFY(model->moveItem(1, 5));
+        QCOMPARE(model->item(5).value("label").toString(), QString("Saw"));
+        const QJsonObject saved = savedSet(*model, dir);
+        QCOMPARE(keyIn(saved, 5, 1).value("label").toString(), QString("Saw"));
+        QCOMPARE(keyIn(saved, 0, 1).value("label").toString(), QString("Ignored"));
+    }
+
+    void deckCopyPasteInTheSameSetDuplicates()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFull(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QVERIFY(!clip.hasEntry());
+        QVERIFY(!model->copyItem(9));  // nothing there to copy
+        QVERIFY(model->copyItem(1));
+        QVERIFY(clip.hasEntry());
+        QCOMPARE(clip.kind(), QString("key"));
+        QCOMPARE(clip.sourceSet(), QString("full"));
+        QVERIFY(!model->canUndo());
+        QCOMPARE(model->pasteItem(9), QString());
+        const QJsonObject saved = savedSet(*model, dir);
+        QCOMPARE(without(keyIn(saved, 9), "position"), without(keyIn(saved, 1), "position"));
+        QCOMPARE(keyIn(saved, 9).value("agent_slot").toInt(), 3);
+        // A strip screen copies as its round button, label and all.
+        QVERIFY(model->copyItem(15));
+        QCOMPARE(clip.kind(), QString("round"));
+        QCOMPARE(model->pasteItem(101), QString());
+        QCOMPARE(model->item(16).value("label").toString(), QString("One"));
+        QCOMPARE(model->item(101).value("command").toString(), QString("one"));
+    }
+
+    void deckCutThenPasteIsTwoUndoSteps()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFull(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QVERIFY(model->cutItem(0));
+        QCOMPARE(model->item(0).value("kind").toString(), QString("empty"));
+        QCOMPARE(model->pasteItem(4), QString());
+        QCOMPARE(model->item(4).value("label").toString(), QString("Timer"));
+        QJsonObject saved = savedSet(*model, dir);
+        QVERIFY(keyIn(saved, 0).isEmpty());
+        QCOMPARE(keyIn(saved, 4).value("hold_command").toString(), QString("echo hold"));
+        model->undo();
+        QCOMPARE(model->item(4).value("kind").toString(), QString("empty"));
+        QCOMPARE(model->item(0).value("kind").toString(), QString("empty"));
+        model->undo();
+        QVERIFY(!model->canUndo());
+        saved = savedSet(*model, dir);
+        QCOMPARE(keyIn(saved, 0), keyIn(fullSet(), 0));
+        QVERIFY(keyIn(saved, 4).isEmpty());
+    }
+
+    void deckPasteIntoAnotherSetCopiesPictures()
+    {
+        // Review Focus 3: a clash gets a numbered name and the picture
+        // already there stays as it was; equal bytes reuse the path.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFull(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QDir().mkpath(dir.filePath("root/sets/full/icons"));
+        write(dir.filePath("root/sets/full/icons/b.png"), "icon B");
+        const QJsonObject empty{{"settings", QJsonObject{{"name", "Empty"}}}, {"pages", QJsonArray()}};
+        showSet(dir, "fresh", empty);
+        showSet(dir, "clash", empty);
+        showSet(dir, "same", empty);
+        QDir().mkpath(dir.filePath("root/sets/clash/icons"));
+        write(dir.filePath("root/sets/clash/icons/b.png"), "another B");
+        write(dir.filePath("root/sets/clash/icons/b-2.png"), "yet another B");
+        QDir().mkpath(dir.filePath("root/sets/same/icons"));
+        write(dir.filePath("root/sets/same/icons/b.png"), "icon B");
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QVERIFY(model->copyItem(1));
+        // Later edits to the source never reach the paste.
+        write(dir.filePath("root/sets/full/icons/b.png"), "changed");
+
+        QVERIFY(loadInto(*model, "fresh"));
+        QVERIFY(clip.hasEntry());
+        QCOMPARE(model->pasteItem(2), QString());
+        QCOMPARE(model->item(2).value("iconImage").toString(), QString("icons/b.png"));
+        QCOMPARE(readAll(dir.filePath("root/sets/fresh/icons/b.png")), QByteArray("icon B"));
+
+        QVERIFY(loadInto(*model, "clash"));
+        QCOMPARE(model->pasteItem(2), QString());
+        QCOMPARE(model->item(2).value("iconImage").toString(), QString("icons/b-3.png"));
+        QCOMPARE(readAll(dir.filePath("root/sets/clash/icons/b-3.png")), QByteArray("icon B"));
+        QCOMPARE(readAll(dir.filePath("root/sets/clash/icons/b.png")), QByteArray("another B"));
+        QCOMPARE(readAll(dir.filePath("root/sets/clash/icons/b-2.png")), QByteArray("yet another B"));
+        // The save names the new picture and keeps every other field.
+        const QJsonObject saved = savedSet(*model, dir);
+        QCOMPARE(keyIn(saved, 2).value("icon_image").toString(), QString("icons/b-3.png"));
+        QCOMPARE(keyIn(saved, 2).value("hold_action").toString(), QString("set:work"));
+
+        QVERIFY(loadInto(*model, "same"));
+        QCOMPARE(model->pasteItem(2), QString());
+        QCOMPARE(model->item(2).value("iconImage").toString(), QString("icons/b.png"));
+        QVERIFY(!QFile::exists(dir.filePath("root/sets/same/icons/b-2.png")));
+    }
+
+    void deckFolderKeyPastedIntoAnotherSetDropsTheFolder()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        model->setSetsRoot(dir.filePath("root"));
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QVERIFY(model->copyItem(3));
+        // The same set keeps the link: two keys open Tools.
+        QCOMPARE(model->pasteItem(12), QString());
+        QCOMPARE(model->folderOf(12), QString("Tools"));
+        showSet(dir, "plain", QJsonObject{{"settings", QJsonObject{{"name", "Plain"}}}, {"pages", QJsonArray()}});
+        QVERIFY(loadInto(*model, "plain"));
+        QCOMPARE(model->pasteItem(1), QString("The folder stays in Folders; the key was pasted without it."));
+        QCOMPARE(model->item(1).value("label").toString(), QString("Tools"));
+        QCOMPARE(model->item(1).value("action").toString(), QString("none"));
+    }
+
+    void deckPasteRefusesAnotherKind()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFull(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QVERIFY(model->copyItem(0));
+        QCOMPARE(model->pasteItem(100), QString("A key can only be pasted onto a key."));
+        QCOMPARE(model->pasteItem(16), QString("A key can only be pasted onto a key."));
+        QVERIFY(model->copyItem(100));
+        QCOMPARE(model->pasteItem(3), QString("A button can only be pasted onto a button."));
+        QCOMPARE(model->pasteItem(102), QString("A button can only be pasted onto a button."));
+        QVERIFY(model->copyItem(103));
+        QCOMPARE(clip.kind(), QString("knob"));
+        QCOMPARE(model->pasteItem(101), QString("The knob can only be pasted onto the knob."));
+        QVERIFY(!model->canUndo());
+        QVERIFY(!model->dirty());
     }
     // About this pad: `info --json` as the service prints it, made up.
     static QJsonObject padInfoFixture()

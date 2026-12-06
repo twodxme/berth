@@ -15,6 +15,7 @@
 
 #include "appcatalog.h"
 #include "driver.h"
+#include "keyclipboard.h"
 #include "padlayout.h"
 
 namespace {
@@ -288,6 +289,65 @@ const KnobPreset KnobPresets[] = {
                 {"none", ""}}},
     {"pad", {{"action", "pad:brighter"}, {"action", "pad:dimmer"}, {"none", ""}}},
 };
+
+// What copy, paste and move treat as one thing: "key" for a key, "round"
+// for a round button (or its strip screen), "knob" for any of the knob's
+// moves (or its strip screen); "" for anything else.
+QString clipKind(int index)
+{
+    const int pair = PadLayout::pairOf(index);
+    if (isKey(pair))
+        return QStringLiteral("key");
+    if (pair == ControlBase || pair == ControlBase + 1)
+        return QStringLiteral("round");
+    if (pair == ControlBase + 2)
+        return QStringLiteral("knob");
+    return {};
+}
+
+// The set entries that thing covers, and their roles on the clipboard, in step.
+QList<int> clipSlots(int index)
+{
+    const int pair = PadLayout::pairOf(index);
+    if (isKey(pair))
+        return {pair};
+    if (pair == ControlBase || pair == ControlBase + 1)
+        return {pair, PadLayout::stripForControl(pair)};
+    if (pair == ControlBase + 2)
+        return {ControlBase + 2, ControlBase + 3, ControlBase + 4, PadLayout::stripForControl(pair)};
+    return {};
+}
+QStringList clipRoles(const QString &kind)
+{
+    if (kind == "key")
+        return {"key"};
+    if (kind == "round")
+        return {"control", "strip"};
+    if (kind == "knob")
+        return {"knob_press", "knob_ccw", "knob_cw", "strip"};
+    return {};
+}
+
+// `json` as the item at `index`: its own position or name, every other field.
+QJsonObject reidentified(QJsonObject json, int index)
+{
+    json.remove("position");
+    json.remove("name");
+    const QJsonObject base = baseItem(index);
+    for (auto it = base.begin(); it != base.end(); ++it)
+        json.insert(it.key(), it.value());
+    return json;
+}
+
+// A set-relative picture path of the one plain form ever written
+// ("images/<file>" or "icons/<file>").
+bool plainPicture(const QString &path)
+{
+    const QStringList parts = path.split('/');
+    return parts.size() == 2 && (parts[0] == QLatin1String("images") || parts[0] == QLatin1String("icons"))
+        && !parts[1].isEmpty() && parts[1] != "." && parts[1] != "..";
+}
+const char *const PictureFields[] = {"image", "icon_image"};
 }  // namespace
 
 DeckModel::DeckModel(Driver *driver, QObject *parent) : QObject(parent), m_driver(driver)
@@ -1137,4 +1197,170 @@ void DeckModel::startRenders()
         ++m_rendersRunning;
         m_driver->renderKey(request.key, request.folder, request.path, request.iconImage, request.live);
     }
+}
+
+bool DeckModel::moveItem(int from, int to)
+{
+    if (isBackKey(from) || isBackKey(to))
+        return false;
+    const QString kind = clipKind(from);
+    if (kind.isEmpty() || kind != clipKind(to) || PadLayout::pairOf(from) == PadLayout::pairOf(to))
+        return false;
+    const QList<int> source = clipSlots(from), target = clipSlots(to);
+    const int page = pageIn(m_set);
+    QList<QJsonObject> carried, displaced;
+    for (int i = 0; i < source.size(); ++i) {
+        carried << itemAt(m_set, source[i], page);
+        displaced << itemAt(m_set, target[i], page);
+    }
+    QJsonObject next = m_set;
+    for (int i = 0; i < source.size(); ++i) {
+        next = withItem(next, source[i], reidentified(displaced[i], source[i]), page);
+        next = withItem(next, target[i], reidentified(carried[i], target[i]), page);
+    }
+    if (next == m_set)
+        return false;
+    commit(next);
+    return true;
+}
+
+bool DeckModel::canCopy(int index) const
+{
+    if (clipKind(index).isEmpty() || isBackKey(index) || m_folder.isEmpty())
+        return false;
+    const int page = pageIn(m_set);
+    const QList<int> places = clipSlots(index);
+    return std::any_of(places.cbegin(), places.cend(),
+                       [&](int at) { return reidentified(itemAt(m_set, at, page), at).size() > 1; });
+}
+
+bool DeckModel::copyItem(int index)
+{
+    if (!m_clipboard || !canCopy(index))
+        return false;
+    const QString kind = clipKind(index);
+    const QList<int> places = clipSlots(index);
+    const QStringList roles = clipRoles(kind);
+    const int page = pageIn(m_set);
+    QVariantMap entry;
+    QHash<QString, QByteArray> pictures;
+    for (int i = 0; i < places.size(); ++i) {
+        QJsonObject json = itemAt(m_set, places[i], page);
+        json.remove("position");
+        json.remove("name");
+        entry.insert(roles[i], json.toVariantMap());
+        // The pictures as they are now: later edits to the files never
+        // reach the paste.
+        for (const char *field : PictureFields) {
+            const QString path = json.value(QLatin1String(field)).toString();
+            if (!plainPicture(path) || pictures.contains(path))
+                continue;
+            QFile file(QDir(setPath()).filePath(path));
+            if (!setPath().isEmpty() && file.size() <= MaxKeptImageBytes && file.open(QIODevice::ReadOnly))
+                pictures.insert(path, file.readAll());
+            else if (m_images.contains(path))
+                pictures.insert(path, m_images.value(path));
+        }
+    }
+    m_clipboard->hold(kind, entry, m_folder, name().isEmpty() ? m_folder : name(),
+                      m_path.isEmpty() ? QString() : m_path.last(), pictures);
+    return true;
+}
+
+bool DeckModel::cutItem(int index)
+{
+    if (!copyItem(index))
+        return false;
+    // Everything goes, also fields Berth does not model: they are on the
+    // clipboard now. A folder key asks first, as any edit stranding one does.
+    editMany(clipSlots(index), [](int at, QJsonObject &json) { json = baseItem(at); });
+    return true;
+}
+
+QString DeckModel::pasteItem(int index)
+{
+    if (!m_clipboard || !m_clipboard->hasEntry() || m_folder.isEmpty() || isBackKey(index))
+        return {};
+    const QString kind = m_clipboard->kind();
+    if (clipKind(index) != kind) {
+        if (kind == "round")
+            return tr("A button can only be pasted onto a button.");
+        if (kind == "knob")
+            return tr("The knob can only be pasted onto the knob.");
+        return tr("A key can only be pasted onto a key.");
+    }
+    const bool otherSet = m_clipboard->sourceSet() != m_folder;
+    const QHash<QString, QByteArray> pictures = m_clipboard->pictures();
+    QHash<QString, QString> placed;
+    QString message;
+    const QList<int> places = clipSlots(index);
+    const QStringList roles = clipRoles(kind);
+    const QVariantMap entry = m_clipboard->entry();
+    const int page = pageIn(m_set);
+    QJsonObject next = m_set;
+    for (int i = 0; i < places.size(); ++i) {
+        QJsonObject json = QJsonObject::fromVariantMap(entry.value(roles[i]).toMap());
+        for (const char *field : PictureFields) {
+            const QString path = json.value(QLatin1String(field)).toString();
+            const auto bytes = pictures.constFind(path);
+            if (!plainPicture(path) || bytes == pictures.constEnd() || setPath().isEmpty())
+                continue;
+            if (!placed.contains(path)) {
+                if (otherSet) {
+                    placed.insert(path, placePicture(path, *bytes));
+                } else {
+                    // The same set: the picture is its own; only put it back
+                    // when it went meanwhile.
+                    if (!QFileInfo::exists(QDir(setPath()).filePath(path)))
+                        placePicture(path, *bytes);
+                    placed.insert(path, path);
+                }
+            }
+            json.insert(QLatin1String(field), placed.value(path));
+        }
+        // A folder lives in its own set: elsewhere the key goes without it.
+        // In the same set it keeps opening it while that folder is there.
+        for (const char *field : {"action", "hold_action"}) {
+            const QString action = json.value(QLatin1String(field)).toString();
+            if (!action.startsWith(FolderPrefix))
+                continue;
+            if (otherSet) {
+                json.remove(QLatin1String(field));
+                message = tr("The folder stays in %1; the key was pasted without it.")
+                              .arg(m_clipboard->sourceName());
+            } else if (folderPage(m_set, action.mid(FolderPrefix.size()).trimmed()) < 0) {
+                json.remove(QLatin1String(field));
+            }
+        }
+        next = withItem(next, places[i], reidentified(json, places[i]), page);
+    }
+    commit(next);
+    return message;
+}
+
+QString DeckModel::placePicture(const QString &path, const QByteArray &bytes)
+{
+    const QDir dir(setPath());
+    const QFileInfo info(path);
+    const QString folder = path.section('/', 0, 0), base = info.completeBaseName(), suffix = info.suffix();
+    for (int n = 1; n < 1000; ++n) {
+        const QString candidate = n == 1 ? path
+            : QStringLiteral("%1/%2-%3%4").arg(folder, base).arg(n).arg(suffix.isEmpty() ? QString() : "." + suffix);
+        const QString target = dir.filePath(candidate);
+        if (QFileInfo::exists(target)) {
+            QFile file(target);
+            if (file.size() == bytes.size() && file.open(QIODevice::ReadOnly) && file.readAll() == bytes)
+                return candidate;
+            continue;
+        }
+        if (!dir.mkpath(folder))
+            return path;
+        QSaveFile file(target);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+            return path;
+        // A save puts this back if the service prunes it.
+        m_images.insert(candidate, bytes);
+        return candidate;
+    }
+    return path;
 }

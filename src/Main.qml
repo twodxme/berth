@@ -290,6 +290,27 @@ ApplicationWindow {
         enabled: win.padKeys && deck.selected >= 0 && !win.padSelected
         onActivated: win.clearItem(deck.selected)
     }
+    // Cut, copy and paste the selected key, round button or knob. Off while
+    // a text field has the keyboard, so it cuts, copies and pastes text.
+    readonly property bool itemKeys: win.padKeys && deck.selected >= 0 && !win.padSelected && deck.folder !== ""
+    Shortcut {
+        sequence: "Ctrl+X"
+        context: Qt.ApplicationShortcut
+        enabled: win.itemKeys
+        onActivated: padView.cutItem(deck.selected)
+    }
+    Shortcut {
+        sequence: "Ctrl+C"
+        context: Qt.ApplicationShortcut
+        enabled: win.itemKeys
+        onActivated: padView.copyItem(deck.selected)
+    }
+    Shortcut {
+        sequence: "Ctrl+V"
+        context: Qt.ApplicationShortcut
+        enabled: win.itemKeys && keyClipboard.hasEntry
+        onActivated: padView.pasteItem(deck.selected)
+    }
     Shortcut {
         // The pad's own settings. Typed into a text field, "p" stays text.
         sequence: "P"
@@ -447,6 +468,7 @@ ApplicationWindow {
                     focus: true
                     onActivated: (index) => win.chooseImage(index)
                     onPictureDropped: (index, path) => win.cropPicture(index, path)
+                    onProblem: (message) => win.problem = message
                 }
             }
 

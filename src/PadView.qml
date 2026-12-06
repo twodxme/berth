@@ -1,5 +1,8 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Effects
+import QtQuick.Layouts
 
 // The N1 drawn front-on, as it sits on the desk: two round buttons and the
 // knob on top, each over one of the strip's three small screens, then the
@@ -8,6 +11,8 @@ import QtQuick.Controls
 // dropped library action (or, on a screen, a dropped picture file). Inside a
 // folder a breadcrumb sits above the pad ("Main › Apps"), with Back, and
 // position 0 is the folder's back key (greyed: the service draws it).
+// A key dragged onto another trades places with it; a right click offers
+// Cut, Copy, Paste and Clear.
 FocusScope {
     id: pad
 
@@ -18,6 +23,8 @@ FocusScope {
     // A double click on a key, strip cell or control.
     signal activated(int index)
     signal pictureDropped(int index, string path)
+    // Something to tell in the window's banner (a paste refused or trimmed).
+    signal problem(string message)
 
     readonly property int columns: deck.gridColumns
     readonly property int rows: Math.ceil(deck.gridCount / deck.gridColumns)
@@ -40,11 +47,17 @@ FocusScope {
     readonly property bool blank: !live.serviceRunning
     readonly property bool dimmed: live.serviceRunning && (!live.connected || live.asleep)
 
-    // What a drop may carry: a library action, or picture files from outside.
-    readonly property var dropKeys: ["berth/action", "text/uri-list"]
+    // What a drop may carry: a library action, another key of the pad, or
+    // picture files from outside.
+    readonly property var dropKeys: ["berth/action", "berth/key", "text/uri-list"]
 
     function isAction(drag) {
         return drag.keys.indexOf("berth/action") >= 0 && !!drag.source && drag.source.entry !== undefined
+    }
+    // A key of this pad, dragged: its position, else -1.
+    function draggedKey(drag) {
+        return drag.keys.indexOf("berth/key") >= 0 && !!drag.source && drag.source.keyPosition !== undefined
+            ? drag.source.keyPosition : -1
     }
     function picturePath(drag) {
         return drag.hasUrls && drag.urls.length > 0 ? images.localPicturePath(drag.urls[0]) : ""
@@ -52,6 +65,10 @@ FocusScope {
     function accepts(drag, index) {
         if (!deck.folder || isBackKey(index))
             return false
+        // A key goes onto another key only.
+        const from = draggedKey(drag)
+        if (from >= 0)
+            return index < deck.gridCount && index !== from
         if (isAction(drag))
             return true
         // Only a screen shows a picture.
@@ -70,6 +87,14 @@ FocusScope {
     function take(drop, index) {
         if (!accepts(drop, index))
             return false
+        const from = draggedKey(drop)
+        if (from >= 0) {
+            drop.accept(Qt.MoveAction)
+            const moved = deck.moveItem(from, index)
+            pad.forceActiveFocus()
+            deck.selected = index
+            return moved
+        }
         if (isAction(drop)) {
             drop.accept(Qt.CopyAction)
             deck.applyAction(index, drop.source.entry)
@@ -80,6 +105,113 @@ FocusScope {
         drop.accept(Qt.CopyAction)
         pad.pictureDropped(index, picturePath(drop))
         return false
+    }
+
+    // Cut, copy and paste the item at `index` (a strip screen means its
+    // control). A paste that is refused or leaves something out says why.
+    function cutItem(index) {
+        if (deck.cutItem(index))
+            deck.selected = index
+    }
+    function copyItem(index) { deck.copyItem(index) }
+    function pasteItem(index) {
+        const message = deck.pasteItem(index)
+        if (message)
+            pad.problem(message)
+        else
+            deck.selected = index
+    }
+
+    // The right-click menu of a key, strip screen, round button or the knob.
+    function openMenu(index, item, x, y) {
+        if (!deck.folder || isBackKey(index))
+            return
+        pad.forceActiveFocus()
+        deck.selected = index
+        itemMenu.index = index
+        itemMenu.canCopy = deck.canCopy(index)
+        itemMenu.popup(item, x, y)
+    }
+
+    // A row of the menu: its words, and the keys that do the same.
+    component MenuEntry: MenuItem {
+        id: entry
+        property string keys: ""
+        implicitHeight: pad.unit * 5
+        font.pixelSize: 13
+        contentItem: RowLayout {
+            spacing: pad.unit * 2
+            Label {
+                Layout.fillWidth: true
+                text: entry.text
+                font: entry.font
+                color: entry.enabled ? "#e8e8ec" : "#5c5c64"
+            }
+            Label {
+                visible: entry.keys !== ""
+                text: entry.keys
+                font.pixelSize: 11
+                color: entry.enabled ? "#8e8e93" : "#4a4a52"
+            }
+        }
+    }
+
+    Menu {
+        id: itemMenu
+        objectName: "itemMenu"
+        property int index: -1
+        property bool canCopy: false
+        topPadding: pad.unit
+        bottomPadding: pad.unit
+        Material.roundedScale: theme.radius
+        onClosed: pad.forceActiveFocus()
+
+        background: Rectangle {
+            implicitWidth: pad.unit * 26
+            color: "#1d1d21"
+            radius: theme.radius
+            border.width: 1
+            border.color: "#303037"
+            layer.enabled: true
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                shadowColor: "#000000"
+                shadowOpacity: 0.55
+                shadowBlur: 1
+                shadowVerticalOffset: 6
+                autoPaddingEnabled: true
+            }
+        }
+
+        MenuEntry {
+            objectName: "itemMenuCut"
+            text: qsTr("Cut")
+            keys: qsTr("Ctrl+X")
+            enabled: itemMenu.canCopy
+            onTriggered: pad.cutItem(itemMenu.index)
+        }
+        MenuEntry {
+            objectName: "itemMenuCopy"
+            text: qsTr("Copy")
+            keys: qsTr("Ctrl+C")
+            enabled: itemMenu.canCopy
+            onTriggered: pad.copyItem(itemMenu.index)
+        }
+        MenuEntry {
+            objectName: "itemMenuPaste"
+            text: qsTr("Paste")
+            keys: qsTr("Ctrl+V")
+            enabled: keyClipboard.hasEntry
+            onTriggered: pad.pasteItem(itemMenu.index)
+        }
+        MenuSeparator {}
+        MenuEntry {
+            objectName: "itemMenuClear"
+            text: qsTr("Clear")
+            keys: qsTr("Delete")
+            enabled: itemMenu.canCopy
+            onTriggered: deck.clearItem(itemMenu.index)
+        }
     }
 
     // Feedback for the controls pressed and turned on the pad. The hand's

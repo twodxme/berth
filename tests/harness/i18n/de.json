@@ -275,5 +275,18 @@
 "This pad service cannot tell which pad is attached. Update the pad service to see it here.": "Dieser Pad-Dienst kann nicht sagen, welches Pad angeschlossen ist. Aktualisiere den Pad-Dienst, um es hier zu sehen.",
 "Not running": "Läuft nicht",
 "Ctrl+click": "Strg+Klick",
-"Open the folder a key opens": "Den Ordner einer Taste öffnen"
+"Open the folder a key opens": "Den Ordner einer Taste öffnen",
+"Cut": "Ausschneiden",
+"Paste": "Einfügen",
+"Ctrl+X": "Strg+X",
+"Ctrl+C": "Strg+C",
+"Ctrl+V": "Strg+V",
+"Cut the selected key or control": "Die ausgewählte Taste oder das Bedienelement ausschneiden",
+"Copy the selected key or control": "Die ausgewählte Taste oder das Bedienelement kopieren",
+"Paste onto the selected key or control": "Auf die ausgewählte Taste oder das Bedienelement einfügen",
+"Drag a key onto another to swap them. Right-click an item for Cut, Copy, Paste and Clear.": "Eine Taste auf eine andere ziehen, um sie zu tauschen. Rechtsklick für Ausschneiden, Kopieren, Einfügen und Leeren.",
+"The folder stays in %1; the key was pasted without it.": "Der Ordner bleibt in %1; die Taste wurde ohne ihn eingefügt.",
+"A key can only be pasted onto a key.": "Eine Taste lässt sich nur auf eine Taste einfügen.",
+"A button can only be pasted onto a button.": "Eine runde Taste lässt sich nur auf eine runde Taste einfügen.",
+"The knob can only be pasted onto the knob.": "Der Drehknopf lässt sich nur auf den Drehknopf einfügen."
 }
