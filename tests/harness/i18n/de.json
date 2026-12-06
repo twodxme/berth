@@ -224,7 +224,7 @@
 "The key opens the folder “%1”, which holds keys of its own.": "Die Taste öffnet den Ordner „%1“, der eigene Tasten enthält.",
 "Delete folder": "Ordner löschen",
 "Timer": "Timer",
-"Agent": "Agent",
+"One agent": "Ein Agent",
 "Agents": "Agenten",
 "Agent number": "Agentennummer",
 "one agent": "einen Agenten",
@@ -292,6 +292,9 @@
 "A key can only be pasted onto a key.": "Eine Taste lässt sich nur auf eine Taste einfügen.",
 "A button can only be pasted onto a button.": "Eine runde Taste lässt sich nur auf eine runde Taste einfügen.",
 "The knob can only be pasted onto the knob.": "Der Drehknopf lässt sich nur auf den Drehknopf einfügen.",
+"The folder this key opened is gone; the key was pasted without it.": "Der Ordner dieser Taste ist nicht mehr da; die Taste wurde ohne ihn eingefügt.",
+"A picture could not be copied; the key was pasted without it.": "Ein Bild ließ sich nicht kopieren; die Taste wurde ohne es eingefügt.",
+"1–15": "1–15",
 "When held": "Beim Halten",
 "No sets yet": "Noch keine Sätze",
 "Drop an action here for when it is held": "Eine Aktion hier ablegen, die beim Halten läuft"

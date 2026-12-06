@@ -148,7 +148,7 @@ Item {
         {kind: "clock", text: qsTr("Clock")},
         {kind: "system", text: qsTr("CPU and memory")}
     ].concat(timerOffered ? [{kind: "timer", text: qsTr("Timer")}] : [],
-             agentOffered ? [{kind: "agent", text: qsTr("Agent")}] : [],
+             agentOffered ? [{kind: "agent", text: qsTr("One agent")}] : [],
              agentsOffered ? [{kind: "agents", text: qsTr("Agents")}] : [])
     // The live screen the pad draws: none for an unknown kind or under a picture.
     readonly property string shownLive: isLive ? liveKind : ""
@@ -465,7 +465,7 @@ Item {
                                     horizontalAlignment: TextInput.AlignRight
                                     inputMethodHints: Qt.ImhDigitsOnly
                                     validator: RegularExpressionValidator { regularExpression: /[0-9]{1,2}/ }
-                                    placeholderText: "1-15"
+                                    placeholderText: qsTr("1–15")
                                     Accessible.name: qsTr("Agent number")
                                     // Enter, or leaving the field (empty text included,
                                     // which never finishes editing), applies or puts the

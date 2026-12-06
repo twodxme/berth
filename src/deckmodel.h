@@ -262,11 +262,16 @@ private:
     // The page changed (or the set did): every screen is new.
     void refreshAll();
     QString makeFolderWith(int keyIndex, const QString &icon, const QString &color);
-    // `next` becomes the set, as one undo step.
-    void commit(const QJsonObject &next);
+    // `next` becomes the set, as one undo step. A folder key losing its
+    // folder asks first, unless `askFolderLoss` is false (a cut: the key is
+    // on the clipboard, and its folder stays for the paste).
+    void commit(const QJsonObject &next, bool askFolderLoss = true);
     void edit(int index, const std::function<void(QJsonObject &)> &change);
     // Several items, one undo step.
-    void editMany(const QList<int> &indices, const std::function<void(int, QJsonObject &)> &change);
+    void editMany(const QList<int> &indices, const std::function<void(int, QJsonObject &)> &change,
+                  bool askFolderLoss = true);
+    // The folder of set `folder` under the sets root.
+    QString setPathOf(const QString &folder) const;
     void step(QList<QJsonObject> &from, QList<QJsonObject> &to);
     void announce(const QJsonObject &before);
     void schedulePreview(int index);

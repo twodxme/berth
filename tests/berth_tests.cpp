@@ -4461,6 +4461,170 @@ private slots:
         QCOMPARE(model->item(1).value("action").toString(), QString("none"));
     }
 
+    void deckCutFolderKeyMovesItWithItsFolder()
+    {
+        // Ctrl+X on a folder key asks nothing and keeps the folder: pasted
+        // inside another folder of the same set, it opens that folder again.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QSignalSpy asked(model, &DeckModel::folderLossAsked);
+        QVERIFY(model->cutItem(3));
+        QCOMPARE(asked.count(), 0);
+        QCOMPARE(model->item(3).value("kind").toString(), QString("empty"));
+        QVERIFY(clip.hasEntry());
+        QCOMPARE(pageNames(savedSet(*model, dir)), (QStringList{"main", "Tools", "Deep", "Shared", "Orphan"}));
+        model->openFolder(5);
+        QCOMPARE(model->folderPath(), QStringList{"Shared"});
+        QCOMPARE(model->pasteItem(2), QString());
+        QCOMPARE(model->folderOf(2), QString("Tools"));
+        model->openFolder(2);
+        QCOMPARE(model->folderPath(), (QStringList{"Shared", "Tools"}));
+        QCOMPARE(model->item(1).value("label").toString(), QString("Saw"));
+        model->closeFolder();
+        QCOMPARE(keyIn(savedSet(*model, dir), 2, 3).value("action").toString(), QString("folder:Tools"));
+        QCOMPARE(asked.count(), 0);
+        // Undo the paste, then the cut: key 3 on main opens Tools again.
+        model->undo();
+        model->undo();
+        QVERIFY(!model->canUndo());
+        while (!model->folderPath().isEmpty())
+            model->closeFolder();
+        QCOMPARE(model->folderOf(3), QString("Tools"));
+        const QJsonObject saved = savedSet(*model, dir);
+        QCOMPARE(keyIn(saved, 3), keyIn(folderSet(), 3));
+        QVERIFY(keyIn(saved, 2, 3).isEmpty());
+    }
+
+    void deckPasteSaysWhenTheFolderIsGone()
+    {
+        // A folder key pasted in its own set after its folder went: the key
+        // arrives without it, and the banner says so (never silently).
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QVERIFY(model->copyItem(3));
+        QSignalSpy asked(model, &DeckModel::folderLossAsked);
+        model->clearItem(3);
+        QCOMPARE(asked.count(), 1);
+        model->resolveFolderLoss(true);
+        QCOMPARE(model->pasteItem(12),
+                 QString("The folder this key opened is gone; the key was pasted without it."));
+        QCOMPARE(model->item(12).value("label").toString(), QString("Tools"));
+        QCOMPARE(model->item(12).value("action").toString(), QString("none"));
+    }
+
+    void deckPasteIntoAnotherSetReadsAMissingPictureFromItsSet()
+    {
+        // No bytes on the clipboard (too big or unreadable when copied): the
+        // paste reads the picture from the set it came from; failing that the
+        // key goes without it and the banner says so.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFull(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        const QJsonObject empty{{"settings", QJsonObject{{"name", "Empty"}}}, {"pages", QJsonArray()}};
+        showSet(dir, "fresh", empty);
+        showSet(dir, "bare", empty);
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QVERIFY(model->copyItem(1));
+        QVERIFY(!clip.pictures().contains("icons/b.png"));
+        QDir().mkpath(dir.filePath("root/sets/full/icons"));
+        write(dir.filePath("root/sets/full/icons/b.png"), "late B");
+
+        QVERIFY(loadInto(*model, "fresh"));
+        QCOMPARE(model->pasteItem(2), QString());
+        QCOMPARE(model->item(2).value("iconImage").toString(), QString("icons/b.png"));
+        QCOMPARE(readAll(dir.filePath("root/sets/fresh/icons/b.png")), QByteArray("late B"));
+
+        QVERIFY(QFile::remove(dir.filePath("root/sets/full/icons/b.png")));
+        QVERIFY(loadInto(*model, "bare"));
+        QCOMPARE(model->pasteItem(2), QString("A picture could not be copied; the key was pasted without it."));
+        QCOMPARE(model->item(2).value("iconImage").toString(), QString());
+        const QJsonObject saved = savedSet(*model, dir);
+        QVERIFY(!keyIn(saved, 2).contains("icon_image"));
+        QCOMPARE(keyIn(saved, 2).value("hold_action").toString(), QString("set:work"));
+    }
+
+    void deckCopyNeverTakesAnotherSetsPicture()
+    {
+        // The pictures kept for one set are dropped when another loads: a
+        // key in set B naming the same path as set A's picture copies none.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        QDir().mkpath(dir.filePath("root/sets/full/icons"));
+        write(dir.filePath("root/sets/full/icons/b.png"), "A's B");
+        loadFull(dir, env, driver, model);  // keeps A's picture on load
+        QScopedPointer<Driver> owner(driver);
+        showSet(dir, "other",
+                QJsonObject{{"settings", QJsonObject{{"name", "Other"}}},
+                            {"pages", QJsonArray{QJsonObject{
+                                          {"name", "main"},
+                                          {"keys", QJsonArray{QJsonObject{{"position", 1},
+                                                                          {"label", "Gone"},
+                                                                          {"icon_image", "icons/b.png"}}}}}}}});
+        showSet(dir, "third", QJsonObject{{"settings", QJsonObject{{"name", "Third"}}}, {"pages", QJsonArray()}});
+        QVERIFY(loadInto(*model, "other"));
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QVERIFY(model->copyItem(1));
+        QVERIFY(!clip.pictures().contains("icons/b.png"));
+        QVERIFY(loadInto(*model, "third"));
+        QCOMPARE(model->pasteItem(4), QString("A picture could not be copied; the key was pasted without it."));
+        QCOMPARE(model->item(4).value("label").toString(), QString("Gone"));
+        QVERIFY(!QFile::exists(dir.filePath("root/sets/third/icons/b.png")));
+    }
+
+    void deckAgentSlotReadsLikeTheService()
+    {
+        // A missing or out-of-range agent_slot reads as 1, as the service
+        // treats it, and counts as slot 1 when a new agent screen picks one.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "agents,agent-slots,folders");
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{
+            {"settings", QJsonObject{{"name", "Work"}}},
+            {"pages", QJsonArray{QJsonObject{
+                          {"name", "main"},
+                          {"keys", QJsonArray{QJsonObject{{"position", 0}, {"live", "agent"}},
+                                              QJsonObject{{"position", 1}, {"live", "agent"}, {"agent_slot", 20}},
+                                              QJsonObject{{"position", 2}, {"live", "agent"}, {"agent_slot", "x"}},
+                                              QJsonObject{{"position", 5}, {"label", "Plain"}}}}}}}};
+        write(dir.filePath("show/work.json"), QJsonDocument(set).toJson());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("agent-slots"), 5000);
+        model.load("work");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "work", 5000);
+        QCOMPARE(model.item(0).value("agentSlot").toInt(), 1);
+        QCOMPARE(model.item(1).value("agentSlot").toInt(), 1);
+        QCOMPARE(model.item(2).value("agentSlot").toInt(), 1);
+        model.setLive(5, "agent");
+        QCOMPARE(model.item(5).value("agentSlot").toInt(), 2);
+        // Typing stays clamped: 20 becomes 15.
+        model.setAgentSlot(5, 20);
+        QCOMPARE(model.item(5).value("agentSlot").toInt(), 15);
+    }
+
     // --- When held ---
 
     static QJsonObject holdSet()

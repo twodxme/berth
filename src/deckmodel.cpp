@@ -45,6 +45,14 @@ const QString AgentsNext = QStringLiteral("agents:next");
 constexpr int MinAgentSlot = 1;
 constexpr int MaxAgentSlot = 15;
 
+// The slot an agent entry follows, read as the service reads it: a whole
+// number 1 to 15 as written; missing or anything else means 1.
+int agentSlotOf(const QJsonObject &entry)
+{
+    const int slot = entry.value("agent_slot").toInt(0);
+    return slot >= MinAgentSlot && slot <= MaxAgentSlot ? slot : MinAgentSlot;
+}
+
 // The lowest slot no `live: agent` entry anywhere in `set` (every page, and
 // the controls) uses; the last slot when all are taken.
 int freeAgentSlot(const QJsonObject &set)
@@ -53,8 +61,8 @@ int freeAgentSlot(const QJsonObject &set)
     auto scan = [&used](const QJsonArray &list) {
         for (const QJsonValue &value : list) {
             const QJsonObject entry = value.toObject();
-            if (entry.value("live").toString() == "agent" && entry.contains("agent_slot"))
-                used.insert(entry.value("agent_slot").toInt());
+            if (entry.value("live").toString() == "agent")
+                used.insert(agentSlotOf(entry));
         }
     };
     for (const QJsonValue &page : set.value("pages").toArray())
@@ -444,12 +452,17 @@ void DeckModel::setSetsRoot(const QString &root)
 
 QString DeckModel::setPath() const
 {
-    if (m_folder.isEmpty())
+    return setPathOf(m_folder);
+}
+
+QString DeckModel::setPathOf(const QString &folder) const
+{
+    if (folder.isEmpty() || folder.contains('/') || folder == "." || folder == "..")
         return {};
     const QString root = !m_setsRoot.isEmpty()
         ? m_setsRoot
         : QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/streamdock";
-    return QDir(root).filePath("sets/" + m_folder);
+    return QDir(root).filePath("sets/" + folder);
 }
 
 int DeckModel::gridColumns() const { return PadLayout::GridCols; }
@@ -780,7 +793,7 @@ QVariantMap DeckModel::item(int index) const
                                             MaxTimerSeconds);
     // An agent screen's slot; 0 for anything else.
     if (live == "agent")
-        result["agentSlot"] = std::clamp(json.value("agent_slot").toInt(MinAgentSlot), MinAgentSlot, MaxAgentSlot);
+        result["agentSlot"] = agentSlotOf(json);
     if (!iconImage.isEmpty() && !setPath().isEmpty())
         result["iconImageUrl"] = QUrl::fromLocalFile(QDir(setPath()).filePath(iconImage)).toString();
     result["label"] = label;
@@ -808,7 +821,8 @@ void DeckModel::edit(int index, const std::function<void(QJsonObject &)> &change
     editMany({index}, [&](int, QJsonObject &json) { change(json); });
 }
 
-void DeckModel::editMany(const QList<int> &indices, const std::function<void(int, QJsonObject &)> &change)
+void DeckModel::editMany(const QList<int> &indices, const std::function<void(int, QJsonObject &)> &change,
+                         bool askFolderLoss)
 {
     if (std::any_of(indices.cbegin(), indices.cend(), [this](int index) { return isBackKey(index); }))
         return;
@@ -821,16 +835,16 @@ void DeckModel::editMany(const QList<int> &indices, const std::function<void(int
         change(index, json);
         next = withItem(next, index, json, page);
     }
-    commit(next);
+    commit(next, askFolderLoss);
 }
 
-void DeckModel::commit(const QJsonObject &next)
+void DeckModel::commit(const QJsonObject &next, bool askFolderLoss)
 {
     if (next == m_set)
         return;
     // A folder key losing its folder (a library action, Change..., a timer,
     // clearing): ask first, and keep the edit until answered.
-    if (hasFeature("folders")) {
+    if (askFolderLoss && hasFeature("folders")) {
         const QStringList stranded = strandedFolders(m_set, next);
         if (!stranded.isEmpty()) {
             int key = -1;
@@ -1199,6 +1213,10 @@ void DeckModel::onFinished(const QString &op, const QJsonValue &result)
         m_saved = set;
         m_saving = false;
         m_saveQueued = false;
+        // The pictures kept belong to the set shown before (and its undo,
+        // now gone): a copy here must never pick up another set's picture
+        // under the same path.
+        m_images.clear();
         keepImages(set, setPath());
         m_set = set;
         m_undo.clear();
@@ -1389,8 +1407,10 @@ bool DeckModel::cutItem(int index)
     if (!copyItem(index))
         return false;
     // Everything goes, also fields Berth does not model: they are on the
-    // clipboard now. A folder key asks first, as any edit stranding one does.
-    editMany(clipSlots(index), [](int at, QJsonObject &json) { json = baseItem(at); });
+    // clipboard now. A folder key's folder stays, without asking: a paste in
+    // this set links it again, and one never pasted is like any folder no
+    // key opens (kept on save; Clear on a key opening it asks as usual).
+    editMany(clipSlots(index), [](int at, QJsonObject &json) { json = baseItem(at); }, false);
     return true;
 }
 
@@ -1407,9 +1427,13 @@ QString DeckModel::pasteItem(int index)
         return tr("A key can only be pasted onto a key.");
     }
     const bool otherSet = m_clipboard->sourceSet() != m_folder;
-    const QHash<QString, QByteArray> pictures = m_clipboard->pictures();
+    QHash<QString, QByteArray> pictures = m_clipboard->pictures();
     QHash<QString, QString> placed;
-    QString message;
+    QStringList messages;
+    auto say = [&messages](const QString &text) {
+        if (!messages.contains(text))
+            messages << text;
+    };
     const QList<int> places = clipSlots(index);
     const QStringList roles = clipRoles(kind);
     const QVariantMap entry = m_clipboard->entry();
@@ -1419,12 +1443,35 @@ QString DeckModel::pasteItem(int index)
         QJsonObject json = QJsonObject::fromVariantMap(entry.value(roles[i]).toMap());
         for (const char *field : PictureFields) {
             const QString path = json.value(QLatin1String(field)).toString();
-            const auto bytes = pictures.constFind(path);
-            if (!plainPicture(path) || bytes == pictures.constEnd() || setPath().isEmpty())
+            if (!plainPicture(path) || setPath().isEmpty())
                 continue;
+            if (otherSet && !pictures.contains(path) && !placed.contains(path)) {
+                // Not taken at copy time (too big, or unreadable then): read
+                // it from the set it came from now.
+                const QString source = setPathOf(m_clipboard->sourceSet());
+                QFile file(QDir(source).filePath(path));
+                if (!source.isEmpty() && file.size() <= MaxKeptImageBytes && file.open(QIODevice::ReadOnly))
+                    pictures.insert(path, file.readAll());
+            }
+            const auto bytes = pictures.constFind(path);
+            if (bytes == pictures.constEnd()) {
+                // Another set has no such picture: the key goes without it
+                // rather than naming a file that is not there.
+                if (otherSet) {
+                    json.remove(QLatin1String(field));
+                    say(tr("A picture could not be copied; the key was pasted without it."));
+                }
+                continue;
+            }
             if (!placed.contains(path)) {
                 if (otherSet) {
-                    placed.insert(path, placePicture(path, *bytes));
+                    const QString used = placePicture(path, *bytes);
+                    if (!QFileInfo::exists(QDir(setPath()).filePath(used))) {
+                        json.remove(QLatin1String(field));
+                        say(tr("A picture could not be copied; the key was pasted without it."));
+                        continue;
+                    }
+                    placed.insert(path, used);
                 } else {
                     // The same set: the picture is its own; only put it back
                     // when it went meanwhile.
@@ -1443,16 +1490,16 @@ QString DeckModel::pasteItem(int index)
                 continue;
             if (otherSet) {
                 json.remove(QLatin1String(field));
-                message = tr("The folder stays in %1; the key was pasted without it.")
-                              .arg(m_clipboard->sourceName());
+                say(tr("The folder stays in %1; the key was pasted without it.").arg(m_clipboard->sourceName()));
             } else if (folderPage(m_set, action.mid(FolderPrefix.size()).trimmed()) < 0) {
                 json.remove(QLatin1String(field));
+                say(tr("The folder this key opened is gone; the key was pasted without it."));
             }
         }
         next = withItem(next, places[i], reidentified(json, places[i]), page);
     }
     commit(next);
-    return message;
+    return messages.join(' ');
 }
 
 QString DeckModel::placePicture(const QString &path, const QByteArray &bytes)

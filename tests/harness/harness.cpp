@@ -3459,6 +3459,18 @@ int main(int argc, char *argv[])
             const QString bad = problems(keyEditor, {"keyShows", "keyLiveNote", "titleField", "swatch-foreground",
                                                      "appIconsButton", "keyAgentCaption", "keyAgentSlot", "actionChip-7"});
             report("key-agent: problems=[%s] %s\n", qPrintable(bad), bad.isEmpty() ? "OK" : "FAILED");
+            // Shows names it "One agent" (German "Ein Agent"); the field's
+            // hint is "1–15" with an en dash.
+            {
+                const bool de = scenario == "key-agent-small";
+                QQuickItem *shows = keyEditor ? findItem(keyEditor, "keyShows") : nullptr;
+                const QString shownText = shows ? shows->property("displayText").toString() : QString();
+                const QString hint = field ? field->property("placeholderText").toString() : QString();
+                report("key-agent: shows='%s' hint='%s' %s\n", qPrintable(shownText), qPrintable(hint),
+                       shownText == (de ? QStringLiteral("Ein Agent") : QStringLiteral("One agent"))
+                               && hint == QStringLiteral("1–15")
+                           ? "OK" : "FAILED");
+            }
             grab(scenario);
             auto typeSlot = [&](const QByteArray &text, bool enter) {
                 if (!field)
