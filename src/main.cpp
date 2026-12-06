@@ -106,6 +106,7 @@ int main(int argc, char *argv[]) {
     // About this pad: asked only while its dialog is open.
     Driver infoDriver(program, setsRoot);
     PadInfo padInfo(&infoDriver, QCoreApplication::applicationVersion());
+    wirePadInfo(live, padInfo);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &library, &ActionLibrary::retranslate);

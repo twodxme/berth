@@ -2061,6 +2061,9 @@ private slots:
         QCOMPARE(live.setName(), QString("Daily"));
         QCOMPARE(live.error(), QString());
         QCOMPARE(live.warning(), QString("hot"));
+        QCOMPARE(live.page(), QString());          // no `page`: unknown
+        writeAtomic(dir.filePath("state.json"), R"({"connected":true,"set":"daily","page":"Apps"})");
+        QTRY_COMPARE(live.page(), QString("Apps"));
     }
 
     void liveSlotUrlTracksFiles()
@@ -3741,6 +3744,28 @@ private slots:
         QVERIFY(linked);
     }
 
+    void deckPageNameFollowsTheOpenFolder()
+    {
+        // What the pad's state.json calls the page being edited, so the
+        // pad mirror can tell whether the live pictures are of it.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QSignalSpy changed(model, &DeckModel::changed);
+        QCOMPARE(model->pageName(), QString("main"));
+        model->openFolder(3);
+        QCOMPARE(model->pageName(), QString("Tools"));
+        model->openFolder(2);
+        QCOMPARE(model->pageName(), QString("Deep"));
+        model->closeFolder();
+        model->closeFolder();
+        QCOMPARE(model->pageName(), QString("main"));
+        QVERIFY(changed.count() >= 4);
+    }
+
     void deckMakeFolderUndoesPageAndLinkTogether()
     {
         QTemporaryDir dir;
@@ -4041,6 +4066,43 @@ private slots:
         QCOMPARE(padInfoRows(folder.sections(now)).value("page"), QString("Tools"));
         // A second later the uptime moves on without asking again.
         QVERIFY(padInfoRows(info.sections(now + 60)).value("connectedSince").endsWith("Connected for 2 h 15 min"));
+    }
+
+    void padInfoDoesNotBelieveAStoppedService()
+    {
+        // state.json outlives a stopped or crashed service: while it does
+        // not run, it is neither connected nor started, whatever info says.
+        PadInfo info(nullptr, "9.9.9");
+        info.setInfo(padInfoFixture());
+        QSignalSpy changed(&info, &PadInfo::changed);
+        const double now = 1000000 + 2 * 3600;
+        info.setServiceRunning(false);
+        QCOMPARE(changed.count(), 1);
+        auto rows = padInfoRows(info.sections(now));
+        QCOMPARE(rows.value("connected"), QString("No"));
+        QCOMPARE(rows.value("started"), QString("Not running"));
+        QVERIFY(!rows.value("connectedSince").contains("Connected for"));
+        info.setServiceRunning(false);
+        QCOMPARE(changed.count(), 1);
+        info.setServiceRunning(true);
+        rows = padInfoRows(info.sections(now));
+        QCOMPARE(rows.value("connected"), QString("Yes"));
+        QVERIFY(rows.value("started").contains("Pad program running for"));
+    }
+
+    void padInfoFollowsTheServiceWiring()
+    {
+        QTemporaryDir dir;
+        PadInfo info(nullptr, "9.9.9");
+        LiveView live(dir.path(), inactiveService(), 50);
+        wirePadInfo(live, info);
+        QTRY_VERIFY(live.checked());
+        QVERIFY(!info.serviceRunning());
+        LiveView running(dir.path(), activeService(), 50);
+        PadInfo other(nullptr, "9.9.9");
+        wirePadInfo(running, other);
+        QTRY_VERIFY(running.checked());
+        QVERIFY(other.serviceRunning());
     }
 
     void padInfoSaysWhatIsMissing()

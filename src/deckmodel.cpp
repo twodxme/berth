@@ -361,6 +361,18 @@ QString DeckModel::name() const
     return m_set.value("settings").toObject().value("name").toString();
 }
 
+QString DeckModel::pageName() const
+{
+    if (!m_path.isEmpty())
+        return m_path.last();
+    // As the service names it: an unnamed first page is "page1", no pages "main".
+    const QJsonArray pages = m_set.value("pages").toArray();
+    if (pages.isEmpty())
+        return "main";
+    const QString name = pages.at(0).toObject().value("name").toString().trimmed();
+    return name.isEmpty() ? "page1" : name;
+}
+
 int DeckModel::pairOf(int index) const { return PadLayout::pairOf(index); }
 
 int DeckModel::unsavedCount() const

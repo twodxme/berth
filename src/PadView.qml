@@ -29,9 +29,13 @@ FocusScope {
     readonly property var folderPath: deck.folderPath
     readonly property bool inFolder: folderPath.length > 0
     readonly property bool foldersOffered: deck.features.indexOf("folders") >= 0
-    // The open set is not the one on the pad, or a folder is open: its own
-    // previews, never the live pictures (which show another set or page).
-    readonly property bool previewsOnly: deck.folder !== "" && (deck.folder !== liveFolder || inFolder)
+    // The page the pad shows (the service's `page`); empty when unknown.
+    property string livePage: ""
+    // The open set is not the one on the pad, or the pad shows another page
+    // than the one being edited (main or the open folder): its own previews,
+    // never the live pictures. A service that names no page: main only.
+    readonly property bool previewsOnly: deck.folder !== ""
+        && (deck.folder !== liveFolder || (livePage !== "" ? livePage !== deck.pageName : inFolder))
     // What the live pictures can be trusted for.
     readonly property bool blank: !live.serviceRunning
     readonly property bool dimmed: live.serviceRunning && (!live.connected || live.asleep)

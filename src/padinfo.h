@@ -40,6 +40,11 @@ public:
     Q_INVOKABLE void refresh();
     // What an answer does: the info to show from now on.
     void setInfo(const QJsonObject &info);
+    // Whether the pad service runs (LiveView). While it does not, a stopped
+    // or crashed service's last word is not believed: Connected reads "No"
+    // and Pad program started "Not running", whatever `info` said.
+    void setServiceRunning(bool running);
+    bool serviceRunning() const { return m_serviceRunning; }
 
     Q_INVOKABLE QVariantList sections(double now) const;
     // Every row as a "Label: value" line (a detail in brackets after it),
@@ -68,4 +73,5 @@ private:
     int m_revision = 0;
     bool m_loaded = false;
     bool m_busy = false;
+    bool m_serviceRunning = true;
 };

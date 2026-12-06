@@ -7,6 +7,7 @@
 #include "actionlibrary.h"
 #include "deckmodel.h"
 #include "liveview.h"
+#include "padinfo.h"
 #include "setlist.h"
 
 // The set the user picked, which is the window's "live" set: the pad's own pick
@@ -75,4 +76,13 @@ inline void wireFeatures(DeckModel &deck, ActionLibrary &library)
     library.setFeatures(deck.features());
     QObject::connect(&deck, &DeckModel::featuresChanged, &library,
                      [&deck, &library] { library.setFeatures(deck.features()); });
+}
+
+// About this pad believes state.json only while the service runs. Until the
+// first is-active check answers, what `info` says stands.
+inline void wirePadInfo(LiveView &live, PadInfo &info)
+{
+    auto follow = [&live, &info] { info.setServiceRunning(!live.checked() || live.serviceRunning()); };
+    QObject::connect(&live, &LiveView::changed, &info, follow);
+    follow();
 }

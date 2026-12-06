@@ -30,6 +30,8 @@ class LiveView : public QObject {
     Q_PROPERTY(bool asleep READ asleep NOTIFY changed)
     Q_PROPERTY(QString setFolder READ setFolder NOTIFY changed)
     Q_PROPERTY(QString setName READ setName NOTIFY changed)
+    // Name of the page the pad shows (main or a folder); empty when unknown.
+    Q_PROPERTY(QString page READ page NOTIFY changed)
     // The set picked by hand; setFolder differs from it while an app rule
     // has switched the pad.
     Q_PROPERTY(QString pickedFolder READ pickedFolder NOTIFY changed)
@@ -68,6 +70,7 @@ public:
     bool asleep() const { return m_asleep; }
     QString setFolder() const { return m_setFolder; }
     QString setName() const { return m_setName; }
+    QString page() const { return m_page; }
     QString pickedFolder() const { return m_pickedFolder; }
     QString byApp() const { return m_byApp; }
     // A dead service's stale state.json says nothing about now.
@@ -109,7 +112,7 @@ private:
     bool m_checked = false;
     bool m_running = false, m_connected = false, m_asleep = false;
     bool m_night = false, m_desktopAvailable = true;
-    QString m_setFolder, m_setName, m_pickedFolder, m_byApp, m_error, m_warning;
+    QString m_setFolder, m_setName, m_page, m_pickedFolder, m_byApp, m_error, m_warning;
     int m_revision = 0;
     // Per slot: size and mtime, to notice a rewritten file. mtime 0 = absent.
     struct SlotStamp {

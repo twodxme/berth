@@ -155,7 +155,7 @@ void LiveView::readState()
         m_lastState.clear();
         m_connected = m_asleep = m_night = false;
         m_desktopAvailable = true;
-        m_setFolder = m_setName = m_pickedFolder = m_byApp = m_error = m_warning = QString();
+        m_setFolder = m_setName = m_page = m_pickedFolder = m_byApp = m_error = m_warning = QString();
         return;
     }
     const QByteArray raw = file.readAll();
@@ -171,6 +171,7 @@ void LiveView::readState()
     m_asleep = o.value("asleep").toBool();
     m_setFolder = o.value("set").toString();
     m_setName = o.value("set_name").toString();
+    m_page = o.value("page").toString();
     m_pickedFolder = o.value("picked").toString();
     m_byApp = o.value("by_app").toString();  // null: no rule
     m_night = o.value("night").toBool();
@@ -206,10 +207,10 @@ void LiveView::refresh()
 {
     const bool wasConnected = m_connected, wasAsleep = m_asleep, wasNight = m_night,
                wasDesktop = m_desktopAvailable;
-    const QString f = m_setFolder, n = m_setName, p = m_pickedFolder, b = m_byApp, e = m_error, w = m_warning;
+    const QString f = m_setFolder, n = m_setName, pg = m_page, p = m_pickedFolder, b = m_byApp, e = m_error, w = m_warning;
     readState();
     bool dirty = wasConnected != m_connected || wasAsleep != m_asleep || wasNight != m_night
-                 || wasDesktop != m_desktopAvailable || f != m_setFolder || n != m_setName
+                 || wasDesktop != m_desktopAvailable || f != m_setFolder || n != m_setName || pg != m_page
                  || p != m_pickedFolder || b != m_byApp || e != m_error || w != m_warning;
 
     for (int i = 0; i < SlotTotal; ++i) {

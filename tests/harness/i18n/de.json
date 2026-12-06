@@ -273,5 +273,6 @@
 "%1 s": "%1 s",
 "Copy": "Kopieren",
 "Copied": "Kopiert",
-"This pad service cannot tell which pad is attached. Update the pad service to see it here.": "Dieser Pad-Dienst kann nicht sagen, welches Pad angeschlossen ist. Aktualisiere den Pad-Dienst, um es hier zu sehen."
+"This pad service cannot tell which pad is attached. Update the pad service to see it here.": "Dieser Pad-Dienst kann nicht sagen, welches Pad angeschlossen ist. Aktualisiere den Pad-Dienst, um es hier zu sehen.",
+"Not running": "Läuft nicht"
 }

@@ -310,9 +310,11 @@ static void writeFile(const QString &path, const QByteArray &data)
 }
 
 static void writeState(const QString &dir, bool connected, bool asleep, const QString &warning = {},
-                       const QString &error = {}, const QJsonObject &input = {})
+                       const QString &error = {}, const QJsonObject &input = {}, const QString &page = {})
 {
     QJsonObject o{{"connected", connected}, {"asleep", asleep}, {"set", "daily"}, {"set_name", "Daily"}};
+    if (!page.isEmpty())
+        o["page"] = page;
     if (!input.isEmpty())
         o["input"] = input;
     if (!warning.isEmpty())
@@ -492,7 +494,8 @@ int main(int argc, char *argv[])
     // A pad service that lists its features, the pad's own brightness
     // actions among them; knob-preset-small's service predates the list.
     if (scenario == "knob-preset" || scenario.startsWith("folder-") || scenario.startsWith("key-timer")
-        || scenario == "key-agents" || scenario == "about-pad" || scenario == "about-pad-small")
+        || scenario == "key-agents" || scenario == "about-pad" || scenario == "about-pad-small"
+        || scenario == "about-pad-stopped")
         qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles,info");
     // about-pad-old: a service that lists its features, `info` not among them.
     if (scenario == "about-pad-old")
@@ -620,7 +623,8 @@ int main(int argc, char *argv[])
     StatusHelper statusHelper;
     LiveView::Commands commands;
     commands.isActive = QStringList{scenario == "c" || scenario == "l" || scenario == "status-stopped"
-                                            || scenario == "pad-stopped" || scenario == "de-pad-small" ? "false" : "true"};
+                                            || scenario == "pad-stopped" || scenario == "de-pad-small"
+                                            || scenario == "about-pad-stopped" ? "false" : "true"};
     // v: the first service check takes 3 s and then says "not running".
     if (scenario == "v")
         commands.isActive = QStringList{"/bin/sh", "-c", "sleep 3; exit 3"};
@@ -639,6 +643,7 @@ int main(int argc, char *argv[])
     appRules.refresh();
     Driver infoDriver(program, setsRoot);
     PadInfo padInfo(&infoDriver, BERTH_VERSION);
+    wirePadInfo(live, padInfo);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &library, &ActionLibrary::retranslate);
@@ -3511,6 +3516,22 @@ int main(int argc, char *argv[])
             if (small) {
                 grab("folder-small");
             } else {
+                // The live pictures only where the pad shows the page being
+                // edited: inside Tools, previews while the pad is on main.
+                QQuickItem *padView = item("padView");
+                auto mirror = [&](const QString &page, bool wantPreviews, const char *where) {
+                    writeState(liveDir, true, false, {}, {}, {}, page);
+                    QTest::qWait(1500);
+                    QQuickItem *k1 = padKey(1);
+                    const bool previews = padView && padView->property("previewsOnly").toBool();
+                    const bool keyPreview = k1 && k1->property("preview").toBool();
+                    report("folder-edit: pad on '%s', %s: previews=%d key2 preview=%d %s\n", qPrintable(page), where,
+                           previews, keyPreview,
+                           padView && previews == wantPreviews && keyPreview == wantPreviews ? "OK" : "FAILED");
+                };
+                mirror("main", true, "editing Tools");
+                mirror("Tools", false, "editing Tools");
+                grab("folder-live-page");
                 // The back key is never selected; key 2 is Saw, from Tools.
                 const int before = deck.selected();
                 clickKey(1);
@@ -3537,6 +3558,8 @@ int main(int argc, char *argv[])
                 clickKey(0);
                 report("folder-edit: back key: path=[%s] selected=%d %s\n", qPrintable(deck.folderPath().join(", ")),
                        deck.selected(), deck.folderPath().isEmpty() && deck.selected() == 3 ? "OK" : "FAILED");
+                mirror("Tools", true, "editing main");
+                mirror("main", false, "editing main");
                 // Delete on the folder key asks; Keep folder keeps its page.
                 key(Qt::Key_Delete);
                 QTest::qWait(500);
@@ -3557,7 +3580,8 @@ int main(int argc, char *argv[])
         }
     } else if (scenario.startsWith("about-pad")) {
         // About this pad, opened from Pad settings.
-        const bool small = scenario == "about-pad-small", old = scenario == "about-pad-old";
+        const bool small = scenario == "about-pad-small", old = scenario == "about-pad-old",
+                   stopped = scenario == "about-pad-stopped";
         if (small) {
             window->resize(900, 640);
             QTest::qWait(300);
@@ -3621,6 +3645,17 @@ int main(int argc, char *argv[])
                    note.startsWith("This pad service cannot tell") && copy && !copy->isEnabled()
                            && !item("aboutValue-serial") && bad.isEmpty() ? "OK" : "FAILED");
             grab("about-pad-old");
+        } else if (stopped) {
+            // The service is stopped; its last state.json (and so info) still
+            // says connected and started, which About must not believe.
+            const QString bad = fit();
+            const QString connected = text("aboutValue-connected"), started = text("aboutValue-started");
+            const QString startedFor = text("aboutDetail-started");
+            report("about-pad-stopped: connected='%s' started='%s' detail='%s' problems=[%s] %s\n",
+                   qPrintable(connected), qPrintable(started), qPrintable(startedFor), qPrintable(bad),
+                   connected == "No" && started == "Not running" && startedFor == "<hidden>" && bad.isEmpty()
+                       ? "OK" : "FAILED");
+            grab(scenario);
         } else {
             const QString bad = fit();
             const QString serial = text("aboutValue-serial");

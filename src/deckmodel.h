@@ -37,6 +37,9 @@ class DeckModel : public QObject {
     Q_PROPERTY(QString setPath READ setPath NOTIFY changed)
     // The folders open for editing, outermost first: empty on the main page.
     Q_PROPERTY(QStringList folderPath READ folderPath NOTIFY changed)
+    // The name the pad service gives the page being edited (its state.json
+    // `page`): the open folder's, else the main page's.
+    Q_PROPERTY(QString pageName READ pageName NOTIFY changed)
     // The pad's shape, from PadLayout, so the QML never repeats it.
     Q_PROPERTY(int gridColumns READ gridColumns CONSTANT)
     Q_PROPERTY(int gridCount READ gridCount CONSTANT)
@@ -94,6 +97,7 @@ public:
     bool canRedo() const { return !m_redo.isEmpty(); }
     QString setPath() const;
     QStringList folderPath() const { return m_path; }
+    QString pageName() const;
     int gridColumns() const;
     int gridCount() const;
     int stripCount() const;

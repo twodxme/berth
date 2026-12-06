@@ -437,11 +437,13 @@ ApplicationWindow {
 
                 PadView {
                     id: padView
+                    objectName: "padView"
                     anchors.fill: parent
                     anchors.topMargin: toolbar.height
                     anchors.bottomMargin: frame.inspectorHeight
                     unit: win.unit
                     liveFolder: win.liveFolder
+                    livePage: live.page
                     focus: true
                     onActivated: (index) => win.chooseImage(index)
                     onPictureDropped: (index, path) => win.cropPicture(index, path)

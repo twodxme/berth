@@ -73,6 +73,15 @@ void PadInfo::setInfo(const QJsonObject &info)
     emit changed();
 }
 
+void PadInfo::setServiceRunning(bool running)
+{
+    if (running == m_serviceRunning)
+        return;
+    m_serviceRunning = running;
+    ++m_revision;
+    emit changed();
+}
+
 void PadInfo::onFinished(const QString &op, const QJsonValue &result)
 {
     if (op != "info")
@@ -113,7 +122,7 @@ QVariantList PadInfo::sections(double now) const
     const QJsonObject service = m_info.value("service").toObject();
     const QJsonObject pad = m_info.value("pad").toObject();
     const bool attached = deviceValue.isObject();
-    const bool connected = attached && device.value("connected").toBool();
+    const bool connected = m_serviceRunning && attached && device.value("connected").toBool();
 
     // Device: what is on USB.
     QVariantList deviceRows;
@@ -146,8 +155,9 @@ QVariantList PadInfo::sections(double now) const
     connectionRows << row("connected", tr("Connected"), connected ? tr("Yes") : tr("No"))
                    << since("connectedSince", tr("Connected since"),
                             connected ? device.value("connected_since") : QJsonValue(), tr("Connected for %1"))
-                   << since("started", tr("Pad program started"), service.value("started"),
-                            tr("Pad program running for %1"))
+                   << (m_serviceRunning ? since("started", tr("Pad program started"), service.value("started"),
+                                                tr("Pad program running for %1"))
+                                        : row("started", tr("Pad program started"), tr("Not running")))
                    << row("berthVersion", tr("Berth version"), m_berthVersion)
                    << row("serviceVersion", tr("Pad program version"), field(service, "version"));
 
