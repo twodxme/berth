@@ -31,7 +31,7 @@ const QString FolderPrefix = QStringLiteral("folder:");
 const char *const FaceFields[] = {"image", "icon", "icon_image", "live", "label", "color"};
 const char *const Contents[] = {"image", "icon",    "icon_image", "live",
                                 "label", "color",   "command",    "action", "timer_seconds",
-                                "hold_command", "hold_action", "agent_slot"};
+                                "hold_command", "hold_action", "agent_slot", "toggle_file"};
 // The live screens every service that draws live screens draws (a set
 // entry's `live`); "timer", "agents", "agent" and "agent_warnings" need
 // their feature listed.

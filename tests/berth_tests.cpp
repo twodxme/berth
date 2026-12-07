@@ -4723,7 +4723,8 @@ private slots:
             {"pages", QJsonArray{QJsonObject{
                           {"name", "main"},
                           {"keys", QJsonArray{QJsonObject{{"position", 0}, {"label", "Tap"}, {"command", "echo tap"},
-                                                          {"hold_command", "echo hold"}, {"mystery", 7}},
+                                                          {"hold_command", "echo hold"}, {"mystery", 7},
+                                                          {"toggle_file", "~/.cache/rec.flag"}},
                                               QJsonObject{{"position", 1}, {"label", "Timer"}, {"live", "timer"}},
                                               QJsonObject{{"position", 2}, {"label", "Plain"}, {"icon", "star"},
                                                           {"hold_action", "set:work"}}}}}}}};
@@ -4883,6 +4884,7 @@ private slots:
         const QJsonObject saved = savedSet(*model, dir);
         QVERIFY(!keyIn(saved, 0).contains("hold_command"));
         QVERIFY(!keyIn(saved, 0).contains("hold_action"));
+        QVERIFY(!keyIn(saved, 0).contains("toggle_file"));
         model->undo();
         QCOMPARE(model->holdItem(0).value("command").toString(), QString("echo hold"));
         // A round button clears its hold as well.
