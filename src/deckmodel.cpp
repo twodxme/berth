@@ -33,7 +33,8 @@ const char *const Contents[] = {"image", "icon",    "icon_image", "live",
                                 "label", "color",   "command",    "action", "timer_seconds",
                                 "hold_command", "hold_action", "agent_slot"};
 // The live screens every service that draws live screens draws (a set
-// entry's `live`); "timer" and "agents" need their feature listed.
+// entry's `live`); "timer", "agents", "agent" and "agent_warnings" need
+// their feature listed.
 const QStringList LiveKinds{"volume", "media", "clock", "system"};
 // A timer's length (`timer_seconds`): the service's default and range.
 constexpr int DefaultTimerSeconds = 1500;
@@ -917,6 +918,8 @@ bool DeckModel::drawsLive(int index, const QString &kind) const
         return hasFeature("agents");
     if (kind == "agent")
         return hasFeature("agent-slots");
+    if (kind == "agent_warnings")
+        return hasFeature("agent-warnings");
     return LiveKinds.contains(kind);
 }
 

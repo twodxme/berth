@@ -1404,6 +1404,37 @@ private slots:
         QCOMPARE(pad.brightness(), 33);
     }
 
+    void testPadSaveKeepsAgentMachines()
+    {
+        // pad.yaml holds keys Berth knows nothing of (the service's
+        // agent_machines list among them). Changing a pad setting goes out as
+        // that one flag to `streamdock sets pad`; Berth never rewrites
+        // pad.yaml itself, so every other key stays exactly as written.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        const QByteArray yaml = "brightness: 80\nstyle: slate\nagent_machines: [local, box-a=a]\n"
+                                "some_future_key:\n  nested: 1\n";
+        writeAtomic(dir.filePath("pad.yaml"), yaml);
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QFile::remove(dir.filePath("log"));
+        pad.setBrightness(33);
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("brightness").toInt(), 33, 5000);
+        QTest::qWait(500);
+        const QStringList calls = callsLogged(dir.filePath("log"));
+        QCOMPARE(calls.size(), 1);
+        QVERIFY2(calls.at(0).startsWith("sets pad") && calls.at(0).contains("--brightness 33"), qPrintable(calls.at(0)));
+        for (const char *flag : {"--style", "--clear-on-exit", "--no-clear-on-exit", "--away-off", "--night-dim"})
+            QVERIFY2(!calls.at(0).contains(flag), qPrintable(calls.at(0)));
+        QFile file(dir.filePath("pad.yaml"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), yaml);
+    }
+
     void padSettingsReportsTooOld()
     {
         QTemporaryDir dir;
@@ -3638,6 +3669,60 @@ private slots:
         model.setLive(3, "agent");
         QCOMPARE(model.item(3).value("live").toString(), QString());
         QVERIFY(!model.canUndo());
+    }
+
+    void testDeckWarningsNeedsTheFeature()
+    {
+        // The warnings screen ("agent_warnings") only where the service lists
+        // "agent-warnings": a key and a strip screen take it, undoably, and
+        // it saves as `live`; without the feature setLive changes nothing.
+        {
+            QTemporaryDir dir;
+            FakeEnv env;
+            env.set("FAKE_FEATURES", "timer,agents,agent-slots");
+            Driver driver(fake());
+            DeckModel model(&driver);
+            model.checkService();
+            QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("agents"), 5000);
+            loadDeck(model);
+            model.setLive(3, "agent_warnings");
+            QCOMPARE(model.item(3).value("live").toString(), QString());
+            QVERIFY(!model.canUndo());
+        }
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "agents,agent-slots,agent-warnings,toggle-file");
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{{"settings", QJsonObject{{"name", "Work"}}},
+                              {"pages", QJsonArray{QJsonObject{{"name", "main"},
+                                                               {"keys", QJsonArray{QJsonObject{{"position", 5},
+                                                                                               {"label", "Plain"}}}}}}}};
+        write(dir.filePath("show/work.json"), QJsonDocument(set).toJson());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("agent-warnings"), 5000);
+        model.load("work");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "work", 5000);
+        model.setLive(5, "agent_warnings");
+        QCOMPARE(model.item(5).value("live").toString(), QString("agent_warnings"));
+        QCOMPARE(model.item(5).value("agentSlot").toInt(), 0);
+        model.undo();
+        QCOMPARE(model.item(5).value("live").toString(), QString());
+        model.redo();
+        model.setLive(16, "agent_warnings");
+        QCOMPARE(model.item(16).value("live").toString(), QString("agent_warnings"));
+        const QJsonObject saved = savedSet(model, dir);
+        bool seen = false;
+        for (const QJsonValue &k : saved.value("pages").toArray().at(0).toObject().value("keys").toArray())
+            if (k.toObject().value("position") == 5) {
+                QCOMPARE(k.toObject(), (QJsonObject{{"position", 5}, {"label", "Plain"}, {"live", "agent_warnings"}}));
+                seen = true;
+            }
+        QVERIFY(seen);
+        QTest::qWait(300);
     }
 
     void modelSaveRoundTripsTimerAndAgents()

@@ -252,7 +252,8 @@ static void liveImage(const QString &path, const QString &kind)
                                      {"timer-600", "10:00", "TIMER", "#e67e80", 100},
                                      {"agents", "1", "2 WORKING", "#a7c080", -1},
                                      {"agent", "Fix", "WORKING", "#a7c080", -1},
-                                     {"agent-3", "Docs", "BLOCKED", "#e67e80", -1}};
+                                     {"agent-3", "Docs", "BLOCKED", "#e67e80", -1},
+                                     {"agent_warnings", "2", "WARNINGS", "#dbbc7f", -1}};
     const Sample *s = nullptr;
     for (const Sample &sample : samples)
         if (kind == sample.kind)
@@ -486,7 +487,8 @@ int main(int argc, char *argv[])
     qputenv("FAKE_RENDER_IMAGE", preview.toUtf8());
     // render-key --live KIND draws the live screen's sample face.
     QDir().mkpath(root + "/livefaces");
-    for (const char *kind : {"volume", "media", "clock", "system", "timer", "timer-600", "agents", "agent", "agent-3"})
+    for (const char *kind : {"volume", "media", "clock", "system", "timer", "timer-600", "agents", "agent", "agent-3",
+                             "agent_warnings"})
         liveImage(root + "/livefaces/" + kind + ".png", kind);
     qputenv("FAKE_LIVE_DIR", (root + "/livefaces").toUtf8());
     if (scenario == "h")
@@ -505,6 +507,12 @@ int main(int argc, char *argv[])
         || scenario == "key-agent-old-service")
         qputenv("FAKE_FEATURES", scenario == "key-agent-old-service" ? "timer,agents,folders,pad-actions,toggles,info,hold"
                                                                      : "timer,agents,folders,pad-actions,toggles,info,hold,agent-slots");
+    // The agents' warnings: a service that lists "agent-warnings" (and
+    // "toggle-file"); key-shows-warnings-old-service's lists neither.
+    if (scenario.contains("key-shows-warnings"))
+        qputenv("FAKE_FEATURES", scenario == "key-shows-warnings-old-service"
+                                     ? "timer,agents,folders,pad-actions,toggles,info,hold,agent-slots"
+                                     : "timer,agents,folders,pad-actions,toggles,info,hold,agent-slots,agent-warnings,toggle-file");
     // When held: a service that lists "hold"; key-hold-old-service's does not.
     if (scenario.startsWith("key-hold") || scenario.startsWith("control-hold"))
         qputenv("FAKE_FEATURES", scenario == "key-hold-old-service" ? "timer,agents,folders,pad-actions,toggles,info"
@@ -1863,7 +1871,7 @@ int main(int argc, char *argv[])
                shown(empty) && texts && buttonText == (small ? "Neuer Satz" : "New set") && bad.isEmpty()
                        && deck.folder().isEmpty() ? "OK" : "FAILED");
         report("%s: version %s %s\n", qPrintable(scenario), BERTH_VERSION,
-               QString(BERTH_VERSION) == "0.6.0" ? "OK" : "FAILED");
+               QString(BERTH_VERSION) == "0.7.0" ? "OK" : "FAILED");
         grab(scenario + "-empty");
         if (button)
             clickItem(button);
@@ -2994,7 +3002,7 @@ int main(int argc, char *argv[])
         }
     } else if (scenario.startsWith("key-live") || scenario.startsWith("key-timer") || scenario == "key-agents"
                || scenario == "key-agent" || scenario == "key-agent-small" || scenario == "strip-agent" || scenario == "strip-agent-small"
-               || scenario == "key-agent-old-service") {
+               || scenario == "key-agent-old-service" || scenario.contains("key-shows-warnings")) {
         // Shows: a strip cell and a key become live screens, previewed with
         // the sample values and saved as `live`; back to their own picture.
         // Shown: drawn, under no fading editor (a waiting control is dimmed).
@@ -3589,6 +3597,71 @@ int main(int argc, char *argv[])
             QTest::qWait(300);
             deck.setLive(7, "agent");
             report("key-agent-old-service: setLive agent live='%s' %s\n", qPrintable(deck.item(7).value("live").toString()),
+                   deck.item(7).value("live").toString().isEmpty() ? "OK" : "FAILED");
+        } else if (scenario == "key-shows-warnings" || scenario == "de-key-shows-warnings") {
+            // Key 8 shows the agents' warnings: "Warnings" (German
+            // "Warnungen") in Shows, previewed by the service's sample face
+            // and saved as `live: agent_warnings`. Both at the smallest window.
+            const bool de = scenario.startsWith("de");
+            window->resize(900, 640);
+            QTest::qWait(300);
+            deck.setSelected(7);
+            QTest::qWait(400);
+            if (QQuickItem *box = keyEditor ? findItem(keyEditor, "keyShows") : nullptr)
+                clickItem(box);
+            QTest::qWait(400);
+            QQuickItem *entry = findItem(overlay(), "keyShows-agent_warnings");
+            const QString entryText = entry ? entry->property("modelData").toMap().value("text").toString() : QString();
+            const QString want = de ? QStringLiteral("Warnungen") : QStringLiteral("Warnings");
+            report("%s: entry shown=%d text='%s' %s\n", qPrintable(scenario), shown(entry), qPrintable(entryText),
+                   shown(entry) && entryText == want ? "OK" : "FAILED");
+            grab(scenario + "-menu");
+            if (entry)
+                clickItem(entry);
+            QTest::qWait(800);
+            const QVariantMap key8 = deck.item(7);
+            QQuickItem *shows = keyEditor ? findItem(keyEditor, "keyShows") : nullptr;
+            const QString shownText = shows ? shows->property("displayText").toString() : QString();
+            QQuickItem *note = keyEditor ? findItem(keyEditor, "keyLiveNote") : nullptr;
+            const QString noteText = note && shown(note) ? note->property("text").toString() : QString();
+            const QString wantNote = de ? QStringLiteral("Dieser Bildschirm zeigt die Warnungen deiner Agenten live.")
+                                        : QStringLiteral("This screen shows your agents' warnings live.");
+            report("%s: live=%s shows='%s' note='%s' render asked=%d preview=%d %s\n", qPrintable(scenario),
+                   qPrintable(key8.value("live").toString()), qPrintable(shownText), qPrintable(noteText),
+                   int(cliLog().contains("--live agent_warnings")), int(previewIs(7, "agent_warnings")),
+                   key8.value("live") == "agent_warnings" && shownText == want && noteText == wantNote
+                           && cliLog().contains("--live agent_warnings") && previewIs(7, "agent_warnings")
+                       ? "OK" : "FAILED");
+            const QString bad = problems(keyEditor, {"keyShows", "keyLiveNote", "titleField", "swatch-foreground",
+                                                     "appIconsButton", "actionChip-7"});
+            report("%s: problems=[%s] %s\n", qPrintable(scenario), qPrintable(bad), bad.isEmpty() ? "OK" : "FAILED");
+            grab(scenario);
+            deck.save();
+            QTest::qWait(800);
+            const QJsonObject saved = savedEntry(7);
+            report("%s: saved 8=%s %s\n", qPrintable(scenario), QJsonDocument(saved).toJson(QJsonDocument::Compact).constData(),
+                   saved == QJsonObject{{"position", 7}, {"label", Names[7]}, {"icon", "dot"}, {"color", "muted"},
+                                        {"live", "agent_warnings"}}
+                       ? "OK" : "FAILED");
+        } else if (scenario == "key-shows-warnings-old-service") {
+            // A service without "agent-warnings": Shows offers no Warnings,
+            // and nothing can set the warnings screen.
+            deck.setSelected(7);
+            QTest::qWait(400);
+            QQuickItem *box = keyEditor ? findItem(keyEditor, "keyShows") : nullptr;
+            if (box)
+                clickItem(box);
+            QTest::qWait(400);
+            QQuickItem *warnings = findItem(overlay(), "keyShows-agent_warnings"),
+                       *agent = findItem(overlay(), "keyShows-agent");
+            report("%s: Warnings entry=%d One agent entry=%d %s\n", qPrintable(scenario), shown(warnings), shown(agent),
+                   box && !shown(warnings) && shown(agent) ? "OK" : "FAILED");
+            grab(scenario);
+            key(Qt::Key_Escape);
+            QTest::qWait(300);
+            deck.setLive(7, "agent_warnings");
+            report("%s: setLive agent_warnings live='%s' %s\n", qPrintable(scenario),
+                   qPrintable(deck.item(7).value("live").toString()),
                    deck.item(7).value("live").toString().isEmpty() ? "OK" : "FAILED");
         } else if (scenario == "key-timer-small") {
             // German at the smallest window: the timer's Minutes and note fit

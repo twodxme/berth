@@ -131,9 +131,9 @@ public:
                              const QString &iconImage = {});
     Q_INVOKABLE void setImage(int index, const QString &relativePath);
     // What a screen shows: `kind` is a live screen ("volume", "media",
-    // "clock" or "system"; "timer" on a key, "agent" and "agents" where the service
-    // lists them) drawn by the service over its colour, or "" for its own
-    // face again (kept underneath meanwhile). A picture would hide a live
+    // "clock" or "system"; "timer" on a key, "agent", "agents" and
+    // "agent_warnings" where the service lists them) drawn by the service
+    // over its colour, or "" for its own face again (kept underneath meanwhile). A picture would hide a live
     // screen, so choosing one drops the picture. A timer starts at 25
     // minutes (timer_seconds 1500); a key that does nothing gets the jump to
     // the waiting agent (action agents:next) with agents. Leaving a timer

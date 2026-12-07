@@ -123,8 +123,8 @@ Item {
         applyFace(info.icon, info.color, path)
     }
     // The live screen it shows ("volume", "media", "clock", "system", and
-    // "timer", "agent" or "agents" where the service lists them), or "" for its own
-    // face. While live, only its colour and its action apply (a timer has no
+    // "timer", "agent", "agents" or "agent_warnings" where the service lists
+    // them), or "" for its own face. While live, only its colour and its action apply (a timer has no
     // action: a tap starts it). A kind the service does not draw there, or a
     // picture (which wins), shows the face editor, as the pad then shows its
     // own face or the picture. A strip screen cannot be pressed: no timer.
@@ -134,10 +134,13 @@ Item {
     readonly property bool agentsOffered: deck.liveScreens && deck.features.indexOf("agents") >= 0
     // One agent per screen, a key or a strip screen: the service lists "agent-slots".
     readonly property bool agentOffered: deck.liveScreens && deck.features.indexOf("agent-slots") >= 0
+    // The agents' warnings, a key or a strip screen: the service lists "agent-warnings".
+    readonly property bool warningsOffered: deck.liveScreens && deck.features.indexOf("agent-warnings") >= 0
     readonly property bool isLive: !info.image && (["volume", "media", "clock", "system"].includes(liveKind)
                                                    || liveKind === "timer" && timerOffered
                                                    || liveKind === "agents" && agentsOffered
-                                                   || liveKind === "agent" && agentOffered)
+                                                   || liveKind === "agent" && agentOffered
+                                                   || liveKind === "agent_warnings" && warningsOffered)
     readonly property bool isTimer: isLive && liveKind === "timer"
     readonly property bool isAgent: isLive && liveKind === "agent"
     // What Shows offers.
@@ -149,7 +152,8 @@ Item {
         {kind: "system", text: qsTr("CPU and memory")}
     ].concat(timerOffered ? [{kind: "timer", text: qsTr("Timer")}] : [],
              agentOffered ? [{kind: "agent", text: qsTr("One agent")}] : [],
-             agentsOffered ? [{kind: "agents", text: qsTr("Agents")}] : [])
+             agentsOffered ? [{kind: "agents", text: qsTr("Agents")}] : [],
+             warningsOffered ? [{kind: "agent_warnings", text: qsTr("Warnings")}] : [])
     // The live screen the pad draws: none for an unknown kind or under a picture.
     readonly property string shownLive: isLive ? liveKind : ""
     readonly property int showsIndex: Math.max(0, showsChoices.findIndex(c => c.kind === shownLive))
@@ -158,7 +162,8 @@ Item {
         return kind === "volume" ? qsTr("the volume") : kind === "media" ? qsTr("the song playing")
              : kind === "clock" ? qsTr("the clock") : kind === "system" ? qsTr("CPU and memory")
              : kind === "timer" ? qsTr("a timer") : kind === "agents" ? qsTr("your agents")
-             : kind === "agent" ? qsTr("one agent") : kind
+             : kind === "agent" ? qsTr("one agent")
+             : kind === "agent_warnings" ? qsTr("your agents' warnings") : kind
     }
     function applyLive(kind) {
         // A title typed and not applied yet goes in first.

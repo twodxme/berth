@@ -358,7 +358,8 @@ ERR
         fi
     fi ;;
 "features --json")
-    # FAKE_FEATURES (names separated by commas, maybe none) is what the
+    # FAKE_FEATURES (names separated by commas, maybe none, such as
+    # "agent-slots", "agent-warnings" or "toggle-file") is what the
     # service can do, printed as the real tool does; FAKE_FEATURES_RAW is
     # printed as it is instead. With neither the command is missing, as on a
     # service from before it.
