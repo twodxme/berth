@@ -12,6 +12,8 @@ Item {
 
     signal chooseImage(int index)
     signal pictureDropped(int index, string path)
+    signal chooseAnimation(int index)
+    signal animationDropped(int index, string path)
     // Change… on an action: the library search takes the keyboard.
     signal changeRequested()
     // Change… on a hold: the library search takes the keyboard and fills it.
@@ -125,6 +127,8 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         onChooseImage: (index) => inspector.chooseImage(index)
         onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
+        onChooseAnimation: (index) => inspector.chooseAnimation(index)
+        onAnimationDropped: (index, path) => inspector.animationDropped(index, path)
         onChangeRequested: inspector.changeRequested()
         onHoldChangeRequested: inspector.holdChangeRequested()
         onFailed: (message) => inspector.failed(message)
@@ -143,6 +147,8 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         onChooseImage: (index) => inspector.chooseImage(index)
         onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
+        onChooseAnimation: (index) => inspector.chooseAnimation(index)
+        onAnimationDropped: (index, path) => inspector.animationDropped(index, path)
         onChangeRequested: inspector.changeRequested()
         onHoldChangeRequested: inspector.holdChangeRequested()
         onFailed: (message) => inspector.failed(message)

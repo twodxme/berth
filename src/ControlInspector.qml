@@ -17,6 +17,8 @@ Item {
 
     signal chooseImage(int index)
     signal pictureDropped(int index, string path)
+    signal chooseAnimation(int index)
+    signal animationDropped(int index, string path)
     signal changeRequested()
     // Change… on the hold row: the library fills the hold.
     signal holdChangeRequested()
@@ -370,6 +372,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width - x - edit.width - inspector.unit
                                 text: label.info.kind === "image" ? qsTr("Picture")
+                                    : label.info.kind === "animation" ? qsTr("Animation")
                                     : label.info.label || label.info.icon || qsTr("Nothing shown")
                                 color: label.info.kind === "empty" ? "#8e8e93" : "#ececf0"
                                 font.pixelSize: 13
@@ -434,6 +437,8 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         onChooseImage: (index) => inspector.chooseImage(index)
         onPictureDropped: (index, path) => inspector.pictureDropped(index, path)
+        onChooseAnimation: (index) => inspector.chooseAnimation(index)
+        onAnimationDropped: (index, path) => inspector.animationDropped(index, path)
         onFailed: (message) => inspector.failed(message)
         onDone: {
             inspector.editingLabel = false

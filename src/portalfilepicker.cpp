@@ -1,6 +1,6 @@
 // Adapted from Omacut (https://github.com/omacom-io/omacut, commit d222d31),
 // src/portalfilepicker.cpp. MIT License, Copyright (c) 2026 David Heinemeier Hansson;
-// see LICENSE. Changed to pick pictures instead of video.
+// see LICENSE. Changed to pick pictures, and animations as well as video.
 
 #include "portalfilepicker.h"
 
@@ -90,6 +90,33 @@ PortalFileFilters imageFilters() {
     return {imageFilter()};
 }
 
+// What the pad service plays: GIF, WebP, APNG and videos ffmpeg reads. By
+// type, and by name for files whose type is not known (an .apng, say).
+PortalFileFilter animationFilter() {
+    PortalFilterRules rules{
+        {1, QStringLiteral("image/gif")},
+        {1, QStringLiteral("image/webp")},
+        {1, QStringLiteral("image/apng")},
+        {1, QStringLiteral("image/png")},
+        {1, QStringLiteral("video/mp4")},
+        {1, QStringLiteral("video/webm")},
+        {1, QStringLiteral("video/quicktime")},
+        {1, QStringLiteral("video/x-matroska")},
+        {1, QStringLiteral("video/x-m4v")},
+        {1, QStringLiteral("video/x-msvideo")},
+    };
+    for (const char *suffix : {"gif", "webp", "png", "apng", "mp4", "webm", "mov", "mkv", "m4v", "avi"}) {
+        rules.append({0, QStringLiteral("*.%1").arg(QLatin1String(suffix))});
+        rules.append({0, QStringLiteral("*.%1").arg(QString::fromLatin1(suffix).toUpper())});
+    }
+    return {QCoreApplication::translate("PortalFilePicker", "Animations and videos"), rules};
+}
+
+QString videosFolder() {
+    const QString videos = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    return QDir(videos).exists() ? videos : QDir::homePath();
+}
+
 QString portalToken() {
     return QStringLiteral("berth_%1").arg(QRandomGenerator::global()->generate());
 }
@@ -126,6 +153,18 @@ void PortalFilePicker::openImage() {
     requestFile(tr("Choose a Picture"), options);
 }
 
+void PortalFilePicker::openAnimation() {
+    QVariantMap options;
+    options.insert(QStringLiteral("accept_label"), tr("Open"));
+    options.insert(QStringLiteral("modal"), true);
+    options.insert(QStringLiteral("multiple"), false);
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(videosFolder()));
+    options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{animationFilter()}));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(animationFilter()));
+
+    requestFile(tr("Choose an Animation"), options, true);
+}
+
 bool PortalFilePicker::connectToRequestPath(const QString &path) {
     m_pendingPath = path;
     return QDBusConnection::sessionBus().connect(
@@ -144,7 +183,7 @@ void PortalFilePicker::closePendingRequest() {
         QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Close")));
 }
 
-void PortalFilePicker::requestFile(const QString &title, QVariantMap options) {
+void PortalFilePicker::requestFile(const QString &title, QVariantMap options, bool animation) {
     // A request whose Response never arrives (the portal crashed or was
     // killed with the dialog up) must not wedge every later dialog behind
     // it: close the stuck one best-effort and replace it.
@@ -174,6 +213,7 @@ void PortalFilePicker::requestFile(const QString &title, QVariantMap options) {
         QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2").arg(sender, token);
 
     m_pending = true;
+    m_pendingAnimation = animation;
     if (!connectToRequestPath(predictedPath)) {
         clearPending();
         emit failed(tr("Could not listen for the portal file picker response."));
@@ -220,6 +260,7 @@ void PortalFilePicker::requestFile(const QString &title, QVariantMap options) {
 }
 
 void PortalFilePicker::handleResponse(uint response, const QVariantMap &results) {
+    const bool animation = m_pendingAnimation;
     clearPending();
 
     if (response != 0)
@@ -230,10 +271,12 @@ void PortalFilePicker::handleResponse(uint response, const QVariantMap &results)
         return;
 
     const QUrl url(uris.first());
-    if (url.isLocalFile())
-        emit picked(url.toLocalFile());
+    if (!url.isLocalFile())
+        emit failed(animation ? tr("That animation is not a local file.") : tr("That picture is not a local file."));
+    else if (animation)
+        emit animationPicked(url.toLocalFile());
     else
-        emit failed(tr("That picture is not a local file."));
+        emit picked(url.toLocalFile());
 }
 
 void PortalFilePicker::clearPending() {
@@ -252,4 +295,5 @@ void PortalFilePicker::clearPending() {
 
     m_pendingPath.clear();
     m_pending = false;
+    m_pendingAnimation = false;
 }

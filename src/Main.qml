@@ -107,6 +107,28 @@ ApplicationWindow {
         picker.openImage()
     }
 
+    function chooseAnimation(index) {
+        if (!isScreen(index) || !deck.folder)
+            return
+        deck.selected = index
+        pickTarget = index
+        picker.openAnimation()
+    }
+
+    // The animation is copied into the set (the user's file stays as it
+    // is) and the key plays it.
+    function takeAnimation(index, path) {
+        if (!isScreen(index) || !deck.folder)
+            return
+        deck.selected = index
+        const relative = animations["import"](path, deck.setPath)
+        if (!relative) {
+            problem = animations.lastError || qsTr("Cannot use that file as an animation.")
+            return
+        }
+        deck.setAnimation(index, relative)
+    }
+
     function cropPicture(index, path) {
         if (!isScreen(index) || !deck.folder)
             return
@@ -236,6 +258,7 @@ ApplicationWindow {
     Connections {
         target: picker
         function onPicked(path) { win.cropPicture(win.pickTarget, path) }
+        function onAnimationPicked(path) { win.takeAnimation(win.pickTarget, path) }
         function onFailed(message) { win.problem = message }
     }
 
@@ -577,6 +600,8 @@ ApplicationWindow {
                 previewsOnly: padView.previewsOnly
                 onChooseImage: (index) => win.chooseImage(index)
                 onPictureDropped: (index, path) => win.cropPicture(index, path)
+                onChooseAnimation: (index) => win.chooseAnimation(index)
+                onAnimationDropped: (index, path) => win.takeAnimation(index, path)
                 onChangeRequested: actionLibrary.focusSearch()
                 onHoldChangeRequested: actionLibrary.focusSearch()
                 onRulesRequested: rules.open()

@@ -333,7 +333,8 @@ ERR
     # --live KIND gets $FAKE_LIVE_DIR/KIND.png (if there), its sample face;
     # a timer whose key JSON has timer_seconds N gets timer-N.png first, and
     # --live agent with agent_slot N gets agent-N.png first (the service
-    # draws a sample agent).
+    # draws a sample agent). A key JSON naming an `animation` gets
+    # $FAKE_ANIMATION_FRAME (if set) before all: its first frame.
     icon_image=
     live=
     prev=
@@ -345,7 +346,10 @@ ERR
     if [ -n "${FAKE_RENDER_IMAGE:-}" ] && [ "$4" = --out ]; then
         seconds=$(printf '%s' "$3" | sed -n 's/.*"timer_seconds":\([0-9]*\).*/\1/p')
         slot=$(printf '%s' "$3" | sed -n 's/.*"agent_slot":\([0-9]*\).*/\1/p')
-        if [ "$live" = agent ] && [ -n "$slot" ] && [ -r "${FAKE_LIVE_DIR:-}/agent-$slot.png" ]; then
+        animation=$(printf '%s' "$3" | sed -n 's/.*"animation":"\([^"]*\)".*/\1/p')
+        if [ -n "$animation" ] && [ -r "${FAKE_ANIMATION_FRAME:-}" ]; then
+            cp "$FAKE_ANIMATION_FRAME" "$5"
+        elif [ "$live" = agent ] && [ -n "$slot" ] && [ -r "${FAKE_LIVE_DIR:-}/agent-$slot.png" ]; then
             cp "$FAKE_LIVE_DIR/agent-$slot.png" "$5"
         elif [ "$live" = timer ] && [ -n "$seconds" ] && [ -r "${FAKE_LIVE_DIR:-}/timer-$seconds.png" ]; then
             cp "$FAKE_LIVE_DIR/timer-$seconds.png" "$5"
@@ -359,7 +363,7 @@ ERR
     fi ;;
 "features --json")
     # FAKE_FEATURES (names separated by commas, maybe none, such as
-    # "agent-slots", "agent-warnings" or "toggle-file") is what the
+    # "agent-slots", "agent-warnings", "toggle-file" or "animation") is what the
     # service can do, printed as the real tool does; FAKE_FEATURES_RAW is
     # printed as it is instead. With neither the command is missing, as on a
     # service from before it.

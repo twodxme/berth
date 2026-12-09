@@ -9,6 +9,7 @@
 #include <QUrl>
 
 #include "actionlibrary.h"
+#include "animationimport.h"
 #include "appcatalog.h"
 #include "berth_version.h"
 #include "apprules.h"
@@ -98,6 +99,7 @@ int main(int argc, char *argv[]) {
     LiveView live(liveDir);
     ImageImport::liftReaderLimit();
     ImageImport images;
+    AnimationImport animations;
     PortalFilePicker picker;
     wireBerth(live, deck, sets);
     PadSettings padSettings(&padDriver, setsRoot);
@@ -127,6 +129,7 @@ int main(int argc, char *argv[]) {
     context->setContextProperty("icons", &icons);
     context->setContextProperty("appCatalog", &apps);
     context->setContextProperty("images", &images);
+    context->setContextProperty("animations", &animations);
     context->setContextProperty("picker", &picker);
     context->setContextProperty("padSettings", &padSettings);
     context->setContextProperty("appRules", &appRules);

@@ -1,11 +1,12 @@
 pkgname=berth
-pkgver=0.7.0
+pkgver=0.8.0
 pkgrel=1
 pkgdesc='Edit what your Stream Dock shows'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland')
-optdepends=('xdg-desktop-portal: choose a picture with Ctrl+O')
+optdepends=('xdg-desktop-portal: choose a picture or an animation')
+optdepends+=('qt6-multimedia: play video animations in the inspector')
 optdepends+=('streamdock: the pad program Berth drives')
 makedepends=('gcc' 'make')
 source=()

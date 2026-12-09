@@ -4,7 +4,8 @@ import QtQuick.Layouts
 
 // Edits one screen, left to right: a large preview of its face; what it
 // shows (its own face, or a live screen the service draws) and its face, as
-// an icon, title and colour or as a picture; and, for a key, what a press
+// an icon, title and colour, as a picture, or as an animation where the
+// service plays them; and, for a key, what a press
 // does. A strip cell (a control's label picture) has no action of its own:
 // `showAction` is off and Done goes back to the control.
 Item {
@@ -21,6 +22,8 @@ Item {
 
     signal chooseImage(int index)
     signal pictureDropped(int index, string path)
+    signal chooseAnimation(int index)
+    signal animationDropped(int index, string path)
     // Change… on the action: the library takes the keyboard.
     signal changeRequested()
     // Change… on the hold: the library fills the hold.
@@ -34,8 +37,11 @@ Item {
 
     readonly property bool editable: deck.folder !== ""
     property var info: deck.item(index)
-    // "face" (icon and label) or "image" (a picture).
+    // "face" (icon and label), "image" (a picture) or "animation" (a GIF,
+    // WebP, APNG or video the pad plays; where the service lists "animation").
     property string faceMode: "face"
+    readonly property bool animationOffered: deck.features.indexOf("animation") >= 0
+    readonly property var faceModes: animationOffered ? ["face", "image", "animation"] : ["face", "image"]
 
     // Text typed and not applied yet; it applies when the field is left, or
     // through commit().
@@ -52,7 +58,7 @@ Item {
     function reload(selectionChanged, force) {
         info = deck.item(index)
         if (selectionChanged || info.kind !== "empty")
-            faceMode = info.kind === "image" ? "image" : "face"
+            faceMode = info.kind === "image" || info.kind === "animation" ? info.kind : "face"
         // A title being typed stays unless the label itself changed meanwhile
         // (a dropped action names the key): then the drop wins.
         if (selectionChanged || force || !titleField.activeFocus || info.label !== loadedLabel)
@@ -136,7 +142,7 @@ Item {
     readonly property bool agentOffered: deck.liveScreens && deck.features.indexOf("agent-slots") >= 0
     // The agents' warnings, a key or a strip screen: the service lists "agent-warnings".
     readonly property bool warningsOffered: deck.liveScreens && deck.features.indexOf("agent-warnings") >= 0
-    readonly property bool isLive: !info.image && (["volume", "media", "clock", "system"].includes(liveKind)
+    readonly property bool isLive: !info.image && info.kind !== "animation" && (["volume", "media", "clock", "system"].includes(liveKind)
                                                    || liveKind === "timer" && timerOffered
                                                    || liveKind === "agents" && agentsOffered
                                                    || liveKind === "agent" && agentOffered
@@ -180,6 +186,8 @@ Item {
             shows.forceActiveFocus(Qt.TabFocusReason)
         else if (faceMode === "face")
             titleField.forceActiveFocus()
+        else if (faceMode === "animation" && animationOffered)
+            chooseAnimationButton.forceActiveFocus()
         else
             chooseButton.forceActiveFocus()
     }
@@ -210,6 +218,8 @@ Item {
             if (changed === inspector.index)
                 inspector.reload(false)
         }
+        // What the key shows can change with what the service plays.
+        function onFeaturesChanged() { inspector.reload(false) }
     }
 
     // Two choices side by side; the chosen one sits on a raised pill that
@@ -363,6 +373,9 @@ Item {
                 spacing: inspector.unit
                 // Measured against the room the column is given, not this
                 // row's own width, which grows with what it holds.
+                // The full face choices fit beside Shows (with no caption).
+                readonly property bool labelsFit: faceColumn.width >= shows.implicitWidth + spacing
+                                                  + faceSwitchMeasure.implicitWidth
                 readonly property bool captionFits: faceColumn.width >= showsCaption.implicitWidth + spacing + shows.implicitWidth
                                                     + (faceSwitch.visible ? spacing * 2 + faceSwitch.implicitWidth : 0)
 
@@ -392,6 +405,13 @@ Item {
                         currentIndex = Qt.binding(() => inspector.showsIndex)
                     }
                 }
+                // The face choices at full length, measured only: where
+                // they do not fit beside Shows, shorter words stand in.
+                Segmented {
+                    id: faceSwitchMeasure
+                    visible: false
+                    labels: [qsTr("Icon & label"), qsTr("Picture")].concat(inspector.animationOffered ? [qsTr("Animation")] : [])
+                }
                 // A live screen has no face of its own to make.
                 Segmented {
                     id: faceSwitch
@@ -399,9 +419,10 @@ Item {
                     Layout.leftMargin: showsRow.captionFits ? inspector.unit : 0
                     visible: !inspector.isLive
                     enabled: !inspector.isLive
-                    labels: [qsTr("Icon & label"), qsTr("Picture")]
-                    current: inspector.faceMode === "image" ? 1 : 0
-                    onChosen: (choice) => inspector.faceMode = choice === 1 ? "image" : "face"
+                    labels: showsRow.labelsFit ? faceSwitchMeasure.labels
+                          : [qsTr("Icon"), qsTr("Picture")].concat(inspector.animationOffered ? [qsTr("Animation")] : [])
+                    current: Math.max(0, inspector.faceModes.indexOf(inspector.faceMode))
+                    onChosen: (choice) => inspector.faceMode = inspector.faceModes[choice]
                 }
             }
 
@@ -567,6 +588,7 @@ Item {
                     objectName: "pictureDropZone"
                     anchors.fill: parent
                     visible: inspector.faceMode === "image"
+                             || inspector.faceMode === "animation" && !inspector.animationOffered
                     radius: Math.min(4, theme.radius) + 2
                     color: pictureDrop.containsDrag ? Qt.alpha(theme.accent, 0.12) : Qt.rgba(1, 1, 1, 0.03)
                     border.width: 1
@@ -620,6 +642,133 @@ Item {
                                 return
                             drop.accept(Qt.CopyAction)
                             inspector.pictureDropped(inspector.index, file)
+                        }
+                    }
+                }
+
+                // An animation: a moving preview, the drop zone and Choose….
+                Rectangle {
+                    id: animationZone
+                    objectName: "animationDropZone"
+                    anchors.fill: parent
+                    visible: inspector.faceMode === "animation" && inspector.animationOffered
+                    radius: Math.min(4, theme.radius) + 2
+                    color: animationDrop.containsDrag ? Qt.alpha(theme.accent, 0.12) : Qt.rgba(1, 1, 1, 0.03)
+                    border.width: 1
+                    border.color: animationDrop.containsDrag ? theme.accent : Qt.rgba(1, 1, 1, 0.14)
+                    Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: inspector.unit
+                        spacing: inspector.unit * 2
+
+                        // The animation as it moves: a picture through
+                        // AnimatedImage, a video muted and looping. What
+                        // cannot play here shows its first frame, as the
+                        // service draws it.
+                        Rectangle {
+                            id: animationPreview
+                            objectName: "animationPreview"
+                            visible: inspector.info.animationUrl !== ""
+                            Layout.alignment: Qt.AlignVCenter
+                            Layout.preferredWidth: Math.min(inspector.unit * 10, animationZone.height - inspector.unit * 2)
+                            Layout.preferredHeight: Layout.preferredWidth
+                            radius: Math.min(theme.radius, 8) + 2
+                            color: "#0b0b0d"
+                            clip: true
+                            readonly property bool video: animations.isVideo(inspector.info.animation)
+                            readonly property bool playing: inspector.visible && animationZone.visible
+                            // The moving one failed (or was never asked for).
+                            readonly property bool still: !playing
+                                                          || (video ? videoLoader.status === Loader.Error
+                                                                      || videoLoader.item !== null && videoLoader.item.failed
+                                                                    : moving.status === AnimatedImage.Error)
+
+                            AnimatedImage {
+                                id: moving
+                                objectName: "animationMoving"
+                                anchors.fill: parent
+                                visible: !animationPreview.video && !animationPreview.still
+                                source: !animationPreview.video && animationPreview.playing ? inspector.info.animationUrl : ""
+                                fillMode: Image.PreserveAspectCrop
+                                playing: animationPreview.playing
+                                cache: false
+                                smooth: true
+                            }
+                            // QtMultimedia may be missing: loaded on demand.
+                            Loader {
+                                id: videoLoader
+                                objectName: "animationVideo"
+                                anchors.fill: parent
+                                active: animationPreview.video && animationPreview.playing
+                                visible: !animationPreview.still
+                                source: "AnimationVideo.qml"
+                                onLoaded: item.source = Qt.binding(() => inspector.info.animationUrl)
+                            }
+                            Image {
+                                objectName: "animationStill"
+                                anchors.fill: parent
+                                visible: animationPreview.still
+                                fillMode: Image.PreserveAspectFit
+                                sourceSize: Qt.size(128, 128)
+                                smooth: true
+                                // Its own copy: the preview above shows the same
+                                // file with other texture settings.
+                                cache: false
+                                source: animationPreview.still ? inspector.info.previewUrl : ""
+                            }
+                        }
+
+                        Column {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: inspector.unit
+
+                            Flow {
+                                width: parent.width
+                                spacing: inspector.unit
+                                Text {
+                                    height: chooseAnimationButton.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: qsTr("Drop an animation here, or")
+                                    color: "#c7c7cc"
+                                    font.pixelSize: 13
+                                }
+                                InspectorButton {
+                                    id: chooseAnimationButton
+                                    objectName: "chooseAnimation"
+                                    unit: inspector.unit
+                                    primary: true
+                                    text: qsTr("Choose animation…")
+                                    onClicked: inspector.chooseAnimation(inspector.index)
+                                }
+                            }
+                            Text {
+                                objectName: "animationHint"
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                text: qsTr("A GIF, WebP, APNG or video up to 64 MiB. It is copied into the set; your file stays as it is.")
+                                color: "#8e8e93"
+                                font.pixelSize: 11
+                            }
+                        }
+                    }
+
+                    DropArea {
+                        id: animationDrop
+                        anchors.fill: parent
+                        keys: ["text/uri-list"]
+                        function path(drag) {
+                            return drag.hasUrls && drag.urls.length > 0 ? animations.localAnimationPath(drag.urls[0]) : ""
+                        }
+                        onEntered: (drag) => drag.accepted = inspector.editable && path(drag) !== ""
+                        onDropped: (drop) => {
+                            const file = path(drop)
+                            if (!file)
+                                return
+                            drop.accept(Qt.CopyAction)
+                            inspector.animationDropped(inspector.index, file)
                         }
                     }
                 }

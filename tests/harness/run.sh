@@ -21,7 +21,7 @@ set -- ${@:-a b c d e f g h i j k l m n o p q r s t v de de-d de-e de-min pad pa
     toolbar-long-name set-menu-open error-banner library library-search library-drag-drop library-enter \
     inspector-empty inspector-key-icon inspector-key-picture inspector-knob inspector-button inspector-row-drop \
     inspector-icon-keys inspector-revert apps-library apps-noicon icon-picker-apps de-icon-picker-apps inspector-follow-live pill-startup pill-noset \
-    key-live key-live-off key-live-small key-live-oldservice key-timer key-agents key-timer-small key-agent key-agent-small strip-agent strip-agent-small key-agent-old-service key-shows-warnings de-key-shows-warnings key-shows-warnings-old-service knob-preset knob-preset-small folder-make folder-edit folder-small \
+    key-live key-live-off key-live-small key-live-oldservice key-timer key-agents key-timer-small key-agent key-agent-small strip-agent strip-agent-small key-agent-old-service key-shows-warnings de-key-shows-warnings key-shows-warnings-old-service key-animation de-key-animation key-animation-video key-animation-big key-animation-old-service knob-preset knob-preset-small folder-make folder-edit folder-small \
     about-pad about-pad-small about-pad-old about-pad-stopped \
     keys-nav keys-delete keys-esc keys-slash shortcuts key-drag-swap key-copy-paste key-paste-other-set key-context-menu de-shortcuts-small \
     key-hold key-hold-command key-hold-timer-hidden key-hold-old-service control-hold-knob-press key-hold-small control-hold-small no-sets no-sets-small screenshot}

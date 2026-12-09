@@ -1,6 +1,6 @@
 // Adapted from Omacut (https://github.com/omacom-io/omacut, commit d222d31),
 // src/portalfilepicker.h. MIT License, Copyright (c) 2026 David Heinemeier Hansson;
-// see LICENSE. Changed to pick pictures instead of video.
+// see LICENSE. Changed to pick pictures, and animations as well as video.
 #pragma once
 
 #include <QVariantMap>
@@ -17,12 +17,13 @@ public:
     ~PortalFilePicker() override;
 
     void openImage() override;
+    void openAnimation() override;
 
 private slots:
     void handleResponse(uint response, const QVariantMap &results);
 
 private:
-    void requestFile(const QString &title, QVariantMap options);
+    void requestFile(const QString &title, QVariantMap options, bool animation = false);
     bool connectToRequestPath(const QString &path);
     void clearPending();
     // Best-effort Close of the pending portal request, if there is one.
@@ -30,6 +31,8 @@ private:
 
     QString m_pendingPath;
     bool m_pending = false;
+    // The pending request asks for an animation, not a picture.
+    bool m_pendingAnimation = false;
     // Bumped per request, so a late reply for a replaced request is ignored.
     int m_pendingGeneration = 0;
     QDBusPendingCallWatcher *m_pendingWatcher = nullptr;

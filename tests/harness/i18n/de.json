@@ -299,5 +299,22 @@
 "1–15": "1–15",
 "When held": "Beim Halten",
 "No sets yet": "Noch keine Sätze",
-"Drop an action here for when it is held": "Eine Aktion hier ablegen, die beim Halten läuft"
+"Drop an action here for when it is held": "Eine Aktion hier ablegen, die beim Halten läuft",
+"Animation": "Animation",
+"Choose animation…": "Animation wählen…",
+"Drop an animation here, or": "Eine Animation hier ablegen, oder",
+"A GIF, WebP, APNG or video up to 64 MiB. It is copied into the set; your file stays as it is.": "Ein GIF, WebP, APNG oder Video bis 64 MiB. Es wird in den Satz kopiert; deine Datei bleibt, wie sie ist.",
+"Cannot use that file as an animation.": "Diese Datei lässt sich nicht als Animation verwenden.",
+"%1 is not a GIF, WebP, APNG or video.": "%1 ist kein GIF, WebP, APNG und kein Video.",
+"Cannot read %1: it is not a file.": "%1 lässt sich nicht lesen: Es ist keine Datei.",
+"%1 is too big for a key: animations can be up to 64 MiB.": "%1 ist zu groß für eine Taste: Animationen dürfen bis zu 64 MiB haben.",
+"Cannot read %1: %2": "%1 lässt sich nicht lesen: %2",
+"Cannot read %1: it is empty.": "%1 lässt sich nicht lesen: Die Datei ist leer.",
+"Cannot create the animations folder for %1.": "Der Animationsordner für %1 lässt sich nicht anlegen.",
+"Cannot save the animation %1: %2": "Die Animation %1 lässt sich nicht speichern: %2",
+"Cannot save the animation %1: it changed while it was copied.": "Die Animation %1 lässt sich nicht speichern: Sie hat sich beim Kopieren geändert.",
+"Choose an Animation": "Eine Animation auswählen",
+"Animations and videos": "Animationen und Videos",
+"That animation is not a local file.": "Diese Animation ist keine lokale Datei.",
+"Icon": "Symbol"
 }

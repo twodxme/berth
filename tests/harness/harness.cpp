@@ -12,6 +12,7 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLoggingCategory>
 #include <QJsonObject>
 #include <QPainter>
 #include <QPainterPath>
@@ -26,6 +27,7 @@
 #include <QTimer>
 
 #include "actionlibrary.h"
+#include "animationimport.h"
 #include "appcatalog.h"
 #include "berth_version.h"
 #include "apprules.h"
@@ -57,10 +59,14 @@ static void handler(QtMsgType type, const QMessageLogContext &ctx, const QString
 
 class FakePicker : public FilePicker {
 public:
-    QString path;
+    QString path, animationPath;
     void openImage() override
     {
         QTimer::singleShot(50, this, [this] { emit picked(path); });
+    }
+    void openAnimation() override
+    {
+        QTimer::singleShot(50, this, [this] { emit animationPicked(animationPath); });
     }
 };
 
@@ -482,6 +488,34 @@ int main(int argc, char *argv[])
         img.save(photo);
     }
 
+    // Animations to choose: a made-up three-frame GIF (red, blue, green), a
+    // "video" that is no video at all, and a file one byte over the 64 MiB
+    // cap (sparse: nothing is really written). The service's first frame of
+    // any animation is a plain green key.
+    const QString animGif = root + "/spin.gif", animVideo = root + "/wave.mp4", animHuge = root + "/huge.mp4",
+                  animFrame = root + "/first-frame.png";
+    if (scenario.contains("key-animation")) {
+        writeFile(animGif, QByteArray::fromBase64(
+            "R0lGODlhIAAgAIEAAOY5RgAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADAAAACwAAAAAIAAgAAAINQABCBxIsKDBgwgTKlzI"
+            "sKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJUmRAACH5BAEMAAEALAAAAAAgACAAgUV7nQAAAAAAAAAAAAg1AAEIHEiw"
+            "oMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKFOqXMlSZEAAIfkEAQwAAQAsAAAAACAAIACBKp2PAAAAAAAAAAAA"
+            "CDUAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYsYM2rcyLGjx48gQ4ocSbKkyZMoU6pcyVJkQAA7"));
+        writeFile(animVideo, "not really a video, only made-up bytes\n");
+        QFile huge(animHuge);
+        if (huge.open(QIODevice::WriteOnly))
+            huge.resize(AnimationImport::MaxBytes + 1);
+        keyImage(animFrame, 0, QColor("#2a9d8f"), true);
+        qputenv("FAKE_ANIMATION_FRAME", animFrame.toUtf8());
+        // key-animation-video's "video" is meant not to open: Qt
+        // Multimedia's own complaint about it is expected, not a fault.
+        if (scenario == "key-animation-video")
+            QLoggingCategory::setFilterRules("qt.multimedia.ffmpeg.mediadataholder.warning=false");
+        // key-animation-old-service's service plays none.
+        qputenv("FAKE_FEATURES", scenario == "key-animation-old-service"
+                                     ? "timer,agents,folders,pad-actions,toggles,info,hold"
+                                     : "timer,agents,folders,pad-actions,toggles,info,hold,animation");
+    }
+
     qputenv("FAKE_SETS", QString(R"([{"folder":"daily","name":"Daily","live":true},{"folder":"work","name":"%1","live":false},{"folder":"travel","name":"Travel","live":false}])").arg(workName).toUtf8());
     qputenv("FAKE_SHOW_DIR", showDir.toUtf8());
     qputenv("FAKE_RENDER_IMAGE", preview.toUtf8());
@@ -661,8 +695,11 @@ int main(int argc, char *argv[])
     commands.start = QStringList{"true"};
     LiveView live(liveDir, commands, 200);
     ImageImport images;
+    AnimationImport animations;
     FakePicker picker;
     picker.path = photo;
+    picker.animationPath = scenario == "key-animation-video" ? animVideo
+                         : scenario == "key-animation-big" ? animHuge : animGif;
     wireBerth(live, deck, sets);
     Driver padDriver(program, setsRoot);
     PadSettings padSettings(&padDriver, setsRoot);
@@ -690,6 +727,7 @@ int main(int argc, char *argv[])
     context->setContextProperty("keyClipboard", &keyClipboard);
     context->setContextProperty("sets", &sets);
     context->setContextProperty("images", &images);
+    context->setContextProperty("animations", &animations);
     context->setContextProperty("picker", &picker);
     context->setContextProperty("padSettings", &padSettings);
     context->setContextProperty("appRules", &appRules);
@@ -1871,7 +1909,7 @@ int main(int argc, char *argv[])
                shown(empty) && texts && buttonText == (small ? "Neuer Satz" : "New set") && bad.isEmpty()
                        && deck.folder().isEmpty() ? "OK" : "FAILED");
         report("%s: version %s %s\n", qPrintable(scenario), BERTH_VERSION,
-               QString(BERTH_VERSION) == "0.7.0" ? "OK" : "FAILED");
+               QString(BERTH_VERSION) == "0.8.0" ? "OK" : "FAILED");
         grab(scenario + "-empty");
         if (button)
             clickItem(button);
@@ -3002,7 +3040,8 @@ int main(int argc, char *argv[])
         }
     } else if (scenario.startsWith("key-live") || scenario.startsWith("key-timer") || scenario == "key-agents"
                || scenario == "key-agent" || scenario == "key-agent-small" || scenario == "strip-agent" || scenario == "strip-agent-small"
-               || scenario == "key-agent-old-service" || scenario.contains("key-shows-warnings")) {
+               || scenario == "key-agent-old-service" || scenario.contains("key-shows-warnings")
+               || scenario.contains("key-animation")) {
         // Shows: a strip cell and a key become live screens, previewed with
         // the sample values and saved as `live`; back to their own picture.
         // Shown: drawn, under no fading editor (a waiting control is dimmed).
@@ -3643,6 +3682,163 @@ int main(int argc, char *argv[])
                    saved == QJsonObject{{"position", 7}, {"label", Names[7]}, {"icon", "dot"}, {"color", "muted"},
                                         {"live", "agent_warnings"}}
                        ? "OK" : "FAILED");
+        } else if (scenario == "key-animation" || scenario == "de-key-animation") {
+            // Key 4: the third face choice, Animation (German too, at the
+            // smallest window); Choose animation… copies the GIF into the
+            // set, the preview moves, and the save names it alone.
+            const bool de = scenario.startsWith("de");
+            if (de) {
+                window->resize(900, 640);
+                QTest::qWait(300);
+            }
+            deck.setSelected(3);
+            QTest::qWait(400);
+            QQuickItem *faceSwitch = keyEditor ? findItem(keyEditor, "faceSwitch") : nullptr;
+            const QStringList labels = faceSwitch ? faceSwitch->property("labels").toStringList() : QStringList();
+            // German at the smallest window: shorter words where the full
+            // ones do not fit beside Shows.
+            const QStringList want = de ? QStringList{"Symbol", "Bild", "Animation"}
+                                        : QStringList{"Icon & label", "Picture", "Animation"};
+            report("%s: choices=[%s] %s\n", qPrintable(scenario), qPrintable(labels.join(", ")),
+                   labels == want ? "OK" : "FAILED");
+            if (QQuickItem *tab = findText(keyEditor, "Animation"))
+                clickItem(tab);
+            QTest::qWait(400);
+            QQuickItem *zone = keyEditor ? findItem(keyEditor, "animationDropZone") : nullptr;
+            QQuickItem *choose = keyEditor ? findItem(keyEditor, "chooseAnimation") : nullptr;
+            const QString chooseText = choose ? choose->property("text").toString() : QString();
+            report("%s: zone shown=%d button='%s' %s\n", qPrintable(scenario), shown(zone), qPrintable(chooseText),
+                   shown(zone) && chooseText == (de ? "Animation wählen…" : "Choose animation…") ? "OK" : "FAILED");
+            grab(scenario + "-empty");
+            QByteArray original;
+            if (QFile f(animGif); f.open(QIODevice::ReadOnly))
+                original = f.readAll();
+            if (choose)
+                clickItem(choose);
+            QTest::qWait(1200);
+            const QVariantMap key4 = deck.item(3);
+            const QString animation = key4.value("animation").toString();
+            QFile copy(setsRoot + "/sets/daily/" + animation);
+            const bool copied = copy.open(QIODevice::ReadOnly) && copy.readAll() == original;
+            QFile again(animGif);
+            const bool untouched = again.open(QIODevice::ReadOnly) && again.readAll() == original && !original.isEmpty();
+            report("%s: kind=%s animation=%s copied=%d original untouched=%d label kept=%s %s\n", qPrintable(scenario),
+                   qPrintable(key4.value("kind").toString()), qPrintable(animation), int(copied), int(untouched),
+                   qPrintable(key4.value("label").toString()),
+                   key4.value("kind") == "animation" && animation.startsWith("animations/") && animation.endsWith(".gif")
+                           && copied && untouched && key4.value("label") == Names[3]
+                       ? "OK" : "FAILED");
+            // The preview moves: three frames, playing.
+            QQuickItem *moving = keyEditor ? findItem(keyEditor, "animationMoving") : nullptr;
+            const int frames = moving ? moving->property("frameCount").toInt() : -1;
+            const int first = moving ? moving->property("currentFrame").toInt() : -1;
+            QTest::qWait(250);
+            const int later = moving ? moving->property("currentFrame").toInt() : -1;
+            report("%s: preview shown=%d frames=%d playing=%d frame %d -> %d %s\n", qPrintable(scenario), shown(moving),
+                   frames, moving ? int(moving->property("playing").toBool()) : -1, first, later,
+                   shown(moving) && frames == 3 && moving->property("playing").toBool() && first != later ? "OK" : "FAILED");
+            const QString bad = problems(keyEditor, {"keyShows", "faceSwitch", "animationDropZone", "actionChip-3"})
+                              + problems(keyEditor, {"animationPreview", "chooseAnimation", "animationHint"});
+            report("%s: problems=[%s] %s\n", qPrintable(scenario), qPrintable(bad), bad.isEmpty() ? "OK" : "FAILED");
+            QTest::qWait(600);
+            grab(scenario);
+            // The pad canvas shows its first frame, as the service draws it.
+            const QImage preview(QUrl(deck.item(3).value("previewUrl").toString()).toLocalFile());
+            report("%s: canvas preview is the first frame=%d %s\n", qPrintable(scenario),
+                   int(!preview.isNull() && preview == QImage(animFrame)),
+                   !preview.isNull() && preview == QImage(animFrame) ? "OK" : "FAILED");
+            deck.save();
+            QTest::qWait(800);
+            const QJsonObject saved = savedEntry(3);
+            report("%s: saved 4=%s %s\n", qPrintable(scenario), QJsonDocument(saved).toJson(QJsonDocument::Compact).constData(),
+                   saved.value("animation") == animation && !saved.contains("image") && saved.value("label") == Names[3]
+                       ? "OK" : "FAILED");
+            if (!de) {
+                // Back to Icon & label: a colour makes it a face, and no
+                // animation is left behind.
+                if (QQuickItem *tab = findText(keyEditor, "Icon & label"))
+                    clickItem(tab);
+                QTest::qWait(300);
+                if (QQuickItem *swatch = findItem(keyEditor, "swatch-red"))
+                    clickItem(swatch);
+                QTest::qWait(400);
+                report("%s: face after animation kind=%s animation='%s' %s\n", qPrintable(scenario),
+                       qPrintable(deck.item(3).value("kind").toString()),
+                       qPrintable(deck.item(3).value("animation").toString()),
+                       deck.item(3).value("kind") == "face" && deck.item(3).value("animation").toString().isEmpty()
+                           ? "OK" : "FAILED");
+                deck.undo();
+                QTest::qWait(300);
+                // Clear key takes it off too.
+                if (QQuickItem *clear = findItem(keyEditor, "clearItem"))
+                    clickItem(clear);
+                QTest::qWait(400);
+                report("%s: cleared kind=%s animation='%s' %s\n", qPrintable(scenario),
+                       qPrintable(deck.item(3).value("kind").toString()),
+                       qPrintable(deck.item(3).value("animation").toString()),
+                       deck.item(3).value("kind") == "empty" && deck.item(3).value("animation").toString().isEmpty()
+                           ? "OK" : "FAILED");
+                deck.save();
+                QTest::qWait(800);
+                report("%s: saved after clear has animation=%d %s\n", qPrintable(scenario),
+                       int(savedEntry(3).contains("animation")), !savedEntry(3).contains("animation") ? "OK" : "FAILED");
+            }
+        } else if (scenario == "key-animation-video") {
+            // A "video" Qt cannot play: the preview shows the first frame
+            // the service draws instead.
+            deck.setSelected(3);
+            QTest::qWait(400);
+            if (QQuickItem *tab = findText(keyEditor, "Animation"))
+                clickItem(tab);
+            QTest::qWait(300);
+            if (QQuickItem *choose = findItem(keyEditor, "chooseAnimation"))
+                clickItem(choose);
+            QTest::qWait(2500);
+            const QString animation = deck.item(3).value("animation").toString();
+            QQuickItem *still = findItem(keyEditor, "animationStill");
+            const QImage shownStill(QUrl(still ? still->property("source").toUrl() : QUrl()).toLocalFile());
+            report("%s: animation=%s still shown=%d still is the first frame=%d %s\n", qPrintable(scenario),
+                   qPrintable(animation), shown(still), int(!shownStill.isNull() && shownStill == QImage(animFrame)),
+                   animation.startsWith("animations/") && animation.endsWith(".mp4") && shown(still)
+                           && !shownStill.isNull() && shownStill == QImage(animFrame)
+                       ? "OK" : "FAILED");
+            grab(scenario);
+        } else if (scenario == "key-animation-big") {
+            // Over 64 MiB: refused with a message the window shows; nothing
+            // is copied and the key stays as it was.
+            deck.setSelected(3);
+            QTest::qWait(400);
+            if (QQuickItem *tab = findText(keyEditor, "Animation"))
+                clickItem(tab);
+            QTest::qWait(300);
+            if (QQuickItem *choose = findItem(keyEditor, "chooseAnimation"))
+                clickItem(choose);
+            QTest::qWait(800);
+            const QString problem = window->property("problem").toString();
+            report("%s: problem='%s' animation='%s' copied=%d unsaved=%d %s\n", qPrintable(scenario), qPrintable(problem),
+                   qPrintable(deck.item(3).value("animation").toString()),
+                   int(QFileInfo::exists(setsRoot + "/sets/daily/animations")), deck.unsavedCount(),
+                   problem == "huge.mp4 is too big for a key: animations can be up to 64 MiB."
+                           && deck.item(3).value("animation").toString().isEmpty()
+                           && !QFileInfo::exists(setsRoot + "/sets/daily/animations") && deck.unsavedCount() == 0
+                       ? "OK" : "FAILED");
+            grab(scenario);
+        } else if (scenario == "key-animation-old-service") {
+            // A service that plays no animations: no Animation choice, and
+            // nothing can set one.
+            deck.setSelected(3);
+            QTest::qWait(400);
+            QQuickItem *faceSwitch = keyEditor ? findItem(keyEditor, "faceSwitch") : nullptr;
+            const QStringList labels = faceSwitch ? faceSwitch->property("labels").toStringList() : QStringList();
+            report("%s: choices=[%s] zone=%d %s\n", qPrintable(scenario), qPrintable(labels.join(", ")),
+                   int(shown(findItem(keyEditor, "animationDropZone"))),
+                   labels == QStringList{"Icon & label", "Picture"} && !shown(findItem(keyEditor, "animationDropZone"))
+                       ? "OK" : "FAILED");
+            grab(scenario);
+            deck.setAnimation(3, "animations/spin.gif");
+            report("%s: setAnimation animation='%s' unsaved=%d %s\n", qPrintable(scenario),
+                   qPrintable(deck.item(3).value("animation").toString()), deck.unsavedCount(),
+                   deck.item(3).value("animation").toString().isEmpty() && deck.unsavedCount() == 0 ? "OK" : "FAILED");
         } else if (scenario == "key-shows-warnings-old-service") {
             // A service without "agent-warnings": Shows offers no Warnings,
             // and nothing can set the warnings screen.
