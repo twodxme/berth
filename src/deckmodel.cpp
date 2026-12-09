@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -26,6 +27,9 @@ constexpr int ControlCount = sizeof(PadLayout::Controls) / sizeof(PadLayout::Con
 constexpr int PreviewDebounceMs = 250;
 constexpr int MaxRenders = 4;
 constexpr qint64 MaxKeptImageBytes = 4 * 1024 * 1024;
+// An animation's bytes are held up to this; a bigger one is copied again
+// from the file it was imported from (see m_animationSources).
+constexpr qint64 MaxKeptAnimationBytes = 16 * 1024 * 1024;
 const QString SetPrefix = QStringLiteral("set:");
 const QString FolderPrefix = QStringLiteral("folder:");
 // What a key shows, then everything it shows and does (emptied by a clear).
@@ -275,15 +279,17 @@ void put(QJsonObject &object, const QString &key, const QString &value)
         object.insert(key, value);
 }
 
-// Every set-relative picture path a set names, on any page or control: the
-// pictures ("images/<file>") and the app icons ("icons/<file>"). Only those
-// plain paths count: nothing else is ever written.
+// Every set-relative file path a set names, on any page or control: the
+// pictures ("images/<file>"), the app icons ("icons/<file>") and the
+// animations ("animations/<file>"). Only those plain paths count: nothing
+// else is ever written.
 QStringList imagePaths(const QJsonObject &set)
 {
     QStringList paths;
     auto take = [&paths](const QJsonArray &items) {
         for (const QJsonValue &value : items) {
-            for (const auto &[field, folder] : {std::pair{"image", "images"}, std::pair{"icon_image", "icons"}}) {
+            for (const auto &[field, folder] : {std::pair{"image", "images"}, std::pair{"icon_image", "icons"},
+                                                std::pair{"animation", "animations"}}) {
                 const QString image = value.toObject().value(QLatin1String(field)).toString();
                 const QStringList parts = image.split('/');
                 if (parts.size() == 2 && parts[0] == QLatin1String(folder) && !parts[1].isEmpty() && parts[1] != "."
@@ -953,6 +959,9 @@ void DeckModel::setAnimation(int index, const QString &relativePath)
         json.remove("timer_seconds");
         json.remove("agent_slot");
     });
+    // A save puts it back if the service prunes it (an undo past that save).
+    if (!relativePath.isEmpty())
+        keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"animation", relativePath}}}}}, setPath());
 }
 
 QString DeckModel::editPlace() const
@@ -962,12 +971,17 @@ QString DeckModel::editPlace() const
     return QStringList(QStringList{m_folder} + m_path).join(QLatin1Char('\n'));
 }
 
-bool DeckModel::setAnimationAt(const QString &place, int index, const QString &relativePath)
+bool DeckModel::setAnimationAt(const QString &place, int index, const QString &relativePath,
+                               const QString &sourcePath)
 {
     if (place.isEmpty() || place != editPlace())
         return false;
     setAnimation(index, relativePath);
-    return item(index).value("animation").toString() == relativePath;
+    if (item(index).value("animation").toString() != relativePath)
+        return false;
+    if (!sourcePath.isEmpty() && plainAnimation(relativePath))
+        m_animationSources.insert(relativePath, sourcePath);
+    return true;
 }
 
 bool DeckModel::drawsLive(int index, const QString &kind) const
@@ -1217,7 +1231,8 @@ void DeckModel::keepImages(const QJsonObject &set, const QString &dir)
         if (m_images.contains(path))
             continue;
         QFile file(QDir(dir).filePath(path));
-        if (file.size() > MaxKeptImageBytes || !file.open(QIODevice::ReadOnly))
+        const qint64 most = plainAnimation(path) ? MaxKeptAnimationBytes : MaxKeptImageBytes;
+        if (file.size() > most || !file.open(QIODevice::ReadOnly))
             continue;
         m_images.insert(path, file.readAll());
     }
@@ -1229,14 +1244,52 @@ void DeckModel::restoreImages(const QJsonObject &set, const QString &dir)
         return;
     for (const QString &path : imagePaths(set)) {
         const QString target = QDir(dir).filePath(path);
-        const auto bytes = m_images.constFind(path);
-        if (QFileInfo::exists(target) || bytes == m_images.constEnd())
+        if (QFileInfo::exists(target))
             continue;
+        const auto bytes = m_images.constFind(path);
+        if (bytes == m_images.constEnd()) {
+            copyAnimationSource(path, dir);
+            continue;
+        }
         QDir(dir).mkpath(path.section('/', 0, 0));
         QSaveFile file(target);
         if (file.open(QIODevice::WriteOnly) && file.write(*bytes) == bytes->size())
             file.commit();
     }
+}
+
+bool DeckModel::copyAnimationSource(const QString &path, const QString &dir)
+{
+    const QString source = m_animationSources.value(path);
+    if (source.isEmpty() || !plainAnimation(path))
+        return false;
+    // A regular file only, as at import: never a pipe or a device.
+    if (!QFileInfo(source).isFile())
+        return false;
+    QFile in(source);
+    if (in.size() > AnimationImport::MaxBytes || !in.open(QIODevice::ReadOnly))
+        return false;
+    if (!QDir(dir).mkpath(QStringLiteral("animations")))
+        return false;
+    // Named by its bytes ("<16 hex of sha256>.<suffix>"): only the same
+    // bytes may land under that name. Atomic: all or nothing.
+    QSaveFile out(QDir(dir).filePath(path));
+    if (!out.open(QIODevice::WriteOnly))
+        return false;
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    while (!in.atEnd()) {
+        const QByteArray chunk = in.read(1024 * 1024);
+        if (chunk.isEmpty() || out.write(chunk) != chunk.size()) {
+            out.cancelWriting();
+            return false;
+        }
+        hash.addData(chunk);
+    }
+    if (QString::fromLatin1(hash.result().toHex().left(16)) != QFileInfo(path).completeBaseName()) {
+        out.cancelWriting();
+        return false;
+    }
+    return out.commit();
 }
 
 bool DeckModel::saveTo(const QString &folder, const QString &name)
@@ -1589,9 +1642,9 @@ QString DeckModel::placePicture(const QString &path, const QByteArray &bytes)
         QSaveFile file(target);
         if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
             return path;
-        // A save puts this back if the service prunes it (it keeps
-        // animations: they are not held).
-        if (!plainAnimation(candidate))
+        // A save puts this back if the service prunes it: an animation
+        // only up to MaxKeptAnimationBytes (a bigger one is not held).
+        if (bytes.size() <= (plainAnimation(candidate) ? MaxKeptAnimationBytes : MaxKeptImageBytes))
             m_images.insert(candidate, bytes);
         return candidate;
     }

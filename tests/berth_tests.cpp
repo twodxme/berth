@@ -5453,6 +5453,138 @@ private slots:
         QCOMPARE(readAll(dir.filePath("root/sets/fresh/animations/spin.gif")), QByteArray("GIF89a spin"));
     }
 
+    // An animation chosen through the importer, from `source`, onto key 2,
+    // in the anim set with FAKE_PRUNE on; its set-relative path.
+    static QString chooseAnimation(QTemporaryDir &dir, DeckModel &model, const QString &source)
+    {
+        AnimationImport imp;
+        const QString rel = imp.import(source, dir.filePath("root/sets/anim"));
+        if (rel.isEmpty() || !model.setAnimationAt(model.editPlace(), 2, rel, source))
+            return {};
+        return rel;
+    }
+    static bool saveNow(DeckModel &model)
+    {
+        QSignalSpy saved(&model, &DeckModel::saved);
+        model.save();
+        return saved.wait(5000);
+    }
+
+    void deckUndoPastSaveBringsTheAnimationBack()
+    {
+        // The service prunes an animation no key names: an undo past that
+        // save puts the file back on the next save.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PRUNE", "1");
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        write(dir.filePath("Made Up.gif"), "GIF89a made-up wave");
+        const QString rel = chooseAnimation(dir, *model, dir.filePath("Made Up.gif"));
+        QVERIFY(!rel.isEmpty());
+        const QString file = dir.filePath("root/sets/anim/" + rel);
+        QVERIFY(saveNow(*model));
+        QVERIFY(QFile::exists(file));
+        model->clearItem(2);
+        QVERIFY(saveNow(*model));
+        QVERIFY(!QFile::exists(file));
+        model->undo();
+        QCOMPARE(model->item(2).value("animation").toString(), rel);
+        QVERIFY(saveNow(*model));
+        QCOMPARE(readAll(file), QByteArray("GIF89a made-up wave"));
+    }
+
+    void deckRedoPastSaveBringsTheAnimationBack()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PRUNE", "1");
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        write(dir.filePath("Made Up.gif"), "GIF89a made-up wave");
+        const QString rel = chooseAnimation(dir, *model, dir.filePath("Made Up.gif"));
+        QVERIFY(!rel.isEmpty());
+        const QString file = dir.filePath("root/sets/anim/" + rel);
+        QVERIFY(saveNow(*model));
+        model->undo();
+        QVERIFY(saveNow(*model));
+        QVERIFY(!QFile::exists(file));
+        model->redo();
+        QCOMPARE(model->item(2).value("animation").toString(), rel);
+        QVERIFY(saveNow(*model));
+        QCOMPARE(readAll(file), QByteArray("GIF89a made-up wave"));
+    }
+
+    void deckPasteAfterSaveStillCarriesTheAnimation()
+    {
+        // Pruned by a save, brought back by an undo: a copy then still
+        // carries the file into another set.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PRUNE", "1");
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        write(dir.filePath("Made Up.gif"), "GIF89a made-up wave");
+        const QString rel = chooseAnimation(dir, *model, dir.filePath("Made Up.gif"));
+        QVERIFY(!rel.isEmpty());
+        QVERIFY(saveNow(*model));
+        model->clearItem(2);
+        QVERIFY(saveNow(*model));
+        QVERIFY(!QFile::exists(dir.filePath("root/sets/anim/" + rel)));
+        model->undo();
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QVERIFY(model->copyItem(2));
+        showSet(dir, "fresh", QJsonObject{{"settings", QJsonObject{{"name", "Fresh"}}}, {"pages", QJsonArray()}});
+        QVERIFY(loadInto(*model, "fresh"));
+        QCOMPARE(model->pasteItem(4), QString());
+        QCOMPARE(model->item(4).value("animation").toString(), rel);
+        QCOMPARE(readAll(dir.filePath("root/sets/fresh/" + rel)), QByteArray("GIF89a made-up wave"));
+    }
+
+    void deckBigAnimationComesBackFromItsSource()
+    {
+        // Over 16 MiB the bytes are not held: the file the user chose is
+        // copied again, while it is still there and still the same.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PRUNE", "1");
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        const QString source = dir.filePath("long.webm");
+        write(source, QByteArray(16 * 1024 * 1024 + 5, 'w'));
+        const QString rel = chooseAnimation(dir, *model, source);
+        QVERIFY(!rel.isEmpty());
+        const QString file = dir.filePath("root/sets/anim/" + rel);
+        QVERIFY(saveNow(*model));
+        model->clearItem(2);
+        QVERIFY(saveNow(*model));
+        QVERIFY(!QFile::exists(file));
+        model->undo();
+        QVERIFY(saveNow(*model));
+        QCOMPARE(readAll(file), readAll(source));
+        // No temp file is left beside it.
+        QCOMPARE(QDir(dir.filePath("root/sets/anim/animations")).entryList(QDir::Files | QDir::Hidden),
+                 QStringList{rel.mid(11)});
+        // The source changed: it is not those bytes any more, so nothing
+        // is put back (rather than the wrong animation).
+        model->clearItem(2);
+        QVERIFY(saveNow(*model));
+        QVERIFY(!QFile::exists(file));
+        write(source, QByteArray(16 * 1024 * 1024 + 5, 'x'));
+        model->undo();
+        QVERIFY(saveNow(*model));
+        QVERIFY(!QFile::exists(file));
+    }
+
     // --- AnimationImport ---
 
     void animationImportCopiesIntoTheSet()
@@ -5545,6 +5677,7 @@ private slots:
         const QString rel = imported.at(0).at(1).toString();
         QVERIFY(rel.startsWith("animations/") && rel.endsWith(".webm"));
         QCOMPARE(imported.at(0).at(2).toString(), QString("set\nTools"));
+        QCOMPARE(imported.at(0).at(3).toString(), src);
         QCOMPARE(readAll(dir.filePath("set/" + rel)), readAll(src));
         // The sync path names it the same; no temp file is left behind.
         QCOMPARE(imp.import(src, dir.filePath("set")), rel);

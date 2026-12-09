@@ -142,8 +142,11 @@ public:
     // number means another key once either changes.
     Q_INVOKABLE QString editPlace() const;
     // setAnimation, but only while `place` (editPlace when it was chosen)
-    // is still open; true when the key plays it then.
-    Q_INVOKABLE bool setAnimationAt(const QString &place, int index, const QString &relativePath);
+    // is still open; true when the key plays it then. `sourcePath`, the file
+    // it was imported from, is remembered: a save can copy it again if the
+    // service pruned it and it is too big to hold.
+    Q_INVOKABLE bool setAnimationAt(const QString &place, int index, const QString &relativePath,
+                                    const QString &sourcePath = {});
     // What a screen shows: `kind` is a live screen ("volume", "media",
     // "clock" or "system"; "timer" on a key, "agent", "agents" and
     // "agent_warnings" where the service lists them) drawn by the service
@@ -292,14 +295,20 @@ private:
     void renderPreview(int index);
     void startRenders();
     void startSave();
-    // Remember the bytes of every picture `set` names that exists in `dir`.
     // The entry plays an animation (it names one, and the service plays them).
     bool plays(const QJsonObject &json) const;
     // A picture or a played animation hides the face and any live screen.
     bool covered(const QJsonObject &json) const;
+    // Remember the bytes of every picture, app icon and animation `set`
+    // names that exists in `dir` (an animation up to 16 MiB).
     void keepImages(const QJsonObject &set, const QString &dir);
-    // Put back, into `dir`/images, any picture `set` names that is missing there.
+    // Put back, into `dir`, any picture, app icon or animation `set` names
+    // that is missing there: from the bytes kept, else (a big animation)
+    // copied again from the file it was imported from.
     void restoreImages(const QJsonObject &set, const QString &dir);
+    // Copy `path`'s remembered import source into `dir`/`path`, atomically
+    // and only when its bytes still hash to that name; true when it did.
+    bool copyAnimationSource(const QString &path, const QString &dir);
     // Write `bytes` into the open set's folder at `path`, or the first
     // "name-N.ext" beside it that is free or already holds them; the path used.
     QString placePicture(const QString &path, const QByteArray &bytes);
@@ -329,6 +338,10 @@ private:
     // Key pictures seen in any set folder (128 px PNGs, small), by their
     // set-relative path, so a save can put back what the service pruned.
     QHash<QString, QByteArray> m_images;
+    // The file each animation ("animations/<hash>.<suffix>") was imported
+    // from this session. Named by its bytes, so it holds in any set; kept
+    // across set loads.
+    QHash<QString, QString> m_animationSources;
 
     QTemporaryDir m_tmp;
     int m_renderCounter = 0;

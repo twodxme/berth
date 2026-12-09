@@ -263,8 +263,11 @@ ApplicationWindow {
         target: animations
         // Only onto the page of the set it was chosen on: once another page
         // or set is open the key number means another key, so it is
-        // dropped (the pad program prunes the unused file).
-        function onImported(index, relative, place) { deck.setAnimationAt(place, index, relative) }
+        // dropped (the pad program prunes the unused file). The source is
+        // remembered, so a save can copy a big one again if it was pruned.
+        function onImported(index, relative, place, sourcePath) {
+            deck.setAnimationAt(place, index, relative, sourcePath)
+        }
         function onImportFailed(message) { win.problem = message || qsTr("Cannot use that file as an animation.") }
     }
 

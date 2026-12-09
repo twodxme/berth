@@ -134,13 +134,13 @@ void AnimationImport::start(const QString &sourcePath, const QString &setFolderP
     if (m_running++ == 0)
         emit busyChanged();
     auto *watcher = new QFutureWatcher<Outcome>(this);
-    connect(watcher, &QFutureWatcher<Outcome>::finished, this, [this, watcher, index, place] {
+    connect(watcher, &QFutureWatcher<Outcome>::finished, this, [this, watcher, index, place, sourcePath] {
         const Outcome outcome = watcher->result();
         watcher->deleteLater();
         if (--m_running == 0)
             emit busyChanged();
         if (outcome.error.isEmpty()) {
-            emit imported(index, outcome.relative, place);
+            emit imported(index, outcome.relative, place, sourcePath);
         } else {
             fail(outcome.error);
             emit importFailed(outcome.error);

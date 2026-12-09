@@ -32,8 +32,9 @@ if [ -n "${FAKE_SLEEP:-}" ]; then
     sleep "$FAKE_SLEEP"
 fi
 
-# FAKE_PRUNE=1 makes write and create --from drop images the written set does
-# not name, as the real service does. It needs --root.
+# FAKE_PRUNE=1 makes write and create --from drop images and animations the
+# written set does not name, as the real service does, leaving a hidden file
+# younger than an hour (an import in flight) alone. It needs --root.
 root=
 prev=
 for arg in "$@"; do
@@ -41,9 +42,15 @@ for arg in "$@"; do
     prev=$arg
 done
 prune() {  # prune <set dir> <json file>
-    for f in "$1"/images/*; do
-        [ -f "$f" ] || continue
-        grep -q "images/$(basename "$f")" "$2" 2>/dev/null || rm -f "$f"
+    for folder in images animations; do
+        for f in "$1/$folder"/* "$1/$folder"/.[!.]*; do
+            [ -f "$f" ] || continue
+            name=$(basename "$f")
+            case $name in
+            .*) [ -n "$(find "$f" -mmin -60)" ] && continue ;;
+            esac
+            grep -qF "$folder/$name" "$2" 2>/dev/null || rm -f "$f"
+        done
     done
 }
 

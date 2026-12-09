@@ -25,8 +25,9 @@ public:
     // twice: the same path), or "" with lastError set. The copy is atomic.
     Q_INVOKABLE QString import(QString sourcePath, QString setFolderPath);
     // The same copy off the window's thread: imported(index, relative,
-    // place) or importFailed(message) when done. `index` and `place` (the
-    // screen and the page it is for) are passed back as they are.
+    // place, sourcePath) or importFailed(message) when done. `index` and
+    // `place` (the screen and the page it is for) and `sourcePath` are
+    // passed back as they are.
     Q_INVOKABLE void start(const QString &sourcePath, const QString &setFolderPath, int index,
                            const QString &place);
     bool busy() const { return m_running > 0; }
@@ -42,7 +43,7 @@ public:
 signals:
     void lastErrorChanged();
     void busyChanged();
-    void imported(int index, const QString &relative, const QString &place);
+    void imported(int index, const QString &relative, const QString &place, const QString &sourcePath);
     void importFailed(const QString &message);
 
 private:
