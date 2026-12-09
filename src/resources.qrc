@@ -9,6 +9,9 @@
         <file alias="DialogCard.qml">DialogCard.qml</file>
         <file alias="DeckToolbar.qml">DeckToolbar.qml</file>
         <file alias="ErrorBanner.qml">ErrorBanner.qml</file>
+        <file alias="BannerStack.qml">BannerStack.qml</file>
+        <file alias="ServiceMissingState.qml">ServiceMissingState.qml</file>
+        <file alias="AgentJumpFields.qml">AgentJumpFields.qml</file>
         <file alias="Inspector.qml">Inspector.qml</file>
         <file alias="PadBody.qml">PadBody.qml</file>
         <file alias="PadInspector.qml">PadInspector.qml</file>
@@ -35,5 +38,6 @@
         <file alias="AboutPadDialog.qml">AboutPadDialog.qml</file>
         <file alias="actions.json">actions.json</file>
         <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/de.json">i18n/de.json</file>
     </qresource>
 </RCC>

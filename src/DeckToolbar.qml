@@ -18,8 +18,10 @@ Item {
 
     readonly property alias setMenu: setMenu
     readonly property bool openIsLive: deck.folder !== "" && deck.folder === liveFolder
-    readonly property string status: statusHelper.stateFor(sets.serviceTooOld, live.serviceRunning, live.connected,
-                                                            live.asleep, openIsLive)
+    readonly property string status: statusHelper.stateFor(sets.serviceMissing, sets.serviceTooOld, live.serviceRunning,
+                                                            live.connected, live.asleep, openIsLive)
+    // No pad program, or one too old: said at once, whatever else is known.
+    readonly property bool serviceBlocked: status === "missing" || status === "tooOld"
 
     signal saveRequested()
     signal revertRequested()
@@ -81,10 +83,12 @@ Item {
         // Nothing is said about the pad until the first service check has
         // answered, so a running service never flashes "stopped" at start.
         // With no set open (not arrived yet, or none at all) "not live" has
-        // nothing to be about: the pill stays hidden, keeping its room.
+        // nothing to be about: the pill stays hidden, keeping its room. No
+        // pad program, or one too old, shows at once.
         StatusPill {
             id: pill
-            readonly property bool shown: live.checked && (deck.folder !== "" || toolbar.status !== "notLive")
+            readonly property bool shown: toolbar.serviceBlocked
+                                          || live.checked && (deck.folder !== "" || toolbar.status !== "notLive")
             unit: toolbar.unit
             status: toolbar.status
             byApp: live.byApp

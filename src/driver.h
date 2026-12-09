@@ -45,6 +45,14 @@ public:
     static bool isTooOld(const QString &message);
     // What any call says when the streamdock predates the commands Berth uses.
     static QString tooOldMessage();
+    // What any call says when the streamdock program cannot be started.
+    static QString notInstalledMessage();
+    static bool isNotInstalled(const QString &message);
+    // Too old or not installed: about the pad program as a whole, which the
+    // window shows as its own state rather than as one call's failure.
+    static bool isServiceProblem(const QString &message);
+    // The oldest pad program Berth works with: the first with `sets`.
+    static QString minimumServiceVersion();
     // A call that has not answered after this long is killed and fails.
     void setTimeout(int ms) { m_timeoutMs = ms; }
 
@@ -58,8 +66,8 @@ public:
     void remove(const QString &folder);
     // Reads the pad's own settings; `changes` (keys brightness: int,
     // style: string, clearOnExit: bool, awayOff: bool, nightDim: bool,
-    // nightBrightness: int) are applied first. Either way the result is the
-    // settings after the call.
+    // nightBrightness: int, knobReverse: bool) are applied first. Either
+    // way the result is the settings after the call.
     void pad(const QJsonObject &changes = {});
     // Reads the app rules ([{"app","set"}]); `change` (keys add + to: the
     // app and the set folder it switches to, or remove: an app) is applied
@@ -90,7 +98,13 @@ public:
     // Not an op either: no finished, failed or lastError.
     void probeFeatures();
 
+    // Asks `streamdock --version` for the program's version ("0.6.0"); the
+    // answer comes as versionProbed, empty when it cannot say. Quiet, like
+    // the other probes.
+    void probeVersion();
+
 signals:
+    void versionProbed(const QString &version);
     void finished(const QString &op, const QJsonValue &result);
     void liveScreensProbed(bool supported);
     void featuresChanged();

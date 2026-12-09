@@ -17,7 +17,8 @@ FocusScope {
     // last used). The list leaves out "Open folder" meanwhile.
     property bool holdMode: false
 
-    // A "Run a command" entry was applied: its command is still to be typed.
+    // A "Run a command" entry was applied: its command is still to be typed
+    // (or a jump to an agent: its machine and title).
     signal commandRequested()
     // Something the user should hear about, for the window's error banner.
     signal failed(string message)
@@ -46,7 +47,7 @@ FocusScope {
     }
 
     function afterApply(entry) {
-        if (entry.kind === "command" && entry.value === "")
+        if (entry.kind === "command" && entry.value === "" || entry.kind === "agent")
             commandRequested()
     }
 

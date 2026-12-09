@@ -71,6 +71,15 @@ void PadSettings::setNightBrightness(int value)
     change("nightBrightness", value);
 }
 
+void PadSettings::setKnobReverse(bool reverse)
+{
+    if (reverse == m_knobReverse)
+        return;
+    m_knobReverse = reverse;
+    emit knobReverseChanged();
+    change("knobReverse", reverse);
+}
+
 void PadSettings::refresh()
 {
     m_errorFromChange = false;
@@ -146,6 +155,11 @@ void PadSettings::apply(const QJsonObject &settings, bool fromChange)
         if (nightBrightness != m_nightBrightness) {
             m_nightBrightness = nightBrightness;
             emit nightBrightnessChanged();
+        }
+        const bool knobReverse = settings.value("knob_reverse").toBool(false);
+        if (knobReverse != m_knobReverse) {
+            m_knobReverse = knobReverse;
+            emit knobReverseChanged();
         }
     }
     if (!m_loaded) {

@@ -53,7 +53,8 @@ public:
 
     Q_INVOKABLE QVariantMap entry(int row) const;
     // The entry, shown or not, whose action is `kind` + `value`, or an empty
-    // map. An empty value matches nothing.
+    // map. An empty value matches nothing; any value of kind "agent" (a jump
+    // to an agent by title) matches that entry.
     Q_INVOKABLE QVariantMap entryFor(const QString &kind, const QString &value) const;
 
 public slots:

@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include "berth_version.h"
 #include "driver.h"
 
 namespace {
@@ -13,7 +14,8 @@ const char *usage =
     "  berth [open]                  open the window\n"
     "  berth set list [--json]       list the sets; * marks the live one\n"
     "  berth set activate <folder>   make a set live on the pad\n"
-    "  berth help                    show this text\n";
+    "  berth help                    show this text\n"
+    "  berth --version               print Berth's version\n";
 
 // Runs one Driver call to its end. The Driver stays asynchronous; the CLI just
 // waits in a local event loop for the one finished/failed that call produces.
@@ -46,7 +48,7 @@ int mistake(QTextStream &err, const QString &message)
 
 bool isCliCommand(const QString &arg)
 {
-    return arg == "set" || arg == "help" || arg == "--help" || arg == "-h";
+    return arg == "set" || arg == "help" || arg == "--help" || arg == "-h" || arg == "--version";
 }
 
 int runCli(const QStringList &args, QTextStream &out, QTextStream &err)
@@ -55,6 +57,10 @@ int runCli(const QStringList &args, QTextStream &out, QTextStream &err)
         return mistake(err, {});
     if (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
         out << usage;
+        return 0;
+    }
+    if (args[0] == "--version" && args.size() == 1) {
+        out << "berth " << BERTH_VERSION << "\n";
         return 0;
     }
     if (args[0] != "set" || args.size() < 2)

@@ -155,6 +155,22 @@
         "kind": "action",
         "value": "agents:next",
         "feature": "agents"
+      },
+      {
+        "title": "Peek at agent",
+        "icon": "monitor",
+        "color": "magenta",
+        "kind": "action",
+        "value": "agents:peek",
+        "feature": "agents_peek"
+      },
+      {
+        "title": "Jump to agent by title",
+        "icon": "terminal",
+        "color": "magenta",
+        "kind": "agent",
+        "value": "",
+        "feature": "agent_jump_by_title"
       }
     ]
   },

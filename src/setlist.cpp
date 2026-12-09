@@ -8,7 +8,15 @@ SetList::SetList(Driver *driver, QObject *parent) : QAbstractListModel(parent), 
 {
     connect(driver, &Driver::finished, this, &SetList::onFinished);
     connect(driver, &Driver::failed, this, &SetList::onFailed);
+    connect(driver, &Driver::versionProbed, this, [this](const QString &version) {
+        if (version == m_serviceVersion)
+            return;
+        m_serviceVersion = version;
+        emit serviceVersionChanged();
+    });
 }
+
+QString SetList::minimumServiceVersion() const { return Driver::minimumServiceVersion(); }
 
 int SetList::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : m_sets.size(); }
 
@@ -111,6 +119,10 @@ void SetList::onFinished(const QString &op, const QJsonValue &result)
             m_sets.append({o.value("folder").toString(), o.value("name").toString(), o.value("live").toBool()});
         }
         endResetModel();
+        if (m_missing) {
+            m_missing = false;
+            emit lastErrorChanged();
+        }
         if (before != m_sets.size())
             emit countChanged();
         if (!m_loaded) {
@@ -140,6 +152,13 @@ void SetList::onFailed(const QString &op, const QString &message)
     m_lastError = message;
     if (Driver::isTooOld(message))
         m_tooOld = true;
+    if (Driver::isNotInstalled(message))
+        m_missing = true;
+    // Too old: the message says which version this is, asked once.
+    if (m_tooOld && !m_versionAsked) {
+        m_versionAsked = true;
+        m_driver->probeVersion();
+    }
     emit lastErrorChanged();
     emit error(message);
 }

@@ -5,9 +5,10 @@ import QtQuick.Shapes
 import QtQuick.Templates as T
 
 // The pad's own settings: brightness, how dim at night, key style, off while
-// away, blank when the pad program stops, and the app rules (edited in a
-// dialog). They belong to the pad, not to the set, so every change goes out
-// at once (padSettings, appRules) and never waits for Save.
+// away, blank when the pad program stops, the knob's direction, and the app
+// rules (edited in a dialog). They belong to the pad, not to the set, so
+// every change goes out at once (padSettings, appRules) and never waits for
+// Save.
 Item {
     id: inspector
 
@@ -467,6 +468,16 @@ Item {
                         text: qsTr("Blank the pad when the pad program stops")
                         checked: padSettings.clearOnExit
                         onToggled: padSettings.setClearOnExit(checked)
+                    }
+                    // Which way the knob turns, on a service that can swap it.
+                    PadCheck {
+                        objectName: "padKnobReverse"
+                        Layout.fillWidth: true
+                        labelName: "padKnobReverseText"
+                        visible: deck.features.indexOf("knob_reverse") >= 0
+                        text: qsTr("Reverse knob turn")
+                        checked: padSettings.knobReverse
+                        onToggled: padSettings.setKnobReverse(checked)
                     }
                 }
 

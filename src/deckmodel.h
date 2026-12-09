@@ -166,9 +166,14 @@ public:
     // 15. Choosing "agent" (see setLive) picks the lowest slot no other agent
     // screen in the set uses. Anything but an agent screen changes nothing.
     Q_INVOKABLE void setAgentSlot(int index, int slot);
+    // One undo step: what `index` does when pressed. `kind` is "command"
+    // (value: the command), "set" (a set folder), "action" (a built-in
+    // service action), "agent" (value "<machine>:<title glob>", on a service
+    // that lists "agent_jump_by_title") or "none". item() describes it back.
     Q_INVOKABLE void setAction(int index, const QString &kind, const QString &value);
     // What an item does when held, in the shape of item()'s action fields:
-    // {action, command, target, other}. The same forms as a press.
+    // {action, command, target, other, machine, title}. The same forms as a
+    // press.
     Q_INVOKABLE QVariantMap holdItem(int index) const;
     // A key (not a timer key or a folder's back key), a round button or the
     // knob press takes a hold, on a service that lists "hold".

@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QTimer>
 #include <memory>
 
@@ -50,6 +51,8 @@ void Driver::pad(const QJsonObject &changes)
         flags << (changes.value("nightDim").toBool() ? "--night-dim" : "--no-night-dim");
     if (changes.contains("nightBrightness"))
         flags << "--night-brightness" << QString::number(changes.value("nightBrightness").toInt());
+    if (changes.contains("knobReverse"))
+        flags << (changes.value("knobReverse").toBool() ? "--knob-reverse" : "--no-knob-reverse");
     setsCall("pad", "pad", flags);
 }
 
@@ -139,6 +142,17 @@ void Driver::probeFeatures()
     }, fallBack);
 }
 
+void Driver::probeVersion()
+{
+    // "0.6.0", or a name before it: the last word that looks like a version.
+    auto answer = [this](const QString &text) { emit versionProbed(text); };
+    ask({"--version"}, [answer](const QByteArray &out) {
+        static const QRegularExpression version(QStringLiteral("(\\d+(?:\\.\\d+)+)\\s*$"));
+        const QString line = QString::fromUtf8(out).section('\n', 0, 0).trimmed();
+        answer(version.match(line).captured(1));
+    }, [answer] { answer({}); });
+}
+
 void Driver::ask(const QStringList &cliArgs, const std::function<void(const QByteArray &)> &done,
                  const std::function<void()> &failed)
 {
@@ -202,6 +216,16 @@ QString Driver::tooOldMessage() { return tr("This streamdock is too old for Bert
 
 bool Driver::isTooOld(const QString &message) { return message == tooOldMessage(); }
 
+QString Driver::notInstalledMessage() { return tr("streamdock is not installed or not runnable"); }
+
+bool Driver::isNotInstalled(const QString &message) { return message == notInstalledMessage(); }
+
+bool Driver::isServiceProblem(const QString &message) { return isTooOld(message) || isNotInstalled(message); }
+
+// The first pad program release with `sets`, which is what isTooOld()
+// detects missing: every older one fails Berth's first call.
+QString Driver::minimumServiceVersion() { return QStringLiteral("0.2.0"); }
+
 void Driver::fail(const QString &op, const QString &message)
 {
     if (message != m_lastError) {
@@ -213,7 +237,7 @@ void Driver::fail(const QString &op, const QString &message)
 
 void Driver::run(const QString &op, QStringList cliArgs, const QByteArray &input)
 {
-    const QString notInstalled = tr("streamdock is not installed or not runnable");
+    const QString notInstalled = notInstalledMessage();
     const QString tooOld = tooOldMessage();
     const QString noAnswer = tr("streamdock did not answer");
     auto *process = new QProcess(this);

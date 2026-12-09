@@ -1,7 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Berth
+Name[de]=Berth
 Comment=Edit what your Stream Dock shows
+Comment[de]=Bearbeite, was dein Stream Dock zeigt
 Exec=berth open
 Icon=berth
 Terminal=false

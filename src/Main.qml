@@ -27,6 +27,14 @@ ApplicationWindow {
     // The newest thing that went wrong in the window's own work (saving,
     // sets, pictures). It stays until dismissed or replaced.
     property string problem: ""
+    // Say what went wrong, unless it is about the pad program as a whole
+    // (not installed, too old): the canvas says that instead.
+    function report(message) {
+        if (!statusHelper.isServiceProblem(message))
+            problem = message
+    }
+    // No pad program, or one too old: nothing can be edited.
+    readonly property bool serviceBlocked: sets.serviceMissing || sets.serviceTooOld
 
     // Bumped whenever the set list arrives, so bindings that ask the list
     // through a method re-read it.
@@ -207,6 +215,8 @@ ApplicationWindow {
                 win.pendingAction = null
                 win.continueAfterSave = false
             }
+            if (statusHelper.isServiceProblem(message))
+                return
             win.problem = op === "write" ? qsTr("Could not save: %1").arg(message)
                         : op === "show" ? qsTr("Could not open the set: %1").arg(message)
                         : op === "renderKey" ? qsTr("Could not draw the preview: %1").arg(message)
@@ -219,7 +229,10 @@ ApplicationWindow {
 
     Connections {
         target: icons
-        function onFailed(message) { win.problem = qsTr("Could not list the icons: %1").arg(message) }
+        function onFailed(message) {
+            if (!statusHelper.isServiceProblem(message))
+                win.problem = qsTr("Could not list the icons: %1").arg(message)
+        }
     }
 
     Connections {
@@ -229,7 +242,7 @@ ApplicationWindow {
             // A failed create ends a pending Save as or New set.
             setMenu.saveAsName = ""
             setMenu.newSetName = ""
-            win.problem = message
+            win.report(message)
         }
         function onCreated(folder) {
             if (setMenu.newSetName) {
@@ -256,7 +269,7 @@ ApplicationWindow {
         target: picker
         function onPicked(path) { win.cropPicture(win.pickTarget, path) }
         function onAnimationPicked(path) { win.takeAnimation(win.pickTarget, path) }
-        function onFailed(message) { win.problem = message }
+        function onFailed(message) { win.report(message) }
     }
 
     Connections {
@@ -449,6 +462,9 @@ ApplicationWindow {
         LayoutMirroring.childrenInherit: true
 
         readonly property int libraryWidth: 240
+        // Where the canvas's content starts: under the toolbar and under the
+        // banners, which take room of their own rather than cover the pad.
+        readonly property real contentTop: toolbar.height + (banners.height > 0 ? banners.height + win.unit : 0)
         // Taller while the pad's settings show; the pad drawing makes room.
         property int inspectorHeight: inspector.wantedHeight
         Behavior on inspectorHeight { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
@@ -495,9 +511,10 @@ ApplicationWindow {
                     id: emptyState
                     objectName: "emptyState"
                     readonly property bool wanted: sets.loaded && sets.count === 0 && deck.folder === ""
+                                                   && !win.serviceBlocked
                     visible: wanted
                     anchors.fill: parent
-                    anchors.topMargin: toolbar.height
+                    anchors.topMargin: frame.contentTop
                     anchors.bottomMargin: frame.inspectorHeight
 
                     Column {
@@ -521,20 +538,31 @@ ApplicationWindow {
                     }
                 }
 
+                // No pad program, or one too old: what is missing and where
+                // to get it, in place of the pad.
+                ServiceMissingState {
+                    anchors.fill: parent
+                    anchors.topMargin: frame.contentTop
+                    anchors.bottomMargin: frame.inspectorHeight
+                    visible: win.serviceBlocked
+                    unit: win.unit
+                    kind: sets.serviceMissing ? "missing" : "tooOld"
+                }
+
                 PadView {
                     id: padView
                     objectName: "padView"
                     anchors.fill: parent
-                    anchors.topMargin: toolbar.height
+                    anchors.topMargin: frame.contentTop
                     anchors.bottomMargin: frame.inspectorHeight
-                    visible: !emptyState.wanted
+                    visible: !emptyState.wanted && !win.serviceBlocked
                     unit: win.unit
                     liveFolder: win.liveFolder
                     livePage: live.page
                     focus: true
                     onActivated: (index) => win.chooseImage(index)
                     onPictureDropped: (index, path) => win.cropPicture(index, path)
-                    onProblem: (message) => win.problem = message
+                    onProblem: (message) => win.report(message)
                 }
             }
 
@@ -556,6 +584,9 @@ ApplicationWindow {
             anchors.top: toolbar.bottom
             anchors.bottom: parent.bottom
             width: frame.libraryWidth
+            // Nothing to put actions on without the pad program.
+            enabled: !win.serviceBlocked
+            opacity: enabled ? 1 : 0.4
 
             Rectangle {
                 anchors.left: parent.left
@@ -571,7 +602,7 @@ ApplicationWindow {
                 anchors.leftMargin: 1
                 unit: win.unit
                 target: inspector.targetIndex
-                onFailed: (message) => win.problem = message
+                onFailed: (message) => win.report(message)
                 holdMode: inspector.targetHold
                 onCommandRequested: holdMode ? inspector.focusHoldCommand() : inspector.focusCommand()
             }
@@ -592,6 +623,8 @@ ApplicationWindow {
             anchors.right: libraryArea.left
             anchors.bottom: parent.bottom
             height: frame.inspectorHeight
+            enabled: !win.serviceBlocked
+            opacity: enabled ? 1 : 0.4
 
             Rectangle {
                 anchors.left: parent.left
@@ -615,41 +648,27 @@ ApplicationWindow {
                 onHoldChangeRequested: actionLibrary.focusSearch()
                 onRulesRequested: rules.open()
                 onAboutRequested: about.open()
-                onFailed: (message) => win.problem = message
+                onFailed: (message) => win.report(message)
                 onClearRequested: (index) => win.clearItem(index)
             }
         }
 
-        // Things that went wrong slide down under the toolbar: the service's
-        // error and warning, then the window's own.
-        Column {
+        // Things that went wrong slide down under the toolbar, and the pad
+        // moves down to make room: the service's error and warning, then the
+        // window's own, folded into one when there are more.
+        BannerStack {
+            id: banners
             anchors.top: toolbar.bottom
             anchors.left: parent.left
             anchors.right: libraryArea.left
             anchors.topMargin: win.unit
             anchors.leftMargin: win.unit * 2
             anchors.rightMargin: win.unit * 2
-
-            ErrorBanner {
-                objectName: "serviceErrorBanner"
-                width: parent.width
-                unit: win.unit
-                text: live.error
-            }
-            ErrorBanner {
-                objectName: "serviceWarningBanner"
-                width: parent.width
-                unit: win.unit
-                text: live.warning
-                warning: true
-            }
-            ErrorBanner {
-                objectName: "problemBanner"
-                width: parent.width
-                unit: win.unit
-                text: win.problem
-                onDismissed: win.problem = ""
-            }
+            unit: win.unit
+            serviceError: live.error
+            serviceWarning: live.warning
+            problem: win.problem
+            onProblemDismissed: win.problem = ""
         }
 
         FrostedPane {

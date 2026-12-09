@@ -372,8 +372,11 @@ int main(int argc, char *argv[])
         keyImage(QString("%1/slot-%2.png").arg(liveDir).arg(i + 1, 2, 10, QChar('0')), i);
     const bool connected = !(scenario == "f" || scenario == "status-unplugged"),
                asleep = scenario == "g" || scenario == "status-asleep";
-    writeState(liveDir, connected, asleep, scenario == "g" ? "" : QString(),
-               scenario == "h" || scenario == "error-banner" ? "set.yaml line 4: unknown colour 'teal'" : QString());
+    const bool manyBanners = scenario.endsWith("banners-many");
+    writeState(liveDir, connected, asleep,
+               manyBanners ? "Hyprland is not answering: away and app rules are paused" : QString(),
+               scenario == "h" || scenario == "error-banner" || manyBanners ? "set.yaml line 4: unknown colour 'teal'"
+                                                                            : QString());
 
     // toolbar-long-name: Work has a 30-character name.
     const QString workName = scenario == "toolbar-long-name" ? "Evening edit and streaming kit" : "Work";
@@ -558,8 +561,16 @@ int main(int argc, char *argv[])
     if (scenario == "about-pad-old")
         qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles");
     // A streamdock that predates `sets`: every call fails as too old.
-    if (scenario == "status-tooold" || scenario == "pad-tooold")
+    if (scenario == "status-tooold" || scenario == "pad-tooold" || scenario.endsWith("first-start-tooold"))
         qputenv("FAKE_OLD", "1");
+    // first-start-tooold's says which version it is.
+    if (scenario.endsWith("first-start-tooold"))
+        qputenv("FAKE_VERSION", "0.1.0");
+    // Everything the pad program 0.6.0 lists: the knob's direction and the
+    // new agent actions among it.
+    if (scenario == "pad-knob-reverse" || scenario.startsWith("key-agent-jump") || scenario == "de-key-agent-jump")
+        qputenv("FAKE_FEATURES", scenario == "key-agent-jump-old-service"
+                                     ? "timer,agents,folders,pad-actions,toggles,info,hold" : "all");
     // The pad's own settings, kept by the fake between calls.
     const QString padFile = root + "/pad.json";
     writeFile(padFile, QString(R"({"brightness": %1, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true%2})")
@@ -662,13 +673,15 @@ int main(int argc, char *argv[])
                                                    || scenario == "de-shortcuts-small" || scenario == "key-hold-small"
                                                    || scenario == "control-hold-small" || scenario == "no-sets-small" || scenario == "key-agent-small" || scenario == "strip-agent-small"
                                              ? "de\n" : "en\n");
-    const QString catalogs = QString(HARNESS_DIR) + "/i18n";
-    Translator translator(root + "/lang/language", catalogs);
+    // The catalogs the app ships, compiled in.
+    Translator translator(root + "/lang/language");
     app.installTranslator(&translator);
     Theme theme(root + "/theme");
 
-    // k: the CLI is missing, as before the service cut-over.
-    const QString program = scenario == "k" ? root + "/no-such-streamdock"
+    // k: the CLI is missing, as before the service cut-over (and on a first
+    // start without the pad program).
+    const QString program = scenario == "k" || scenario == "status-missing" || scenario.endsWith("first-start-missing")
+                                ? root + "/no-such-streamdock"
                                             : QString(HARNESS_DIR) + "/../fake-streamdock";
     // l: the service is down and its live folder is gone.
     if (scenario == "l")
@@ -1912,7 +1925,7 @@ int main(int argc, char *argv[])
                shown(empty) && texts && buttonText == (small ? "Neuer Satz" : "New set") && bad.isEmpty()
                        && deck.folder().isEmpty() ? "OK" : "FAILED");
         report("%s: version %s %s\n", qPrintable(scenario), BERTH_VERSION,
-               QString(BERTH_VERSION) == "0.8.0" ? "OK" : "FAILED");
+               QString(BERTH_VERSION) == "0.9.0" ? "OK" : "FAILED");
         grab(scenario + "-empty");
         if (button)
             clickItem(button);
@@ -1958,7 +1971,8 @@ int main(int argc, char *argv[])
             {"status-stopped", {"Pad service stopped", "Start"}},
             {"status-unplugged", {"Pad unplugged", ""}},
             {"status-asleep", {"Pad asleep", ""}},
-            {"status-tooold", {"Pad service too old", ""}},
+            {"status-tooold", {"Too old", ""}},
+            {"status-missing", {"Not installed", ""}},
         };
         if (scenario == "status-notlive") {
             deck.load("work");
@@ -2045,6 +2059,169 @@ int main(int argc, char *argv[])
         const bool created = log.contains("sets create Evening --root") && !log.contains("--from");
         report("set-menu-open: new set created=%d opened=%d %s\n", created, log.contains("sets show evening"),
                created && log.contains("sets show evening") ? "OK" : "FAILED");
+    } else if (scenario.endsWith("first-start-missing") || scenario.endsWith("first-start-tooold")) {
+        // No pad program, or one too old: the canvas says what is missing
+        // and where to get it; nothing can be edited; the pill says so; no
+        // banner blames the icons.
+        const bool de = scenario.startsWith("de-"), old = scenario.endsWith("tooold");
+        QTest::qWait(800);
+        auto shown = [&](QQuickItem *it) { return it && it->isVisible() && it->opacity() > 0.99; };
+        QQuickItem *state = item("serviceState"), *title = item("serviceStateTitle"), *source = item("serviceStateSource");
+        const QString titleText = title ? title->property("text").toString() : QString();
+        const QString wantTitle = old ? QString(de ? "Berth braucht streamdock %1 oder neuer, installiert ist 0.1.0."
+                                                   : "Berth needs streamdock %1 or newer, this is 0.1.0.")
+                                            .arg(Driver::minimumServiceVersion())
+                                      : de ? "Berth braucht das Pad-Programm streamdock"
+                                           : "Berth needs the streamdock pad program";
+        const QString wantPill = old ? (de ? "Zu alt" : "Too old") : (de ? "Nicht installiert" : "Not installed");
+        auto *inspectorArea = item("inspectorArea"), *libraryArea = item("libraryArea"), *pad = item("padView");
+        QStringList banners;
+        for (const char *name : {"serviceErrorBanner", "serviceWarningBanner", "problemBanner"})
+            if (auto *b = item(name); b && b->property("shown").toBool())
+                banners << b->property("text").toString();
+        const QRectF win(0, 0, window->width(), window->height());
+        const bool inside = title && win.contains(title->mapRectToScene(QRectF(0, 0, title->width(), title->height())));
+        report("%s: state shown=%d title='%s' source='%s' inside=%d %s\n", qPrintable(scenario), shown(state),
+               qPrintable(titleText), source ? qPrintable(source->property("text").toString()) : "?", inside,
+               shown(state) && titleText == wantTitle && inside && source
+                       && source->property("text").toString().startsWith("https://") ? "OK" : "FAILED");
+        report("%s: pad shown=%d inspector enabled=%d library enabled=%d %s\n", qPrintable(scenario),
+               pad && pad->isVisible(), inspectorArea && inspectorArea->isEnabled(),
+               libraryArea && libraryArea->isEnabled(),
+               pad && !pad->isVisible() && inspectorArea && !inspectorArea->isEnabled() && libraryArea
+                       && !libraryArea->isEnabled() ? "OK" : "FAILED");
+        report("%s: pill='%s' banners=[%s] %s\n", qPrintable(scenario), qPrintable(statusText()),
+               qPrintable(banners.join(" | ")), statusText() == wantPill && banners.isEmpty() ? "OK" : "FAILED");
+        grab(scenario);
+    } else if (scenario.endsWith("banners-many")) {
+        // The service's error and warning and the window's own problem: one
+        // banner says the first and how many more; Show all unfolds them.
+        // Either way they sit above the pad, which moves down, never under.
+        const bool de = scenario.startsWith("de-");
+        window->setProperty("problem", "Could not save: the set folder is read-only");
+        QTest::qWait(800);
+        auto *pad = item("padView"), *stack = item("bannerStack");
+        auto sceneRect = [](QQuickItem *it) { return it->mapRectToScene(QRectF(0, 0, it->width(), it->height())); };
+        auto visibleBanners = [&] {
+            QStringList out;
+            for (const char *name : {"serviceErrorBanner", "serviceWarningBanner", "problemBanner"})
+                if (auto *b = item(name); b && b->isVisible() && b->height() > 0)
+                    out << name;
+            return out;
+        };
+        // The pad's own drawing too: its body inside the view.
+        auto overlaps = [&] {
+            if (!pad || !stack)
+                return true;
+            const QRectF banners = sceneRect(stack);
+            if (banners.intersects(sceneRect(pad)))
+                return true;
+            for (const char *name : {"padBody", "padKey0", "padButton100", "padKnob"})
+                if (auto *it = item(name); it && banners.intersects(sceneRect(it)))
+                    return true;
+            return false;
+        };
+        auto *first = item("serviceErrorBanner");
+        auto *text = first ? findItem(first, "bannerText") : nullptr;
+        const QString folded = text ? text->property("text").toString() : QString();
+        const QString wantFolded = de ? "set.yaml line 4: unknown colour 'teal' (+2 weitere)"
+                                      : "set.yaml line 4: unknown colour 'teal' (+2 more)";
+        report("%s: folded visible=[%s] text='%s' overlap=%d %s\n", qPrintable(scenario),
+               qPrintable(visibleBanners().join(", ")), qPrintable(folded), overlaps(),
+               visibleBanners() == QStringList{"serviceErrorBanner"} && folded == wantFolded && !overlaps()
+                   ? "OK" : "FAILED");
+        grab(scenario);
+        if (auto *more = first ? findItem(first, "bannerMore") : nullptr)
+            clickItem(more);
+        QTest::qWait(600);
+        report("%s: unfolded visible=[%s] overlap=%d %s\n", qPrintable(scenario),
+               qPrintable(visibleBanners().join(", ")), overlaps(),
+               visibleBanners().size() == 3 && !overlaps() ? "OK" : "FAILED");
+        grab(scenario + "-all");
+        // Closing the window's own leaves two, folded again behind the first.
+        if (auto *close = item("problemBanner") ? findItem(item("problemBanner"), "bannerClose") : nullptr)
+            clickItem(close);
+        QTest::qWait(600);
+        if (auto *less = findItem(first, "bannerMore"); less && less->isVisible() && first->property("expanded").toBool())
+            clickItem(less);
+        QTest::qWait(600);
+        const QString two = text ? text->property("text").toString() : QString();
+        report("%s: after closing one visible=[%s] text='%s' overlap=%d %s\n", qPrintable(scenario),
+               qPrintable(visibleBanners().join(", ")), qPrintable(two), overlaps(),
+               visibleBanners() == QStringList{"serviceErrorBanner"} && two.endsWith(de ? "(+1 weitere)" : "(+1 more)")
+                       && !overlaps() ? "OK" : "FAILED");
+    } else if (scenario == "pad-knob-reverse") {
+        // Pad settings: Reverse knob turn, on a service that lists it; a
+        // click writes knob_reverse at once.
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(800);
+        auto *check = item("padKnobReverse");
+        const bool shownBefore = check && check->isVisible();
+        if (check)
+            clickItem(check);
+        QTest::qWait(800);
+        report("pad-knob-reverse: shown=%d checked=%d written=%d %s\n", shownBefore,
+               check && check->property("checked").toBool(), padState().value("knob_reverse").toBool(),
+               shownBefore && check->property("checked").toBool() && padState().value("knob_reverse").toBool()
+                   ? "OK" : "FAILED");
+        grab("pad-knob-reverse");
+    } else if (scenario == "pad-knob-reverse-old") {
+        deck.setSelected(deck.padIndex());
+        QTest::qWait(800);
+        auto *check = item("padKnobReverse");
+        report("pad-knob-reverse-old: shown=%d %s\n", check && check->isVisible(),
+               check && !check->isVisible() ? "OK" : "FAILED");
+    } else if (scenario.endsWith("key-agent-jump") || scenario == "key-agent-jump-old-service") {
+        // The library's new agent actions, only where the service has them.
+        // Jump to agent by title goes on a key; its machine and title are
+        // typed under the chip and saved as agent:<machine>:<title>.
+        const bool de = scenario.startsWith("de-"), old = scenario == "key-agent-jump-old-service";
+        auto titles = [&] {
+            QStringList out;
+            for (int row = 0; row < library.rowCount(); ++row)
+                out << library.data(library.index(row), ActionLibrary::TitleRole).toString();
+            return out;
+        };
+        const QString peek = de ? "Agent kurz ansehen" : "Peek at agent",
+                      jump = de ? "Zum Agenten nach Titel springen" : "Jump to agent by title";
+        const QStringList all = titles();
+        report("%s: library peek=%d jump=%d %s\n", qPrintable(scenario), all.contains(peek), all.contains(jump),
+               all.contains(peek) == !old && all.contains(jump) == !old ? "OK" : "FAILED");
+        if (old) {
+            grab(scenario);
+        } else {
+            deck.setSelected(4);
+            QTest::qWait(300);
+            int row = -1;
+            for (int r = 0; r < library.rowCount(); ++r)
+                if (library.data(library.index(r), ActionLibrary::KindRole).toString() == "agent")
+                    row = r;
+            QMetaObject::invokeMethod(item("actionLibrary"), "apply", Q_ARG(QVariant, row));
+            QTest::qWait(500);
+            const QString focused = window->activeFocusItem() ? window->activeFocusItem()->objectName() : QString();
+            for (QChar ch : QString("box"))
+                QTest::keyClick(window, ch.toLatin1());
+            key(Qt::Key_Tab);
+            for (QChar ch : QString("claude*"))
+                QTest::keyClick(window, ch.toLatin1());
+            key(Qt::Key_Tab);
+            QTest::qWait(300);
+            const QVariantMap info = deck.item(4);
+            report("%s: focus='%s' action='%s' machine='%s' title='%s' %s\n", qPrintable(scenario),
+                   qPrintable(focused), qPrintable(info.value("action").toString()),
+                   qPrintable(info.value("machine").toString()), qPrintable(info.value("title").toString()),
+                   focused == "agentMachine" && info.value("action") == "agent" && info.value("machine") == "box"
+                           && info.value("title") == "claude*" ? "OK" : "FAILED");
+            auto *chipTitle = item("actionChip-4");
+            report("%s: chip='%s' %s\n", qPrintable(scenario),
+                   chipTitle ? qPrintable(chipTitle->property("title").toString()) : "?",
+                   chipTitle && chipTitle->property("title").toString() == jump ? "OK" : "FAILED");
+            grab(scenario);
+            key(Qt::Key_S, Qt::ControlModifier);
+            QTest::qWait(1000);
+            report("%s: saved=%d %s\n", qPrintable(scenario), written().contains("\"agent:box:claude*\""),
+                   written().contains("\"agent:box:claude*\"") ? "OK" : "FAILED");
+        }
     } else if (scenario == "error-banner") {
         // The service's error slides in under the toolbar; closing it hides it.
         auto *banner = findItem(window->contentItem(), "serviceErrorBanner");

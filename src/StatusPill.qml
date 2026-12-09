@@ -4,8 +4,8 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import "appname.js" as AppName
 
-// One line on how the pad is doing, most important first: the service too
-// old or stopped, the pad unplugged or asleep, the open set not live, or
+// One line on how the pad is doing, most important first: no pad program,
+// one too old, the service stopped, the pad unplugged or asleep, the open set not live, or
 // live. Stopped offers Start; not live offers Make live. While an app rule
 // has put its set on the pad, the line names that set and the app instead
 // ("On your pad: Work, for Code"); green only when that is the open set.
@@ -13,7 +13,7 @@ Rectangle {
     id: pill
 
     property int unit: 8
-    // "tooOld", "stopped", "unplugged", "asleep", "notLive" or "live".
+    // "missing", "tooOld", "stopped", "unplugged", "asleep", "notLive" or "live".
     property string status: "live"
     // The window class whose rule chose the set on the pad, or "".
     property string byApp: ""
@@ -27,13 +27,14 @@ Rectangle {
     signal startRequested()
     signal makeLiveRequested()
 
-    readonly property color tone: status === "tooOld" || status === "stopped" ? "#ff6961"
+    readonly property color tone: status === "missing" || status === "tooOld" || status === "stopped" ? "#ff6961"
                                 : status === "unplugged" ? "#ff9f0a"
                                 : forApp ? (openOnPad ? "#32d74b" : "#9a9aa2")
                                 : status === "live" ? "#32d74b" : "#9a9aa2"
     readonly property bool glows: forApp ? openOnPad : status === "live"
     readonly property string text: forApp ? qsTr("On your pad: %1, for %2").arg(padSetName).arg(AppName.label(byApp))
-                                 : status === "tooOld" ? qsTr("Pad service too old")
+                                 : status === "missing" ? qsTr("Not installed")
+                                 : status === "tooOld" ? qsTr("Too old")
                                  : status === "stopped" ? qsTr("Pad service stopped")
                                  : status === "unplugged" ? qsTr("Pad unplugged")
                                  : status === "asleep" ? qsTr("Pad asleep")

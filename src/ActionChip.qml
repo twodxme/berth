@@ -7,7 +7,8 @@ import QtQuick.Controls
 // command stays editable: under a "Command" disclosure, or (compact, for the
 // control rows) in place of the title. Typed text applies when the field is
 // left, or through commit(). With `hold` it is the item's hold (what it does
-// held down), which takes no "Open folder".
+// held down), which takes no "Open folder". A jump to an agent by title shows
+// its machine and title as two fields under the chip.
 FocusScope {
     id: chip
 
@@ -32,7 +33,8 @@ FocusScope {
     function read() { return hold ? deck.holdItem(index) : deck.item(index) }
     readonly property var match: info.action === "command" ? library.entryFor("command", info.command)
                                : info.action === "set" ? library.entryFor("set", info.target)
-                               : info.action === "other" ? library.entryFor("action", info.other) : ({})
+                               : info.action === "other" ? library.entryFor("action", info.other)
+                               : info.action === "agent" ? library.entryFor("agent", "agent") : ({})
     readonly property string title: {
         if (info.action === "none")
             return qsTr("No action")
@@ -42,14 +44,17 @@ FocusScope {
         // A built-in service action the library knows ("pad:brighter") by name.
         if (info.action === "other")
             return match.title || qsTr("Other: %1 (kept)").arg(info.other)
+        if (info.action === "agent")
+            return match.title || qsTr("Jump to agent by title")
         if (match.title)
             return match.title
         return info.action === "set" ? qsTr("Switch to %1").arg(info.target) : qsTr("Command")
     }
 
     // Text typed in the command field that is not applied yet.
-    readonly property bool uncommitted: editable && commandField.activeFocus
-                                        && commandField.text.trim() !== info.command
+    readonly property bool uncommitted: editable && (commandField.activeFocus
+                                                     && commandField.text.trim() !== info.command
+                                                     || agentFields.visible && agentFields.uncommitted)
 
     // What the field last loaded: the action as a whole.
     property string loaded: ""
@@ -70,6 +75,8 @@ FocusScope {
     function commit() {
         if (commandField.activeFocus)
             applyCommand()
+        if (agentFields.visible)
+            agentFields.commit()
     }
     // Leaving the field unchanged changes nothing (an action Berth does
     // not edit stays as it is); a typed command becomes the action.
@@ -83,6 +90,11 @@ FocusScope {
             deck.setAction(index, "command", command)
     }
     function focusCommand() {
+        // A jump to an agent just applied: its machine is what to type.
+        if (info.action === "agent" && info.machine === "" && editable) {
+            agentFields.focusFirst()
+            return
+        }
         commandOpen = true
         commandField.forceActiveFocus()
         commandField.selectAll()
@@ -108,8 +120,11 @@ FocusScope {
 
     objectName: (hold ? "holdChip-" : "actionChip-") + index
     implicitWidth: unit * 28
-    implicitHeight: compact ? face.height : face.height + unit / 2 + disclosure.height
-                                            + (commandOpen ? unit / 2 + commandField.height : 0)
+    // A jump to an agent: its two fields, under the chip.
+    readonly property real agentExtra: agentFields.visible ? unit / 2 + agentFields.height : 0
+    implicitHeight: compact ? face.height + agentExtra
+                            : face.height + agentExtra + unit / 2 + disclosure.height
+                              + (commandOpen ? unit / 2 + commandField.height : 0)
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: title
@@ -257,8 +272,12 @@ FocusScope {
                 else
                     deck.applyAction(chip.index, event.source.entry)
                 chip.forceActiveFocus()
-                // "Run a command": its command is typed here, in this chip.
-                if (event.source.entry.kind === "command" && event.source.entry.value === "") {
+                // "Run a command": its command is typed here, in this chip;
+                // a jump to an agent, its machine and title.
+                if (event.source.entry.kind === "agent") {
+                    event.source.consumed = true
+                    chip.focusCommand()
+                } else if (event.source.entry.kind === "command" && event.source.entry.value === "") {
                     event.source.consumed = true
                     chip.focusCommand()
                 }
@@ -266,11 +285,33 @@ FocusScope {
         }
     }
 
+    AgentJumpFields {
+        id: agentFields
+        visible: chip.info.action === "agent"
+        enabled: chip.editable
+        unit: chip.unit
+        namePrefix: chip.hold ? "holdAgent" : "agent"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: face.bottom
+        anchors.topMargin: chip.unit / 2
+        machine: chip.info.machine || ""
+        title: chip.info.title || ""
+        onApplied: (machine, title) => {
+            if (!chip.editable)
+                return
+            if (chip.hold)
+                deck.setHoldAction(chip.index, "agent", machine + ":" + title)
+            else
+                deck.setAction(chip.index, "agent", machine + ":" + title)
+        }
+    }
+
     // Not compact: "Command", a disclosure under the chip.
     AbstractButton {
         id: disclosure
         visible: !chip.compact
-        anchors.top: face.bottom
+        anchors.top: agentFields.visible ? agentFields.bottom : face.bottom
         anchors.topMargin: chip.unit / 2
         x: 0
         height: chip.unit * 2.5

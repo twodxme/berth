@@ -1,10 +1,11 @@
 #!/bin/sh
 # Builds the offscreen harness and runs scenarios against the real Main.qml.
 # Build output and each scenario's scratch folders live in
-# ~/.cache/claude-builds/berth-harness; screenshots go to tests/harness/shots/.
+# ~/.cache/claude-builds/berth-harness (or $BERTH_HARNESS_BUILD); screenshots
+# go to tests/harness/shots/.
 # Usage: tests/harness/run.sh [scenario...]   (default: all)
 H="$(cd "$(dirname "$0")" && pwd)"
-B="$HOME/.cache/claude-builds/berth-harness"
+B="${BERTH_HARNESS_BUILD:-$HOME/.cache/claude-builds/berth-harness}"
 # A failed build stops the run, so a stale binary never runs.
 mkdir -p "$B" && cd "$B" && qmake6 "$H/harness.pro" >/dev/null || exit 1
 if ! make -j"$(nproc)" >"$B/build.log" 2>&1; then
@@ -24,7 +25,9 @@ set -- ${@:-a b c d e f g h i j k l m n o p q r s t v de de-d de-e de-min pad pa
     key-live key-live-off key-live-small key-live-oldservice key-timer key-agents key-timer-small key-agent key-agent-small strip-agent strip-agent-small key-agent-old-service key-shows-warnings de-key-shows-warnings key-shows-warnings-old-service key-animation de-key-animation key-animation-video key-animation-big key-animation-old-service knob-preset knob-preset-small folder-make folder-edit folder-small \
     about-pad about-pad-small about-pad-old about-pad-stopped \
     keys-nav keys-delete keys-esc keys-slash shortcuts key-drag-swap key-copy-paste key-paste-other-set key-context-menu de-shortcuts-small \
-    key-hold key-hold-command key-hold-timer-hidden key-hold-old-service control-hold-knob-press key-hold-small control-hold-small no-sets no-sets-small screenshot}
+    key-hold key-hold-command key-hold-timer-hidden key-hold-old-service control-hold-knob-press key-hold-small control-hold-small no-sets no-sets-small \
+    first-start-missing de-first-start-missing first-start-tooold de-first-start-tooold status-missing banners-many de-banners-many \
+    pad-knob-reverse pad-knob-reverse-old key-agent-jump de-key-agent-jump key-agent-jump-old-service screenshot}
 for s in "$@"; do
     echo "=== $s"
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi QSG_RENDER_LOOP=basic QT_FORCE_STDERR_LOGGING=1 \

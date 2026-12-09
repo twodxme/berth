@@ -25,7 +25,10 @@ QString LiveView::defaultLiveDir()
     return runtime + "/streamdock/live";
 }
 
-LiveView::LiveView(QString liveDir, QObject *parent) : LiveView(std::move(liveDir), Commands{}, 1000, parent) {}
+LiveView::LiveView(QString liveDir, QObject *parent)
+    : LiveView(std::move(liveDir), Commands{}, ServiceCheckMs, parent)
+{
+}
 
 LiveView::LiveView(QString liveDir, Commands commands, int pollMs, QObject *parent)
     : QObject(parent), m_dir(liveDir.isEmpty() ? defaultLiveDir() : std::move(liveDir)), m_commands(std::move(commands))
@@ -51,6 +54,9 @@ LiveView::~LiveView()
 
 void LiveView::init(int pollMs)
 {
+    // The files are followed by the watcher, so this slow tick is for the
+    // service's state, which no file tells: is-active runs once per tick at
+    // most. The files are read again with it, which costs a few stats.
     m_poll.setInterval(pollMs);
     connect(&m_poll, &QTimer::timeout, this, [this] {
         refresh();
@@ -195,12 +201,25 @@ void LiveView::readState()
 void LiveView::rearm()
 {
     // A replaced file drops out of the watcher; watch whatever exists now.
+    // The live folder's parent (and its parent, while that one is missing
+    // too) is watched as well, so a folder that is made or removed later,
+    // when the service starts or stops, is noticed without polling.
     const QString state = QDir(m_dir).filePath("state.json");
+    const QString parent = QFileInfo(m_dir).absolutePath();
+    const QString grandparent = QFileInfo(parent).absolutePath();
+    QStringList wanted;
+    for (const QString &path : {m_dir, state, parent})
+        if (QFileInfo::exists(path))
+            wanted << path;
+    if (!QFileInfo::exists(parent) && QFileInfo::exists(grandparent))
+        wanted << grandparent;
     const QStringList watched = m_watcher.files() + m_watcher.directories();
-    if (QFileInfo::exists(m_dir) && !watched.contains(m_dir))
-        m_watcher.addPath(m_dir);
-    if (QFileInfo::exists(state) && !watched.contains(state))
-        m_watcher.addPath(state);
+    for (const QString &path : watched)
+        if (!wanted.contains(path))
+            m_watcher.removePath(path);
+    for (const QString &path : std::as_const(wanted))
+        if (!watched.contains(path))
+            m_watcher.addPath(path);
 }
 
 void LiveView::refresh()

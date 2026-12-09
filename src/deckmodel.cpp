@@ -32,6 +32,8 @@ constexpr qint64 MaxKeptImageBytes = 4 * 1024 * 1024;
 constexpr qint64 MaxKeptAnimationBytes = 16 * 1024 * 1024;
 const QString SetPrefix = QStringLiteral("set:");
 const QString FolderPrefix = QStringLiteral("folder:");
+// agent:<machine label>:<title glob>, a jump to an agent by its pane's title.
+const QString AgentPrefix = QStringLiteral("agent:");
 // What a key shows, then everything it shows and does (emptied by a clear).
 const char *const FaceFields[] = {"animation", "image", "icon", "icon_image", "live", "label", "color"};
 const char *const Contents[] = {"animation", "image", "icon",    "icon_image", "live",
@@ -260,6 +262,10 @@ void putAction(QJsonObject &json, const QString &kind, const QString &value, boo
         json.remove(actionField);
     } else if (kind == "set") {
         json.insert(actionField, SetPrefix + value);
+        json.remove(commandField);
+    } else if (kind == "agent") {
+        // "<machine>:<title glob>", kept as typed so far (maybe empty).
+        json.insert(actionField, AgentPrefix + value);
         json.remove(commandField);
     } else if (kind == "action") {
         // A built-in service action ("pad:brighter").
@@ -726,10 +732,20 @@ void DeckModel::setSelected(int index)
 }
 
 // What a command and an action make: `into` gets "action" ("none",
-// "command", "set", "folder" or "other"), and its "target" or "other".
-static void describeAction(QVariantMap &into, const QString &command, const QString &action)
+// "command", "set", "folder", "agent" or "other"), and its "target" or
+// "other". A jump to an agent by title (only where `agentJump`: the service
+// has it) gets its "machine" and its title glob, "title".
+static void describeAction(QVariantMap &into, const QString &command, const QString &action, bool agentJump)
 {
-    if (action.startsWith(SetPrefix)) {
+    into.insert("machine", QString());
+    into.insert("title", QString());
+    if (agentJump && action.startsWith(AgentPrefix)) {
+        const QString rest = action.mid(AgentPrefix.size());
+        into["action"] = "agent";
+        into["target"] = rest;
+        into["machine"] = rest.section(':', 0, 0);
+        into["title"] = rest.section(':', 1);
+    } else if (action.startsWith(SetPrefix)) {
         into["action"] = "set";
         into["target"] = action.mid(SetPrefix.size());
     } else if (action.startsWith(FolderPrefix)) {
@@ -751,7 +767,8 @@ QVariantMap DeckModel::holdItem(int index) const
         return result;
     const QJsonObject json = current(m_set, index);
     result["command"] = json.value("hold_command").toString();
-    describeAction(result, result["command"].toString(), json.value("hold_action").toString());
+    describeAction(result, result["command"].toString(), json.value("hold_action").toString(),
+                   hasFeature("agent_jump_by_title"));
     return result;
 }
 
@@ -769,7 +786,7 @@ bool DeckModel::holds(int index) const
 void DeckModel::setHoldAction(int index, const QString &kind, const QString &value)
 {
     // Never a folder: "Open folder" would make one behind the key.
-    if (!holds(index) || kind == "folder")
+    if (!holds(index) || kind == "folder" || (kind == "agent" && !hasFeature("agent_jump_by_title")))
         return;
     edit(index, [&](QJsonObject &json) { putAction(json, kind, value, true); });
 }
@@ -825,7 +842,7 @@ QVariantMap DeckModel::item(int index) const
     result["label"] = label;
     result["color"] = color;
     result["command"] = command;
-    describeAction(result, command, action);
+    describeAction(result, command, action, hasFeature("agent_jump_by_title"));
     // A hold is set (a timer key takes none: its own hold resets it).
     result["hasHold"] = live != "timer"
         && (!json.value("hold_command").toString().isEmpty() || !json.value("hold_action").toString().isEmpty());
@@ -1081,6 +1098,8 @@ void DeckModel::setAction(int index, const QString &kind, const QString &value)
         return;
     if (!isScreen(index) && !isControl(index))
         return;
+    if (kind == "agent" && !hasFeature("agent_jump_by_title"))
+        return;
     edit(index, [&](QJsonObject &json) { putAction(json, kind, value); });
 }
 
@@ -1091,6 +1110,8 @@ void DeckModel::applyAction(int index, const QVariantMap &entry)
     const QString kind = entry.value("kind").toString(), value = entry.value("value").toString();
     // A timer key runs no action: nothing dropped on it would show or run.
     if (isTimerKey(index))
+        return;
+    if (kind == "agent" && !hasFeature("agent_jump_by_title"))
         return;
     // "Open folder": a new folder behind the key (keys only).
     if (kind == "folder") {

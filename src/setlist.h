@@ -22,6 +22,14 @@ class SetList : public QAbstractListModel {
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     // A failure said the streamdock CLI is too old; stays set once seen.
     Q_PROPERTY(bool serviceTooOld READ serviceTooOld NOTIFY lastErrorChanged)
+    // The streamdock CLI could not be started at all; cleared by a list
+    // that answers.
+    Q_PROPERTY(bool serviceMissing READ serviceMissing NOTIFY lastErrorChanged)
+    // What a too-old CLI says its version is (asked once, when it is found
+    // too old), or "" when it cannot say.
+    Q_PROPERTY(QString serviceVersion READ serviceVersion NOTIFY serviceVersionChanged)
+    // The oldest pad program Berth works with (Driver::minimumServiceVersion).
+    Q_PROPERTY(QString minimumServiceVersion READ minimumServiceVersion CONSTANT)
 
 public:
     enum Role { FolderRole = Qt::UserRole + 1, NameRole, LiveRole };
@@ -36,6 +44,9 @@ public:
     bool loaded() const { return m_loaded; }
     QString lastError() const { return m_lastError; }
     bool serviceTooOld() const { return m_tooOld; }
+    bool serviceMissing() const { return m_missing; }
+    QString serviceVersion() const { return m_serviceVersion; }
+    QString minimumServiceVersion() const;
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void activate(const QString &folder);
@@ -60,6 +71,7 @@ signals:
     void countChanged();
     void loadedChanged();
     void lastErrorChanged();
+    void serviceVersionChanged();
 
 private:
     struct Entry {
@@ -77,6 +89,9 @@ private:
     QList<Entry> m_sets;
     QString m_liveFolder, m_lastError;
     bool m_tooOld = false;
+    bool m_missing = false;
+    bool m_versionAsked = false;
+    QString m_serviceVersion;
     bool m_loaded = false;
     QStringList m_pending;
     QStringList m_removing;  // folders of delete calls in flight, oldest first

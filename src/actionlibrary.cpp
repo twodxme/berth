@@ -110,8 +110,10 @@ QVariantMap ActionLibrary::entryFor(const QString &kind, const QString &value) c
 {
     if (value.isEmpty())
         return {};
+    // The jump to an agent by title is one entry whatever machine and title
+    // it is given: its value is filled in on the key.
     for (const Item &e : m_all)
-        if (e.kind == kind && e.value == value)
+        if (e.kind == kind && (e.value == value || kind == "agent"))
             return toMap(e);
     return {};
 }

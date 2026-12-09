@@ -4,6 +4,8 @@ import QtQuick.Layouts
 
 // Something that went wrong, said in a card that slides down under the
 // toolbar. Closing it hides that message until a different one comes.
+// In a BannerStack it may be folded away behind the first, which then says
+// how many more there are and offers to show them all.
 Item {
     id: banner
 
@@ -11,9 +13,18 @@ Item {
     property string text: ""
     // Amber for a warning; red otherwise.
     property bool warning: false
+    // Folded behind another banner: takes no room while its message stays.
+    property bool folded: false
+    // How many banners are folded behind this one; with any, the text says
+    // so and a button shows them all.
+    property int more: 0
+    // The others are shown under this one: the button folds them again.
+    property bool expanded: false
 
     // The close button was clicked.
     signal dismissed()
+    // Show all / Show less was clicked.
+    signal expandToggled()
 
     // The message closed by hand; cleared once the message goes away.
     property string dismissedText: ""
@@ -30,7 +41,7 @@ Item {
 
     readonly property color tone: warning ? "#ffb340" : "#ff6961"
 
-    implicitHeight: shown ? card.height + unit : 0
+    implicitHeight: shown && !folded ? card.height + unit : 0
     Behavior on implicitHeight { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
     clip: true
     visible: implicitHeight > 0
@@ -71,12 +82,42 @@ Item {
             Label {
                 objectName: "bannerText"
                 Layout.fillWidth: true
-                text: banner.shownText
+                text: banner.more > 0 ? qsTr("%1 (+%n more)", "", banner.more).arg(banner.shownText)
+                                      : banner.shownText
                 color: "#f2f2f5"
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
                 maximumLineCount: 3
                 elide: Text.ElideRight
+            }
+
+            AbstractButton {
+                id: toggle
+                objectName: "bannerMore"
+                visible: banner.more > 0 || banner.expanded
+                focusPolicy: Qt.TabFocus
+                text: banner.expanded ? qsTr("Show less") : qsTr("Show all")
+                Accessible.name: text
+                Layout.preferredHeight: banner.unit * 3
+                leftPadding: banner.unit
+                rightPadding: banner.unit
+                onClicked: banner.expandToggled()
+                contentItem: Label {
+                    text: toggle.text
+                    color: toggle.hovered ? "#f2f2f5" : "#c7c7cc"
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                }
+                background: Rectangle {
+                    radius: Math.min(4, theme.radius)
+                    color: Qt.rgba(1, 1, 1, toggle.pressed ? 0.16 : toggle.hovered ? 0.12 : 0.08)
+                    border.width: toggle.visualFocus ? 1 : 0
+                    border.color: theme.accent
+                    Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                }
             }
 
             AbstractButton {

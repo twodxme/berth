@@ -15,9 +15,15 @@ if [ -n "${FAKE_LOG:-}" ]; then
     echo "$*" >> "$FAKE_LOG"
 fi
 
-# FAKE_OLD=1 answers every call like a streamdock that predates `sets`
-# (typer's boxed usage error on stderr, exit 2). FAKE_SLEEP delays every
-# answer by that many seconds.
+# `--version` prints FAKE_VERSION (0.6.0 when unset), as the real tool
+# prints its own. FAKE_OLD=1 answers every call like a streamdock that
+# predates `sets` (typer's boxed usage error on stderr, exit 2); it still
+# knows --version when FAKE_VERSION is set. FAKE_SLEEP delays every answer
+# by that many seconds.
+if [ "$1" = --version ] && { [ "${FAKE_OLD:-}" != 1 ] || [ -n "${FAKE_VERSION:-}" ]; }; then
+    echo "${FAKE_VERSION:-0.6.0}"
+    exit 0
+fi
 if [ "${FAKE_OLD:-}" = 1 ]; then
     cat >&2 <<'ERR'
 Usage: streamdock [OPTIONS] COMMAND [ARGS]...
@@ -172,6 +178,8 @@ JSON
     away=$(field away_off)
     night=$(field night_dim)
     nightb=$(field night_brightness)
+    knob=$(field knob_reverse)
+    [ -n "$knob" ] || knob=false
     [ -n "$away" ] || away=false
     [ -n "$night" ] || night=false
     [ -n "$nightb" ] || nightb=25
@@ -179,6 +187,7 @@ JSON
     changing=
     clearflag=
     newflag=
+    knobflag=
     while [ $# -gt 0 ]; do
         case "$1" in
         --brightness) brightness=$2; changing=1; shift ;;
@@ -190,6 +199,8 @@ JSON
         --night-dim) night=true; changing=1; newflag=$1 ;;
         --no-night-dim) night=false; changing=1; newflag=$1 ;;
         --night-brightness) nightb=$2; changing=1; newflag=$1; shift ;;
+        --knob-reverse) knob=true; changing=1; knobflag=$1 ;;
+        --no-knob-reverse) knob=false; changing=1; knobflag=$1 ;;
         --root) shift ;;
         esac
         shift
@@ -197,6 +208,10 @@ JSON
     # FAKE_NO_RULES=1 predates the away, night and app-rule settings.
     if [ "${FAKE_NO_RULES:-}" = 1 ] && [ -n "$newflag" ]; then
         no_such "option: $newflag"
+    fi
+    # FAKE_NO_KNOB_REVERSE=1 predates knob_reverse (0.6.0).
+    if [ "${FAKE_NO_KNOB_REVERSE:-}" = 1 ] && [ -n "$knobflag" ]; then
+        no_such "option: $knobflag"
     fi
     # FAKE_NO_CLEAR_OPTION=1 predates --clear-on-exit: typer's "No such option".
     if [ "${FAKE_NO_CLEAR_OPTION:-}" = 1 ] && [ "$clearflag" = 1 ]; then
@@ -225,7 +240,7 @@ ERR
         echo '{"error":"night brightness must be between 0 and 100"}'
         exit 1
     fi
-    state="{\"brightness\": $brightness, \"style\": \"$style\", \"keepalive_seconds\": $keepalive, \"clear_on_exit\": $clear, \"away_off\": $away, \"night_dim\": $night, \"night_brightness\": $nightb}"
+    state="{\"brightness\": $brightness, \"style\": \"$style\", \"keepalive_seconds\": $keepalive, \"clear_on_exit\": $clear, \"away_off\": $away, \"night_dim\": $night, \"night_brightness\": $nightb, \"knob_reverse\": $knob}"
     if [ -n "${FAKE_PAD_FILE:-}" ]; then
         printf '%s\n' "$state" > "$FAKE_PAD_FILE.tmp"
         mv "$FAKE_PAD_FILE.tmp" "$FAKE_PAD_FILE"
@@ -371,9 +386,9 @@ ERR
 "features --json")
     # FAKE_FEATURES (names separated by commas, maybe none, such as
     # "agent-slots", "agent-warnings", "toggle-file" or "animation") is what the
-    # service can do, printed as the real tool does; FAKE_FEATURES_RAW is
-    # printed as it is instead. With neither the command is missing, as on a
-    # service from before it.
+    # service can do, printed as the real tool does; "all" is everything the
+    # pad program 0.6.0 lists. FAKE_FEATURES_RAW is printed as it is instead.
+    # With neither the command is missing, as on a service from before it.
     if [ -n "${FAKE_FEATURES_RAW+set}" ]; then
         printf '%s\n' "$FAKE_FEATURES_RAW"
         exit 0
@@ -388,8 +403,14 @@ Try 'streamdock --help' for help.
 ERR
         exit 2
     fi
+    features=$FAKE_FEATURES
+    if [ "$features" = all ]; then
+        features=pad-actions,toggles,folders,timer,agents,info,hold,agent-slots,agent-machines,agent-warnings
+        features=$features,toggle-file,animation,agent_ignore,agents_peek,agent_jump_by_title,only_if_app
+        features=$features,toggle_dim,app_rule_globs,knob_reverse
+    fi
     out=
-    for name in $(printf '%s' "$FAKE_FEATURES" | tr ',' ' '); do
+    for name in $(printf '%s' "$features" | tr ',' ' '); do
         out="$out${out:+, }\"$name\""
     done
     echo "{\"features\": [$out]}" ;;

@@ -13,7 +13,10 @@
 // ($XDG_RUNTIME_DIR/streamdock/live: state.json and slot-01.png..slot-18.png).
 //
 // The service replaces files atomically, so the watcher re-arms after every
-// change, and a poll covers a directory that does not exist yet. The slot
+// change; the folder's parent is watched too, so a folder that does not
+// exist yet is noticed when it comes. Whether the service runs is asked
+// (`systemctl --user is-active`) at start, after Start, and then once per
+// slow tick (ServiceCheckMs), never more often. The slot
 // pictures are not removed when the pad sleeps or disconnects, and state.json
 // outlives a killed service, so slotUrl() simply follows the files; the QML
 // dims the picture using connected / asleep / serviceRunning.
@@ -55,9 +58,14 @@ public:
         QStringList start{"systemctl", "--user", "start", "streamdock"};
     };
 
+    // How often the service's state is asked, by default.
+    static constexpr int ServiceCheckMs = 10000;
+
     // An empty `liveDir` means the service's own default.
     explicit LiveView(QString liveDir = {}, QObject *parent = nullptr);
-    LiveView(QString liveDir, Commands commands, int pollMs = 1000, QObject *parent = nullptr);
+    // `pollMs`: how often the service's state is asked (and the files read
+    // again besides the watcher).
+    LiveView(QString liveDir, Commands commands, int pollMs = ServiceCheckMs, QObject *parent = nullptr);
 
     ~LiveView() override;
 

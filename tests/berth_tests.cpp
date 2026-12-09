@@ -12,6 +12,9 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSignalSpy>
+#include <QRegularExpression>
+#include <QSet>
+#include <memory>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QtTest>
@@ -2253,14 +2256,14 @@ private slots:
     }
     void statusPriority()
     {
-        QCOMPARE(statusFor(true, false, false, false, false), QString("tooOld"));
-        QCOMPARE(statusFor(false, false, true, false, true), QString("stopped"));
-        QCOMPARE(statusFor(false, true, false, false, true), QString("unplugged"));
-        QCOMPARE(statusFor(false, true, true, true, true), QString("asleep"));
-        QCOMPARE(statusFor(false, true, true, false, false), QString("notLive"));
-        QCOMPARE(statusFor(false, true, true, false, true), QString("live"));
+        QCOMPARE(statusFor(false, true, false, false, false, false), QString("tooOld"));
+        QCOMPARE(statusFor(false, false, false, true, false, true), QString("stopped"));
+        QCOMPARE(statusFor(false, false, true, false, false, true), QString("unplugged"));
+        QCOMPARE(statusFor(false, false, true, true, true, true), QString("asleep"));
+        QCOMPARE(statusFor(false, false, true, true, false, false), QString("notLive"));
+        QCOMPARE(statusFor(false, false, true, true, false, true), QString("live"));
         StatusHelper helper;
-        QCOMPARE(helper.stateFor(false, true, true, false, true), QString("live"));
+        QCOMPARE(helper.stateFor(false, false, true, true, false, true), QString("live"));
     }
 
     void setListFlagsTooOldService()
@@ -5710,6 +5713,328 @@ private slots:
         QVERIFY(imp.isVideo("animations/abc.MKV"));
         QVERIFY(!imp.isVideo("animations/abc.gif"));
         QVERIFY(!imp.isVideo("animations/abc.webp"));
+    }
+
+    // --- 0.9.0: German, first start, live polling, knob, new actions ---
+
+    // German is compiled in: a Translator on the bundled catalogs speaks it.
+    void germanShipsAndLoads()
+    {
+        QTemporaryDir dir;
+        write(dir.filePath("language"), "de\n");
+        Translator translator(dir.filePath("language"));
+        QCOMPARE(translator.language(), QString("de"));
+        QCOMPARE(translator.translate(nullptr, "Save"), QString("Speichern"));
+        QVERIFY(QFile::exists(":/i18n/de.json"));
+        // The launcher entry speaks it too.
+        const QString desktop = QString::fromUtf8(readAll(QFINDTESTDATA("../pkgbuild/berth.desktop")));
+        QVERIFY2(desktop.contains("\nName[de]=Berth\n"), qPrintable(desktop));
+        QVERIFY2(desktop.contains("\nComment[de]="), qPrintable(desktop));
+    }
+
+    // Every string the source shows (qsTr, tr, the library's titles and
+    // categories) has its German, so a new string cannot ship in English.
+    void germanCoversEverySourceString()
+    {
+        QFile catalog(":/i18n/de.json");
+        QVERIFY(catalog.open(QIODevice::ReadOnly));
+        const QJsonObject de = QJsonDocument::fromJson(catalog.readAll()).object();
+        const QDir src(QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath());
+        QVERIFY(src.exists());
+        QSet<QString> strings;
+        // A string literal: "...", with \" and \\ inside.
+        const QString literal = QStringLiteral("\"((?:[^\"\\\\]|\\\\.)*)\"");
+        const QRegularExpression call(QStringLiteral("\\b(?:qsTr|tr)\\(\\s*") + literal),
+            actions(QStringLiteral("translate\\(\\s*\"actions\",\\s*") + literal);
+        for (const QString &name : src.entryList({"*.qml", "*.cpp", "*.js"}, QDir::Files)) {
+            const QString text = QString::fromUtf8(readAll(src.filePath(name)));
+            for (const auto *re : {&call, &actions})
+                for (auto it = re->globalMatch(text); it.hasNext();)
+                    strings << it.next().captured(1).replace("\\\"", "\"").replace("\\n", "\n");
+        }
+        const QJsonArray groups = QJsonDocument::fromJson(readAll(src.filePath("actions.json"))).array();
+        for (const QJsonValue &group : groups) {
+            strings << group.toObject().value("category").toString();
+            for (const QJsonValue &entry : group.toObject().value("entries").toArray())
+                strings << entry.toObject().value("title").toString();
+        }
+        QVERIFY(strings.size() > 300);
+        QStringList missing;
+        for (const QString &text : std::as_const(strings))
+            if (!de.contains(text))
+                missing << text;
+        missing.sort();
+        QVERIFY2(missing.isEmpty(), qPrintable(missing.join(" | ")));
+    }
+
+    void cliPrintsVersion()
+    {
+        QVERIFY(isCliCommand("--version"));
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(runCli({"--version"}, out, err), 0);
+        out.flush();
+        QCOMPARE(outText, QString("berth 0.9.0\n"));
+        QVERIFY(errText.isEmpty());
+    }
+
+    // No streamdock at all: the list says so, as its own state, not as a
+    // failed call the window shows in a banner.
+    void setListKnowsTheServiceIsMissing()
+    {
+        QTemporaryDir dir;
+        Driver driver(dir.filePath("no-such-streamdock"));
+        SetList sets(&driver);
+        sets.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(sets.serviceMissing(), 5000);
+        QVERIFY(!sets.serviceTooOld());
+        QVERIFY(Driver::isServiceProblem(sets.lastError()));
+        QVERIFY(Driver::isNotInstalled(sets.lastError()));
+        QVERIFY(!Driver::isServiceProblem("bad set: pages"));
+    }
+
+    // Too old: the list asks the service its version once, for the message,
+    // which names the oldest service Berth works with.
+    void setListAsksATooOldServiceItsVersion()
+    {
+        FakeEnv env;
+        env.set("FAKE_OLD", "1");
+        env.set("FAKE_VERSION", "0.1.0");
+        Driver driver(fake());
+        SetList sets(&driver);
+        QSignalSpy versioned(&sets, &SetList::serviceVersionChanged);
+        sets.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(sets.serviceTooOld(), 5000);
+        QVERIFY(!sets.serviceMissing());
+        QTRY_COMPARE_WITH_TIMEOUT(sets.serviceVersion(), QString("0.1.0"), 5000);
+        QCOMPARE(sets.minimumServiceVersion(), Driver::minimumServiceVersion());
+        QVERIFY(!Driver::minimumServiceVersion().isEmpty());
+        // A second failure asks nothing more.
+        sets.refresh();
+        QTest::qWait(500);
+        QCOMPARE(versioned.count(), 1);
+    }
+
+    void setListTooOldWithoutVersion()
+    {
+        FakeEnv env;
+        env.set("FAKE_OLD", "1");
+        Driver driver(fake());
+        SetList sets(&driver);
+        sets.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(sets.serviceTooOld(), 5000);
+        QTest::qWait(500);
+        QCOMPARE(sets.serviceVersion(), QString());
+    }
+
+    void statusSaysNotInstalledFirst()
+    {
+        QCOMPARE(statusFor(true, true, false, false, false, false), QString("missing"));
+        QCOMPARE(statusFor(false, true, true, true, false, true), QString("tooOld"));
+        StatusHelper helper;
+        QCOMPARE(helper.stateFor(true, false, true, true, false, true), QString("missing"));
+        QVERIFY(helper.isServiceProblem(Driver::tooOldMessage()));
+        QVERIFY(helper.isServiceProblem(Driver::notInstalledMessage()));
+        QVERIFY(!helper.isServiceProblem("Could not save"));
+    }
+
+    // The real default: `systemctl --user is-active` on PATH. A fake one
+    // counts its runs; in 5 s LiveView asks at most once (the first check).
+    void liveViewDoesNotPollSystemctl()
+    {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("bin"));
+        QDir().mkpath(dir.filePath("live"));
+        const QString count = dir.filePath("count");
+        write(dir.filePath("bin/systemctl"), ("#!/bin/sh\necho \"$*\" >> '" + count + "'\necho active\n").toUtf8());
+        QFile::setPermissions(dir.filePath("bin/systemctl"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        FakeEnv env;
+        env.set("PATH", (dir.filePath("bin") + ":" + qEnvironmentVariable("PATH")).toUtf8());
+        const QByteArray oldPath = qgetenv("PATH");
+        LiveView live(dir.filePath("live"));
+        QTRY_VERIFY_WITH_TIMEOUT(live.checked(), 3000);
+        QVERIFY(live.serviceRunning());
+        // Files change meanwhile: the watcher reads them, no systemctl.
+        writeAtomic(dir.filePath("live/state.json"), R"({"set_name":"One","connected":true})");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setName(), QString("One"), 2000);
+        QTest::qWait(5000);
+        const QStringList calls = readLines(count);
+        QVERIFY2(calls.size() <= 1, qPrintable(calls.join(" | ")));
+        QCOMPARE(calls.value(0), QString("--user is-active streamdock"));
+        Q_UNUSED(oldPath);
+    }
+
+    // The live folder does not exist yet (the service has not started): its
+    // parent is watched, so the folder is noticed when it comes, without a poll.
+    void liveViewNoticesTheLiveFolderAppear()
+    {
+        QTemporaryDir dir;
+        const QString liveDir = dir.filePath("streamdock/live");
+        QDir().mkpath(dir.filePath("streamdock"));
+        LiveView live(liveDir, activeService(), 60000);
+        QTRY_VERIFY_WITH_TIMEOUT(live.checked(), 3000);
+        QCOMPARE(live.setName(), QString());
+        QDir().mkpath(liveDir);
+        writeAtomic(liveDir + "/state.json", R"({"set_name":"Fresh"})");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setName(), QString("Fresh"), 3000);
+        // And it goes away and comes back (a restart that removes it).
+        QDir(liveDir).removeRecursively();
+        QTRY_COMPARE_WITH_TIMEOUT(live.setName(), QString(), 3000);
+        QDir().mkpath(liveDir);
+        writeAtomic(liveDir + "/state.json", R"({"set_name":"Again"})");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setName(), QString("Again"), 3000);
+    }
+
+    // Even its parent is missing (no runtime folder for streamdock yet).
+    void liveViewNoticesTheParentAppear()
+    {
+        QTemporaryDir dir;
+        const QString liveDir = dir.filePath("streamdock/live");
+        LiveView live(liveDir, activeService(), 60000);
+        QTRY_VERIFY_WITH_TIMEOUT(live.checked(), 3000);
+        QDir().mkpath(liveDir);
+        writeAtomic(liveDir + "/state.json", R"({"set_name":"Late"})");
+        QTRY_COMPARE_WITH_TIMEOUT(live.setName(), QString("Late"), 3000);
+    }
+
+    // Reverse knob turn: pad.yaml's knob_reverse, through `sets pad`.
+    void padSettingsChangesKnobReverse()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_PAD_FILE", dir.filePath("pad.json").toUtf8());
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(fake(), dir.path());
+        PadSettings pad(&driver, dir.path());
+        QSignalSpy changed(&pad, &PadSettings::knobReverseChanged);
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.loaded(), 5000);
+        QVERIFY(!pad.knobReverse());
+        pad.setKnobReverse(true);
+        QVERIFY(pad.knobReverse());
+        QCOMPARE(changed.count(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("knob_reverse").toBool(), true, 5000);
+        QVERIFY(callsLogged(dir.filePath("log")).last().contains(" --knob-reverse"));
+        pad.setKnobReverse(false);
+        QTRY_COMPARE_WITH_TIMEOUT(padState(dir.filePath("pad.json")).value("knob_reverse").toBool(), false, 5000);
+        QVERIFY(callsLogged(dir.filePath("log")).last().contains("--no-knob-reverse"));
+        // Read back from a file that says so.
+        write(dir.filePath("pad.json"), R"({"brightness": 80, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true, "knob_reverse": true})");
+        pad.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(pad.knobReverse(), 5000);
+    }
+
+    // Peek and the jump by title are offered only where the service has them.
+    void libraryOffersTheNewAgentActionsByFeature()
+    {
+        ActionLibrary lib(nullptr);
+        lib.setFeatures({"agents"});
+        QVERIFY(lib.entryFor("action", "agents:peek").isEmpty());
+        QVERIFY(lib.entryFor("agent", "box:title").isEmpty());
+        lib.setFeatures({"agents", "agents_peek", "agent_jump_by_title"});
+        QCOMPARE(lib.entryFor("action", "agents:peek").value("title").toString(), QString("Peek at agent"));
+        const QVariantMap jump = lib.entryFor("agent", "box:title");
+        QCOMPARE(jump.value("title").toString(), QString("Jump to agent by title"));
+        QCOMPARE(jump.value("kind").toString(), QString("agent"));
+        lib.setQuery("by title");
+        QCOMPARE(lib.rowCount(), 1);
+    }
+
+    // agent:<machine>:<title glob> is edited as its two parts, on a service
+    // that has it; elsewhere it is an action kept as it is.
+    void modelEditsTheAgentJumpByTitle()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver = nullptr;
+        DeckModel *model = nullptr;
+        loadFolders(dir, env, driver, model, "folders,agents,hold,agents_peek,agent_jump_by_title");
+        std::unique_ptr<Driver> owner(driver);
+        ActionLibrary lib(nullptr);
+        lib.setFeatures(model->features());
+        model->applyAction(1, lib.entryFor("agent", "x"));
+        QVariantMap item = model->item(1);
+        QCOMPARE(item.value("action").toString(), QString("agent"));
+        QCOMPARE(item.value("machine").toString(), QString());
+        QCOMPARE(item.value("title").toString(), QString());
+        QCOMPARE(item.value("label").toString(), QString("Jump to agent by title"));
+        model->setAction(1, "agent", "box:claude*");
+        item = model->item(1);
+        QCOMPARE(item.value("action").toString(), QString("agent"));
+        QCOMPARE(item.value("machine").toString(), QString("box"));
+        QCOMPARE(item.value("title").toString(), QString("claude*"));
+        QCOMPARE(item.value("command").toString(), QString());
+        // The title may hold colons; the machine is up to the first.
+        model->setAction(1, "agent", "box:a:b");
+        QCOMPARE(model->item(1).value("title").toString(), QString("a:b"));
+        model->setHoldAction(1, "agent", "pi:*");
+        QCOMPARE(model->holdItem(1).value("action").toString(), QString("agent"));
+        QCOMPARE(model->holdItem(1).value("machine").toString(), QString("pi"));
+        model->applyAction(2, lib.entryFor("action", "agents:peek"));
+        QCOMPARE(model->item(2).value("other").toString(), QString("agents:peek"));
+        model->save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model->dirty(), 5000);
+        const QJsonObject set = QJsonDocument::fromJson(readAll(dir.filePath("out.json"))).object();
+        QString action, hold;
+        for (const QJsonValue &key : set.value("pages").toArray()[0].toObject().value("keys").toArray())
+            if (key.toObject().value("position").toInt() == 1) {
+                action = key.toObject().value("action").toString();
+                hold = key.toObject().value("hold_action").toString();
+            }
+        QCOMPARE(action, QString("agent:box:a:b"));
+        QCOMPARE(hold, QString("agent:pi:*"));
+    }
+
+    void modelKeepsTheAgentJumpOnAnOlderService()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver = nullptr;
+        DeckModel *model = nullptr;
+        loadFolders(dir, env, driver, model, "folders,agents");
+        std::unique_ptr<Driver> owner(driver);
+        model->setAction(1, "agent", "box:claude*");
+        QCOMPARE(model->item(1).value("action").toString(), QString("none"));
+        model->setAction(1, "action", "agent:box:claude*");
+        QCOMPARE(model->item(1).value("action").toString(), QString("other"));
+        QCOMPARE(model->item(1).value("other").toString(), QString("agent:box:claude*"));
+    }
+
+    // Fields Berth does not edit (only_if_app, toggle_dim) come back from a
+    // save exactly as they were read.
+    void modelRoundTripsOnlyIfAppAndToggleDim()
+    {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("show"));
+        const QByteArray onlyIf = R"(["foot","com.example.Term","herdr-*"])";
+        const QJsonObject key{{"position", 2}, {"label", "Send"}, {"command", "wtype -k Return"},
+                              {"only_if_app", QJsonDocument::fromJson(onlyIf).array()},
+                              {"toggle_dim", false}, {"toggle_file", "/tmp/x"}};
+        const QJsonObject set{{"settings", QJsonObject{{"name", "Keep"}}},
+                              {"pages", QJsonArray{QJsonObject{{"name", "main"},
+                                                                {"keys", QJsonArray{key, QJsonObject{{"position", 5}, {"label", "Other"}}}}}}}};
+        write(dir.filePath("show/keep.json"), QJsonDocument(set).toJson());
+        FakeEnv env;
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        QVERIFY(loadInto(model, "keep"));
+        // Edits elsewhere and on the key's own face.
+        model.setFace(5, "star", "Changed", "red");
+        model.setFace(2, "play", "Send!", "green");
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        const QJsonObject saved = QJsonDocument::fromJson(readAll(dir.filePath("out.json"))).object();
+        QJsonObject back;
+        for (const QJsonValue &k : saved.value("pages").toArray()[0].toObject().value("keys").toArray())
+            if (k.toObject().value("position").toInt() == 2)
+                back = k.toObject();
+        QCOMPARE(QJsonDocument(back.value("only_if_app").toArray()).toJson(QJsonDocument::Compact), onlyIf);
+        QVERIFY(back.value("toggle_dim").isBool());
+        QCOMPARE(back.value("toggle_dim").toBool(), false);
+        QCOMPARE(back.value("toggle_file").toString(), QString("/tmp/x"));
+        QCOMPARE(back.value("label").toString(), QString("Send!"));
     }
 };
 

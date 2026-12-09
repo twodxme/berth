@@ -3,5 +3,6 @@
 "%n rules": {"one": "%n rule", "other": "%n rules"},
 "%n keys": {"one": "%n key", "other": "%n keys"},
 "%n small screens": {"one": "%n small screen", "other": "%n small screens"},
-"%n buttons": {"one": "%n button", "other": "%n buttons"}
+"%n buttons": {"one": "%n button", "other": "%n buttons"},
+"%1 (+%n more)": {"one": "%1 (+%n more)", "other": "%1 (+%n more)"}
 }
