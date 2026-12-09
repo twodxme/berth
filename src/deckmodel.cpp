@@ -955,6 +955,21 @@ void DeckModel::setAnimation(int index, const QString &relativePath)
     });
 }
 
+QString DeckModel::editPlace() const
+{
+    if (m_folder.isEmpty())
+        return {};
+    return QStringList(QStringList{m_folder} + m_path).join(QLatin1Char('\n'));
+}
+
+bool DeckModel::setAnimationAt(const QString &place, int index, const QString &relativePath)
+{
+    if (place.isEmpty() || place != editPlace())
+        return false;
+    setAnimation(index, relativePath);
+    return item(index).value("animation").toString() == relativePath;
+}
+
 bool DeckModel::drawsLive(int index, const QString &kind) const
 {
     if (!isScreen(index) || !m_liveScreens)

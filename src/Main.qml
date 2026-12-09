@@ -119,10 +119,11 @@ ApplicationWindow {
     // file stays as it is); once there the key plays it (see the
     // Connections on animations).
     function takeAnimation(index, path) {
-        if (!isScreen(index) || !deck.folder)
+        // One copy at a time, chosen or dropped.
+        if (!isScreen(index) || !deck.folder || animations.busy)
             return
         deck.selected = index
-        animations.start(path, deck.setPath, index)
+        animations.start(path, deck.setPath, index, deck.editPlace())
     }
 
     function cropPicture(index, path) {
@@ -260,12 +261,10 @@ ApplicationWindow {
 
     Connections {
         target: animations
-        // Only into the set it was copied for: another set opened meanwhile
-        // keeps its keys as they are.
-        function onImported(index, relative, setPath) {
-            if (setPath === deck.setPath)
-                deck.setAnimation(index, relative)
-        }
+        // Only onto the page of the set it was chosen on: once another page
+        // or set is open the key number means another key, so it is
+        // dropped (the pad program prunes the unused file).
+        function onImported(index, relative, place) { deck.setAnimationAt(place, index, relative) }
         function onImportFailed(message) { win.problem = message || qsTr("Cannot use that file as an animation.") }
     }
 

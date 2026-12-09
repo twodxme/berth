@@ -776,10 +776,11 @@ Item {
                         function path(drag) {
                             return drag.hasUrls && drag.urls.length > 0 ? animations.localAnimationPath(drag.urls[0]) : ""
                         }
-                        onEntered: (drag) => drag.accepted = inspector.editable && path(drag) !== ""
+                        // Not while a copy runs, as Choose animation….
+                        onEntered: (drag) => drag.accepted = inspector.editable && !animations.busy && path(drag) !== ""
                         onDropped: (drop) => {
                             const file = path(drop)
-                            if (!file)
+                            if (!file || animations.busy)
                                 return
                             drop.accept(Qt.CopyAction)
                             inspector.animationDropped(inspector.index, file)

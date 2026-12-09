@@ -138,6 +138,12 @@ public:
     // ready. "" takes the animation off. setImage, setFace and a live screen
     // drop it; so does a clear.
     Q_INVOKABLE void setAnimation(int index, const QString &relativePath);
+    // Where an edit is made: the open set and the folder page in it. A key
+    // number means another key once either changes.
+    Q_INVOKABLE QString editPlace() const;
+    // setAnimation, but only while `place` (editPlace when it was chosen)
+    // is still open; true when the key plays it then.
+    Q_INVOKABLE bool setAnimationAt(const QString &place, int index, const QString &relativePath);
     // What a screen shows: `kind` is a live screen ("volume", "media",
     // "clock" or "system"; "timer" on a key, "agent", "agents" and
     // "agent_warnings" where the service lists them) drawn by the service

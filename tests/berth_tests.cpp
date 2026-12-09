@@ -5379,6 +5379,41 @@ private slots:
         QVERIFY(renders(3).last().contains("--live timer"));
     }
 
+    void deckAnimationLandsOnlyWhereItWasChosen()
+    {
+        // A copy finishing after the page or the set changed must not land
+        // on whatever key has that number now.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadFolders(dir, env, driver, model, "folders,animation");
+        QScopedPointer<Driver> owner(driver);
+        const QString main = model->editPlace();
+        QVERIFY(!main.isEmpty());
+        const QVariantMap mainKey = model->item(1);
+        model->openFolder(3);
+        QCOMPARE(model->folderPath(), QStringList{"Tools"});
+        const QString tools = model->editPlace();
+        QVERIFY(tools != main);
+        const QVariantMap toolsKey = model->item(1);
+        // Chosen on main, landing while Tools is open: dropped.
+        QVERIFY(!model->setAnimationAt(main, 1, "animations/spin.gif"));
+        QCOMPARE(model->item(1), toolsKey);
+        QVERIFY(!model->canUndo());
+        model->closeFolder();
+        QCOMPARE(model->item(1), mainKey);
+        // Chosen in Tools, landing back on main: dropped too.
+        QVERIFY(!model->setAnimationAt(tools, 1, "animations/spin.gif"));
+        QCOMPARE(model->item(1), mainKey);
+        QVERIFY(!model->canUndo());
+        // Where it was chosen: it lands.
+        QVERIFY(model->setAnimationAt(main, 1, "animations/spin.gif"));
+        QCOMPARE(model->item(1).value("animation").toString(), QString("animations/spin.gif"));
+        model->openFolder(3);
+        QCOMPARE(model->item(1), toolsKey);
+    }
+
     void deckAnimationNeedsTheFeature()
     {
         QTemporaryDir dir;
@@ -5490,7 +5525,7 @@ private slots:
     void animationImportCopiesOffTheWindowThread()
     {
         // start(): the copy runs in the background; imported or importFailed
-        // says how it went, with the screen and the set folder it was for.
+        // says how it went, with the screen and the place it was for.
         QTemporaryDir dir;
         QDir().mkpath(dir.filePath("set"));
         const QString src = dir.filePath("wave.webm");
@@ -5499,7 +5534,7 @@ private slots:
         QSignalSpy imported(&imp, &AnimationImport::imported);
         QSignalSpy failed(&imp, &AnimationImport::importFailed);
         QSignalSpy busy(&imp, &AnimationImport::busyChanged);
-        imp.start(src, dir.filePath("set"), 7);
+        imp.start(src, dir.filePath("set"), 7, "set\nTools");
         QVERIFY(imp.busy());
         QCOMPARE(imported.count(), 0);
         QVERIFY(imported.wait(5000));
@@ -5509,7 +5544,7 @@ private slots:
         QCOMPARE(imported.at(0).at(0).toInt(), 7);
         const QString rel = imported.at(0).at(1).toString();
         QVERIFY(rel.startsWith("animations/") && rel.endsWith(".webm"));
-        QCOMPARE(imported.at(0).at(2).toString(), dir.filePath("set"));
+        QCOMPARE(imported.at(0).at(2).toString(), QString("set\nTools"));
         QCOMPARE(readAll(dir.filePath("set/" + rel)), readAll(src));
         // The sync path names it the same; no temp file is left behind.
         QCOMPARE(imp.import(src, dir.filePath("set")), rel);
@@ -5522,7 +5557,7 @@ private slots:
             QVERIFY(f.open(QIODevice::WriteOnly));
             QVERIFY(f.resize(AnimationImport::MaxBytes + 1));
         }
-        imp.start(big, dir.filePath("set"), 2);
+        imp.start(big, dir.filePath("set"), 2, "set");
         QVERIFY(failed.wait(5000));
         QCOMPARE(failed.at(0).at(0).toString(),
                  QString("huge.mp4 is too big for a key: animations can be up to 64 MiB."));

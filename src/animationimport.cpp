@@ -128,18 +128,19 @@ QString AnimationImport::import(QString sourcePath, QString setFolderPath)
     return outcome.error.isEmpty() ? outcome.relative : fail(outcome.error);
 }
 
-void AnimationImport::start(const QString &sourcePath, const QString &setFolderPath, int index)
+void AnimationImport::start(const QString &sourcePath, const QString &setFolderPath, int index,
+                            const QString &place)
 {
     if (m_running++ == 0)
         emit busyChanged();
     auto *watcher = new QFutureWatcher<Outcome>(this);
-    connect(watcher, &QFutureWatcher<Outcome>::finished, this, [this, watcher, index, setFolderPath] {
+    connect(watcher, &QFutureWatcher<Outcome>::finished, this, [this, watcher, index, place] {
         const Outcome outcome = watcher->result();
         watcher->deleteLater();
         if (--m_running == 0)
             emit busyChanged();
         if (outcome.error.isEmpty()) {
-            emit imported(index, outcome.relative, setFolderPath);
+            emit imported(index, outcome.relative, place);
         } else {
             fail(outcome.error);
             emit importFailed(outcome.error);
