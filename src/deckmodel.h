@@ -130,6 +130,14 @@ public:
     Q_INVOKABLE void setFace(int index, const QString &icon, const QString &label, const QString &color,
                              const QString &iconImage = {});
     Q_INVOKABLE void setImage(int index, const QString &relativePath);
+    // One undo step, on a service that lists "animation": the screen plays
+    // `relativePath` ("animations/<file>" in the set folder; anything else
+    // changes nothing). It wins over the picture and a live screen, which
+    // go (with a timer's length and an agent's slot); the icon, title and
+    // colour stay underneath as the still the pad shows until the frames are
+    // ready. "" takes the animation off. setImage, setFace and a live screen
+    // drop it; so does a clear.
+    Q_INVOKABLE void setAnimation(int index, const QString &relativePath);
     // What a screen shows: `kind` is a live screen ("volume", "media",
     // "clock" or "system"; "timer" on a key, "agent", "agents" and
     // "agent_warnings" where the service lists them) drawn by the service
@@ -279,6 +287,10 @@ private:
     void startRenders();
     void startSave();
     // Remember the bytes of every picture `set` names that exists in `dir`.
+    // The entry plays an animation (it names one, and the service plays them).
+    bool plays(const QJsonObject &json) const;
+    // A picture or a played animation hides the face and any live screen.
+    bool covered(const QJsonObject &json) const;
     void keepImages(const QJsonObject &set, const QString &dir);
     // Put back, into `dir`/images, any picture `set` names that is missing there.
     void restoreImages(const QJsonObject &set, const QString &dir);

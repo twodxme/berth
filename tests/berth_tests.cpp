@@ -17,6 +17,7 @@
 #include <QtTest>
 
 #include "actionlibrary.h"
+#include "animationimport.h"
 #include "appcatalog.h"
 #include "apprules.h"
 #include "cli.h"
@@ -5191,6 +5192,288 @@ private slots:
         QCOMPARE(info.error(), QString("cannot read sysfs"));
         QVERIFY(info.revision() > revision);
         QCOMPARE(padInfoRows(info.sections(0)).value("serial"), QString("TESTSERIAL01"));
+    }
+
+    // --- Animations ---
+
+    // A set with an animated key (0, still face "Spin" underneath), a
+    // picture (1), a face (2), a timer (3) and a timer under an animation
+    // (4), on a service with `features`.
+    static QJsonObject animSet()
+    {
+        return QJsonObject{
+            {"settings", QJsonObject{{"name", "Anim"}}},
+            {"pages", QJsonArray{QJsonObject{
+                          {"name", "main"},
+                          {"keys", QJsonArray{QJsonObject{{"position", 0}, {"label", "Spin"}, {"icon", "star"},
+                                                          {"animation", "animations/spin.gif"}, {"command", "echo spin"}},
+                                              QJsonObject{{"position", 1}, {"image", "images/p.png"}},
+                                              QJsonObject{{"position", 2}, {"label", "Face"}, {"icon", "dot"}},
+                                              QJsonObject{{"position", 3}, {"live", "timer"}},
+                                              QJsonObject{{"position", 4}, {"live", "timer"},
+                                                          {"animation", "animations/spin.gif"}}}}}}}};
+    }
+    static void loadAnim(QTemporaryDir &dir, FakeEnv &env, Driver *&driver, DeckModel *&model,
+                         const QByteArray &features = "folders,timer,hold,animation")
+    {
+        env.set("FAKE_FEATURES", features);
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        showSet(dir, "anim", animSet());
+        driver = new Driver(fake(), dir.filePath("root"));
+        model = new DeckModel(driver, driver);
+        model->setSetsRoot(dir.filePath("root"));
+        model->checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(!model->features().isEmpty(), 5000);
+        QVERIFY(loadInto(*model, "anim"));
+    }
+
+    void deckAnimationIsShownSetAndUndone()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QVERIFY(model->hasFeature("animation"));
+        const QVariantMap spin = model->item(0);
+        QCOMPARE(spin.value("kind").toString(), QString("animation"));
+        QCOMPARE(spin.value("animation").toString(), QString("animations/spin.gif"));
+        QCOMPARE(spin.value("animationUrl").toString(),
+                 QUrl::fromLocalFile(dir.filePath("root/sets/anim/animations/spin.gif")).toString());
+        // The still face underneath is kept and shown.
+        QCOMPARE(spin.value("label").toString(), QString("Spin"));
+        QCOMPARE(model->item(2).value("animation").toString(), QString());
+
+        model->setAnimation(2, "animations/wave.mp4");
+        QCOMPARE(model->item(2).value("kind").toString(), QString("animation"));
+        QCOMPARE(model->item(2).value("animation").toString(), QString("animations/wave.mp4"));
+        QCOMPARE(model->item(2).value("label").toString(), QString("Face"));
+        QVERIFY(model->isEdited(2));
+        model->undo();
+        QCOMPARE(model->item(2).value("kind").toString(), QString("face"));
+        QCOMPARE(model->item(2).value("animation").toString(), QString());
+        model->redo();
+        QCOMPARE(model->item(2).value("animation").toString(), QString("animations/wave.mp4"));
+        // An empty path takes it off again, as one step.
+        model->setAnimation(2, "");
+        QCOMPARE(model->item(2).value("kind").toString(), QString("face"));
+        model->undo();
+        // Only plain "animations/<file>" paths are taken.
+        const int steps = model->unsavedCount();
+        model->setAnimation(2, "../../etc/passwd");
+        model->setAnimation(2, "/home/someone/clip.gif");
+        model->setAnimation(2, "images/p.png");
+        QCOMPARE(model->unsavedCount(), steps);
+        // Controls have no screen.
+        model->setAnimation(100, "animations/wave.mp4");
+        QCOMPARE(model->item(100).value("kind").toString(), QString("empty"));
+
+        const QJsonObject saved = savedSet(*model, dir);
+        QCOMPARE(keyIn(saved, 2).value("animation").toString(), QString("animations/wave.mp4"));
+        QCOMPARE(keyIn(saved, 0).value("animation").toString(), QString("animations/spin.gif"));
+        QCOMPARE(keyIn(saved, 0).value("command").toString(), QString("echo spin"));
+    }
+
+    void deckClearRemovesTheAnimation()
+    {
+        // Review Focus 5.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        model->clearItem(0);
+        QCOMPARE(model->item(0).value("kind").toString(), QString("empty"));
+        QCOMPARE(model->item(0).value("animation").toString(), QString());
+        QVERIFY(!keyIn(savedSet(*model, dir), 0).contains("animation"));
+        model->undo();
+        QCOMPARE(model->item(0).value("animation").toString(), QString("animations/spin.gif"));
+    }
+
+    void deckAnimationAndPictureOrFaceReplaceEachOther()
+    {
+        // Review Focus 5: no stale animation once a picture or a face is chosen.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        // Animation -> picture.
+        model->setImage(0, "images/q.png");
+        QCOMPARE(model->item(0).value("kind").toString(), QString("image"));
+        QCOMPARE(model->item(0).value("animation").toString(), QString());
+        model->undo();
+        // Animation -> face.
+        model->setFace(0, "bell", "Ring", "red");
+        QCOMPARE(model->item(0).value("kind").toString(), QString("face"));
+        QCOMPARE(model->item(0).value("animation").toString(), QString());
+        model->undo();
+        // Animation -> a live screen.
+        model->setLive(0, "clock");
+        QCOMPARE(model->item(0).value("animation").toString(), QString());
+        QCOMPARE(model->item(0).value("live").toString(), QString("clock"));
+        model->undo();
+        QCOMPARE(model->item(0).value("animation").toString(), QString("animations/spin.gif"));
+        // Picture -> animation: the picture goes.
+        model->setAnimation(1, "animations/spin.gif");
+        QCOMPARE(model->item(1).value("kind").toString(), QString("animation"));
+        QCOMPARE(model->item(1).value("image").toString(), QString());
+        const QJsonObject saved = savedSet(*model, dir);
+        QVERIFY(!keyIn(saved, 1).contains("image"));
+        QVERIFY(!keyIn(saved, 0).contains("live"));
+        QCOMPARE(keyIn(saved, 0).value("animation").toString(), QString("animations/spin.gif"));
+    }
+
+    void deckAnimationHidesWhatItCovers()
+    {
+        // An animation wins over a timer: the key is no timer key then, and a
+        // library entry dropped on it takes the action, not the face.
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QTRY_VERIFY_WITH_TIMEOUT(model->liveScreens(), 5000);
+        QVERIFY(!model->holds(3));
+        // Chosen on a timer key: the timer goes, and the key takes a hold.
+        model->setAnimation(3, "animations/spin.gif");
+        QCOMPARE(model->item(3).value("live").toString(), QString());
+        QVERIFY(model->holds(3));
+        model->undo();
+        // Written by hand with both (key 5), the animation covers the timer.
+        QCOMPARE(model->item(4).value("kind").toString(), QString("animation"));
+        QVERIFY(model->holds(4));
+        model->applyAction(0, terminalEntry());
+        QCOMPARE(model->item(0).value("command").toString(), QString("omarchy-launch-terminal"));
+        QCOMPARE(model->item(0).value("label").toString(), QString("Spin"));
+        QCOMPARE(model->item(0).value("animation").toString(), QString("animations/spin.gif"));
+    }
+
+    void deckAnimationNeedsTheFeature()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model, "folders,timer,hold");
+        QScopedPointer<Driver> owner(driver);
+        QVERIFY(!model->hasFeature("animation"));
+        // An older service draws the still face: so does Berth.
+        QCOMPARE(model->item(0).value("kind").toString(), QString("face"));
+        QCOMPARE(model->item(0).value("animation").toString(), QString("animations/spin.gif"));
+        model->setAnimation(2, "animations/spin.gif");
+        QVERIFY(!model->canUndo());
+        // Kept as it is on save.
+        QCOMPARE(keyIn(savedSet(*model, dir), 0).value("animation").toString(), QString("animations/spin.gif"));
+    }
+
+    void deckPasteIntoAnotherSetCopiesTheAnimation()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QDir().mkpath(dir.filePath("root/sets/anim/animations"));
+        write(dir.filePath("root/sets/anim/animations/spin.gif"), "GIF89a spin");
+        const QJsonObject empty{{"settings", QJsonObject{{"name", "Empty"}}}, {"pages", QJsonArray()}};
+        showSet(dir, "fresh", empty);
+        KeyClipboard clip;
+        model->setClipboard(&clip);
+        QVERIFY(model->copyItem(0));
+        QVERIFY(loadInto(*model, "fresh"));
+        QCOMPARE(model->pasteItem(4), QString());
+        QCOMPARE(model->item(4).value("animation").toString(), QString("animations/spin.gif"));
+        QCOMPARE(readAll(dir.filePath("root/sets/fresh/animations/spin.gif")), QByteArray("GIF89a spin"));
+    }
+
+    // --- AnimationImport ---
+
+    void animationImportCopiesIntoTheSet()
+    {
+        QTemporaryDir dir;
+        const QString src = dir.filePath("Clip One.GIF");
+        write(src, "GIF89a made-up frames");
+        QDir().mkpath(dir.filePath("set"));
+        const QFileInfo before(src);
+        AnimationImport imp;
+        const QString rel = imp.import(src, dir.filePath("set"));
+        QVERIFY2(!rel.isEmpty(), qPrintable(imp.lastError()));
+        QVERIFY2(rel.startsWith("animations/") && rel.endsWith(".gif"), qPrintable(rel));
+        QCOMPARE(rel.size(), 11 + 16 + 4);
+        QCOMPARE(readAll(dir.filePath("set/" + rel)), QByteArray("GIF89a made-up frames"));
+        // The original is untouched.
+        QCOMPARE(readAll(src), QByteArray("GIF89a made-up frames"));
+        QCOMPARE(QFileInfo(src).lastModified(), before.lastModified());
+        // The same file again: the same path; another file: another path.
+        QCOMPARE(imp.import(src, dir.filePath("set")), rel);
+        const QString video = dir.filePath("wave.webm");
+        write(video, "webm bytes");
+        const QString other = imp.import(video, dir.filePath("set"));
+        QVERIFY(other.startsWith("animations/") && other.endsWith(".webm"));
+        QVERIFY(other != rel);
+        // No temp files left beside them.
+        QCOMPARE(QDir(dir.filePath("set/animations")).entryList(QDir::Files | QDir::Hidden).size(), 2);
+    }
+
+    void animationImportRefusesTooBigAndOddFiles()
+    {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("set"));
+        AnimationImport imp;
+        QSignalSpy errors(&imp, &AnimationImport::lastErrorChanged);
+        // One byte over 64 MiB (sparse: nothing is really written).
+        const QString big = dir.filePath("huge.mp4");
+        {
+            QFile f(big);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QVERIFY(f.resize(AnimationImport::MaxBytes + 1));
+        }
+        QCOMPARE(imp.import(big, dir.filePath("set")), QString());
+        QVERIFY2(imp.lastError().contains("64 MiB"), qPrintable(imp.lastError()));
+        QVERIFY(imp.lastError().contains("huge.mp4"));
+        QVERIFY(!QFileInfo::exists(dir.filePath("set/animations")));
+        // Exactly 64 MiB is fine.
+        {
+            QFile f(big);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.resize(AnimationImport::MaxBytes));
+        }
+        QVERIFY(!imp.import(big, dir.filePath("set")).isEmpty());
+        QCOMPARE(imp.lastError(), QString());
+        // Not a kind of animation, not a file, nothing there, no set folder.
+        write(dir.filePath("notes.txt"), "text");
+        QCOMPARE(imp.import(dir.filePath("notes.txt"), dir.filePath("set")), QString());
+        QVERIFY(!imp.lastError().isEmpty());
+        QDir().mkpath(dir.filePath("folder.gif"));
+        QCOMPARE(imp.import(dir.filePath("folder.gif"), dir.filePath("set")), QString());
+        QVERIFY(!imp.lastError().isEmpty());
+        QCOMPARE(imp.import(dir.filePath("missing.gif"), dir.filePath("set")), QString());
+        QVERIFY(!imp.lastError().isEmpty());
+        write(dir.filePath("ok.gif"), "GIF89a");
+        QCOMPARE(imp.import(dir.filePath("ok.gif"), dir.filePath("no-such-set")), QString());
+        QVERIFY(!imp.lastError().isEmpty());
+        QVERIFY(errors.count() > 0);
+    }
+
+    void animationImportKnowsItsKinds()
+    {
+        AnimationImport imp;
+        for (const char *name : {"a.gif", "a.WEBP", "a.png", "a.apng", "a.mp4", "a.webm", "a.mov", "a.mkv", "a.m4v",
+                                 "a.avi"})
+            QVERIFY2(!imp.localAnimationPath(QUrl::fromLocalFile(QString("/x/") + name)).isEmpty(), name);
+        QCOMPARE(imp.localAnimationPath(QUrl::fromLocalFile("/x/a.txt")), QString());
+        QCOMPARE(imp.localAnimationPath(QUrl("https://example.com/a.gif")), QString());
+        QVERIFY(imp.isVideo("animations/abc.mp4"));
+        QVERIFY(imp.isVideo("animations/abc.MKV"));
+        QVERIFY(!imp.isVideo("animations/abc.gif"));
+        QVERIFY(!imp.isVideo("animations/abc.webp"));
     }
 };
 

@@ -13,6 +13,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#include "animationimport.h"
 #include "appcatalog.h"
 #include "driver.h"
 #include "keyclipboard.h"
@@ -28,8 +29,8 @@ constexpr qint64 MaxKeptImageBytes = 4 * 1024 * 1024;
 const QString SetPrefix = QStringLiteral("set:");
 const QString FolderPrefix = QStringLiteral("folder:");
 // What a key shows, then everything it shows and does (emptied by a clear).
-const char *const FaceFields[] = {"image", "icon", "icon_image", "live", "label", "color"};
-const char *const Contents[] = {"image", "icon",    "icon_image", "live",
+const char *const FaceFields[] = {"animation", "image", "icon", "icon_image", "live", "label", "color"};
+const char *const Contents[] = {"animation", "image", "icon",    "icon_image", "live",
                                 "label", "color",   "command",    "action", "timer_seconds",
                                 "hold_command", "hold_action", "agent_slot", "toggle_file"};
 // The live screens every service that draws live screens draws (a set
@@ -379,15 +380,27 @@ QJsonObject reidentified(QJsonObject json, int index)
     return json;
 }
 
-// A set-relative picture path of the one plain form ever written
-// ("images/<file>" or "icons/<file>").
-bool plainPicture(const QString &path)
+// A set-relative path of the one plain form ever written: "<folder>/<file>",
+// the folder one of `folders`.
+bool plainPath(const QString &path, std::initializer_list<const char *> folders)
 {
     const QStringList parts = path.split('/');
-    return parts.size() == 2 && (parts[0] == QLatin1String("images") || parts[0] == QLatin1String("icons"))
+    return parts.size() == 2
+        && std::any_of(folders.begin(), folders.end(), [&](const char *f) { return parts[0] == QLatin1String(f); })
         && !parts[1].isEmpty() && parts[1] != "." && parts[1] != "..";
 }
-const char *const PictureFields[] = {"image", "icon_image"};
+// A picture ("images/<file>", "icons/<file>") or an animation
+// ("animations/<file>") a set names.
+bool plainPicture(const QString &path) { return plainPath(path, {"images", "icons", "animations"}); }
+bool plainAnimation(const QString &path) { return plainPath(path, {"animations"}); }
+// The files a key names that a copy carries with it.
+const char *const PictureFields[] = {"image", "icon_image", "animation"};
+// How big a file a copy or paste carries: an animation as big as the
+// service plays.
+qint64 maxCarried(const QString &path)
+{
+    return plainAnimation(path) ? AnimationImport::MaxBytes : MaxKeptImageBytes;
+}
 }  // namespace
 
 DeckModel::DeckModel(Driver *driver, QObject *parent) : QObject(parent), m_driver(driver)
@@ -765,7 +778,8 @@ void DeckModel::applyHoldAction(int index, const QVariantMap &entry)
 
 QVariantMap DeckModel::item(int index) const
 {
-    QVariantMap result{{"kind", "empty"}, {"image", QString()}, {"icon", QString()}, {"iconImage", QString()},
+    QVariantMap result{{"kind", "empty"}, {"animation", QString()}, {"animationUrl", QString()},
+                       {"image", QString()}, {"icon", QString()}, {"iconImage", QString()},
                        {"iconImageUrl", QString()}, {"live", QString()}, {"label", QString()},
                        {"color", QString()}, {"action", "none"}, {"command", QString()}, {"target", QString()},
                        {"other", QString()}, {"timerSeconds", 0}, {"agentSlot", 0}, {"hasHold", false}, {"edited", false},
@@ -779,11 +793,16 @@ QVariantMap DeckModel::item(int index) const
                   command = json.value("command").toString(), action = json.value("action").toString(),
                   iconImage = json.value("icon_image").toString(), live = json.value("live").toString();
     // Controls have no screen, so their face fields never make them "face".
-    // A live screen is a face the service draws.
+    // A live screen is a face the service draws. An animation wins over
+    // all, where the service plays them (else it draws what is underneath).
     const bool screen = isScreen(index);
-    result["kind"] = !screen ? "empty" : !image.isEmpty() ? "image"
+    const QString animation = json.value("animation").toString();
+    result["kind"] = !screen ? "empty" : plays(json) ? "animation" : !image.isEmpty() ? "image"
                      : (!icon.isEmpty() || !iconImage.isEmpty() || !label.isEmpty() || !color.isEmpty()
                         || !live.isEmpty()) ? "face" : "empty";
+    result["animation"] = animation;
+    if (plainAnimation(animation) && !setPath().isEmpty())
+        result["animationUrl"] = QUrl::fromLocalFile(QDir(setPath()).filePath(animation)).toString();
     result["image"] = image;
     result["icon"] = icon;
     result["iconImage"] = iconImage;
@@ -888,6 +907,7 @@ void DeckModel::setFace(int index, const QString &icon, const QString &label, co
         put(json, "label", label);
         put(json, "color", color);
         json.remove("image");
+        json.remove("animation");
     });
 }
 
@@ -898,9 +918,37 @@ void DeckModel::setImage(int index, const QString &relativePath)
     keepImages(QJsonObject{{"controls", QJsonArray{QJsonObject{{"image", relativePath}}}}}, setPath());
     edit(index, [&](QJsonObject &json) {
         put(json, "image", relativePath);
+        json.remove("animation");
         json.remove("icon");
         json.remove("icon_image");
         json.remove("color");
+        json.remove("live");
+        json.remove("timer_seconds");
+        json.remove("agent_slot");
+    });
+}
+
+bool DeckModel::plays(const QJsonObject &json) const
+{
+    return !json.value("animation").toString().isEmpty() && hasFeature("animation");
+}
+
+bool DeckModel::covered(const QJsonObject &json) const
+{
+    return !json.value("image").toString().isEmpty() || plays(json);
+}
+
+void DeckModel::setAnimation(int index, const QString &relativePath)
+{
+    if (!isScreen(index) || !hasFeature("animation") || !(relativePath.isEmpty() || plainAnimation(relativePath)))
+        return;
+    edit(index, [&](QJsonObject &json) {
+        put(json, "animation", relativePath);
+        if (relativePath.isEmpty())
+            return;
+        // It hides the picture and any live screen; the icon, title and
+        // colour stay as the still the pad shows meanwhile.
+        json.remove("image");
         json.remove("live");
         json.remove("timer_seconds");
         json.remove("agent_slot");
@@ -937,8 +985,10 @@ void DeckModel::setLive(int index, const QString &kind)
             json.remove("agent_slot");
         else if (was != "agent" || !json.contains("agent_slot"))
             json.insert("agent_slot", freeSlot);
-        if (!kind.isEmpty())
+        if (!kind.isEmpty()) {
             json.remove("image");
+            json.remove("animation");
+        }
         // What the old screen brought goes with it: a timer's length, and
         // the agents' jump unless the press was changed meanwhile.
         if (was == "timer" && kind != "timer")
@@ -968,8 +1018,7 @@ void DeckModel::setLive(int index, const QString &kind)
 bool DeckModel::isTimerKey(int index) const
 {
     const QJsonObject key = current(m_set, index);
-    return key.value("live").toString() == "timer" && key.value("image").toString().isEmpty()
-        && drawsLive(index, "timer");
+    return key.value("live").toString() == "timer" && !covered(key) && drawsLive(index, "timer");
 }
 
 void DeckModel::setTimerSeconds(int index, int seconds)
@@ -984,8 +1033,7 @@ void DeckModel::setTimerSeconds(int index, int seconds)
 bool DeckModel::isAgentKey(int index) const
 {
     const QJsonObject entry = current(m_set, index);
-    return entry.value("live").toString() == "agent" && entry.value("image").toString().isEmpty()
-        && drawsLive(index, "agent");
+    return entry.value("live").toString() == "agent" && !covered(entry) && drawsLive(index, "agent");
 }
 
 void DeckModel::setAgentSlot(int index, int slot)
@@ -1033,7 +1081,7 @@ void DeckModel::applyAction(int index, const QVariantMap &entry)
     // (the save keeps it, as it keeps pictures) when a face will show it;
     // without one the entry's built-in icon stands in.
     const bool takesFace = std::any_of(indices.cbegin(), indices.cend(), [this](int at) {
-        return isScreen(at) && current(m_set, at).value("image").toString().isEmpty();
+        return isScreen(at) && !covered(current(m_set, at));
     });
     QString iconImage;
     const QString desktopId = entry.value("desktopId").toString();
@@ -1045,7 +1093,7 @@ void DeckModel::applyAction(int index, const QVariantMap &entry)
     editMany(indices, [&](int at, QJsonObject &json) {
         if (at == index)
             putAction(json, kind, value);
-        if (!isScreen(at) || !json.value("image").toString().isEmpty())
+        if (!isScreen(at) || covered(json))
             return;
         put(json, "icon", entry.value("icon").toString());
         put(json, "icon_image", iconImage);
@@ -1450,10 +1498,11 @@ QString DeckModel::pasteItem(int index)
                 continue;
             if (otherSet && !pictures.contains(path) && !placed.contains(path)) {
                 // Not taken at copy time (too big, or unreadable then): read
-                // it from the set it came from now.
+                // it from the set it came from now. An animation, named by
+                // its own bytes, is only read now when bigger than a picture.
                 const QString source = setPathOf(m_clipboard->sourceSet());
                 QFile file(QDir(source).filePath(path));
-                if (!source.isEmpty() && file.size() <= MaxKeptImageBytes && file.open(QIODevice::ReadOnly))
+                if (!source.isEmpty() && file.size() <= maxCarried(path) && file.open(QIODevice::ReadOnly))
                     pictures.insert(path, file.readAll());
             }
             const auto bytes = pictures.constFind(path);
@@ -1525,8 +1574,10 @@ QString DeckModel::placePicture(const QString &path, const QByteArray &bytes)
         QSaveFile file(target);
         if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
             return path;
-        // A save puts this back if the service prunes it.
-        m_images.insert(candidate, bytes);
+        // A save puts this back if the service prunes it (it keeps
+        // animations: they are not held).
+        if (!plainAnimation(candidate))
+            m_images.insert(candidate, bytes);
         return candidate;
     }
     return path;

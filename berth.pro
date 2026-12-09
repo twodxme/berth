@@ -6,6 +6,7 @@ TEMPLATE = app
 
 HEADERS += \
     src/actionlibrary.h \
+    src/animationimport.h \
     src/appcatalog.h \
     src/apprules.h \
     src/cli.h \
@@ -29,6 +30,7 @@ HEADERS += \
 
 SOURCES += \
     src/actionlibrary.cpp \
+    src/animationimport.cpp \
     src/appcatalog.cpp \
     src/apprules.cpp \
     src/cli.cpp \
