@@ -694,6 +694,8 @@ Item {
                                 fillMode: Image.PreserveAspectCrop
                                 playing: animationPreview.playing
                                 cache: false
+                                // A big GIF decodes off the window's thread.
+                                asynchronous: true
                                 smooth: true
                             }
                             // QtMultimedia may be missing: loaded on demand.
@@ -741,8 +743,20 @@ Item {
                                     unit: inspector.unit
                                     primary: true
                                     text: qsTr("Choose animation…")
+                                    // One copy at a time.
+                                    enabled: !animations.busy
                                     onClicked: inspector.chooseAnimation(inspector.index)
                                 }
+                            }
+                            // A chosen file is being copied into the set.
+                            Text {
+                                objectName: "animationCopying"
+                                visible: animations.busy
+                                width: parent.width
+                                elide: Text.ElideRight
+                                text: qsTr("Copying…")
+                                color: "#c7c7cc"
+                                font.pixelSize: 11
                             }
                             Text {
                                 objectName: "animationHint"

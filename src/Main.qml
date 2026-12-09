@@ -115,18 +115,14 @@ ApplicationWindow {
         picker.openAnimation()
     }
 
-    // The animation is copied into the set (the user's file stays as it
-    // is) and the key plays it.
+    // The animation is copied into the set in the background (the user's
+    // file stays as it is); once there the key plays it (see the
+    // Connections on animations).
     function takeAnimation(index, path) {
         if (!isScreen(index) || !deck.folder)
             return
         deck.selected = index
-        const relative = animations["import"](path, deck.setPath)
-        if (!relative) {
-            problem = animations.lastError || qsTr("Cannot use that file as an animation.")
-            return
-        }
-        deck.setAnimation(index, relative)
+        animations.start(path, deck.setPath, index)
     }
 
     function cropPicture(index, path) {
@@ -260,6 +256,17 @@ ApplicationWindow {
         function onPicked(path) { win.cropPicture(win.pickTarget, path) }
         function onAnimationPicked(path) { win.takeAnimation(win.pickTarget, path) }
         function onFailed(message) { win.problem = message }
+    }
+
+    Connections {
+        target: animations
+        // Only into the set it was copied for: another set opened meanwhile
+        // keeps its keys as they are.
+        function onImported(index, relative, setPath) {
+            if (setPath === deck.setPath)
+                deck.setAnimation(index, relative)
+        }
+        function onImportFailed(message) { win.problem = message || qsTr("Cannot use that file as an animation.") }
     }
 
     Shortcut {

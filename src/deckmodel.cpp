@@ -1366,7 +1366,7 @@ void DeckModel::renderPreview(int index)
     m_renderQueue.append({path, index, key, m_folder,
                           iconImage.isEmpty() || setPath().isEmpty() ? QString() : QDir(setPath()).filePath(iconImage),
                           // Only a kind the service draws there; a picture hides it anyway.
-                          key.value("image").toString().isEmpty() && drawsLive(index, key.value("live").toString())
+                          !covered(key) && drawsLive(index, key.value("live").toString())
                               ? key.value("live").toString() : QString()});
     startRenders();
 }

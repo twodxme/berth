@@ -5354,6 +5354,31 @@ private slots:
         QCOMPARE(model->item(0).value("animation").toString(), QString("animations/spin.gif"));
     }
 
+    void deckAnimationPreviewAsksForNoLiveScreenUnderIt()
+    {
+        // Key 5's timer is hidden by its animation: its preview is the
+        // animation's first frame, not a timer.
+        QTemporaryDir dir;
+        FakeEnv env;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver *driver;
+        DeckModel *model;
+        loadAnim(dir, env, driver, model);
+        QScopedPointer<Driver> owner(driver);
+        QTRY_VERIFY_WITH_TIMEOUT(model->liveScreens(), 5000);
+        auto renders = [&](int position) {
+            QStringList found;
+            for (const QString &line : callsLogged(dir.filePath("log")))
+                if (line.startsWith("render-key") && line.contains(QRegularExpression(QString("\"position\":%1[,}]").arg(position))))
+                    found << line;
+            return found;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(!renders(4).isEmpty() && !renders(3).isEmpty(), 5000);
+        for (const QString &line : renders(4))
+            QVERIFY2(!line.contains("--live"), qPrintable(line));
+        QVERIFY(renders(3).last().contains("--live timer"));
+    }
+
     void deckAnimationNeedsTheFeature()
     {
         QTemporaryDir dir;
@@ -5460,6 +5485,49 @@ private slots:
         QCOMPARE(imp.import(dir.filePath("ok.gif"), dir.filePath("no-such-set")), QString());
         QVERIFY(!imp.lastError().isEmpty());
         QVERIFY(errors.count() > 0);
+    }
+
+    void animationImportCopiesOffTheWindowThread()
+    {
+        // start(): the copy runs in the background; imported or importFailed
+        // says how it went, with the screen and the set folder it was for.
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("set"));
+        const QString src = dir.filePath("wave.webm");
+        write(src, QByteArray(3 * 1024 * 1024 + 17, 'w'));
+        AnimationImport imp;
+        QSignalSpy imported(&imp, &AnimationImport::imported);
+        QSignalSpy failed(&imp, &AnimationImport::importFailed);
+        QSignalSpy busy(&imp, &AnimationImport::busyChanged);
+        imp.start(src, dir.filePath("set"), 7);
+        QVERIFY(imp.busy());
+        QCOMPARE(imported.count(), 0);
+        QVERIFY(imported.wait(5000));
+        QVERIFY(!imp.busy());
+        QCOMPARE(busy.count(), 2);
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(imported.at(0).at(0).toInt(), 7);
+        const QString rel = imported.at(0).at(1).toString();
+        QVERIFY(rel.startsWith("animations/") && rel.endsWith(".webm"));
+        QCOMPARE(imported.at(0).at(2).toString(), dir.filePath("set"));
+        QCOMPARE(readAll(dir.filePath("set/" + rel)), readAll(src));
+        // The sync path names it the same; no temp file is left behind.
+        QCOMPARE(imp.import(src, dir.filePath("set")), rel);
+        QCOMPARE(QDir(dir.filePath("set/animations")).entryList(QDir::Files | QDir::Hidden), QStringList{rel.mid(11)});
+
+        // Too big: refused in the background too, nothing copied.
+        const QString big = dir.filePath("huge.mp4");
+        {
+            QFile f(big);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QVERIFY(f.resize(AnimationImport::MaxBytes + 1));
+        }
+        imp.start(big, dir.filePath("set"), 2);
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.at(0).at(0).toString(),
+                 QString("huge.mp4 is too big for a key: animations can be up to 64 MiB."));
+        QCOMPARE(imported.count(), 1);
+        QCOMPARE(QDir(dir.filePath("set/animations")).entryList(QDir::Files | QDir::Hidden).size(), 1);
     }
 
     void animationImportKnowsItsKinds()

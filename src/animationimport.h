@@ -10,6 +10,8 @@
 class AnimationImport : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+    // A copy started with start() is still running.
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
 
 public:
     // The pad service's own cap (MAX_ANIMATION_BYTES): bigger files are
@@ -22,6 +24,11 @@ public:
     // "animations/<hash>.<suffix>" relative to the set folder (the same file
     // twice: the same path), or "" with lastError set. The copy is atomic.
     Q_INVOKABLE QString import(QString sourcePath, QString setFolderPath);
+    // The same copy off the window's thread: imported(index, relative,
+    // setFolderPath) or importFailed(message) when done. `index` is passed
+    // back as it is (the screen it is for).
+    Q_INVOKABLE void start(const QString &sourcePath, const QString &setFolderPath, int index);
+    bool busy() const { return m_running > 0; }
     // The local path of a dropped URL when its suffix is a kind of
     // animation, else "".
     Q_INVOKABLE QString localAnimationPath(const QUrl &url) const;
@@ -33,8 +40,12 @@ public:
 
 signals:
     void lastErrorChanged();
+    void busyChanged();
+    void imported(int index, const QString &relative, const QString &setFolderPath);
+    void importFailed(const QString &message);
 
 private:
     QString fail(const QString &message);
     QString m_lastError;
+    int m_running = 0;
 };

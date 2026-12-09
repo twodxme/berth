@@ -501,6 +501,9 @@ int main(int argc, char *argv[])
             "oMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKFOqXMlSZEAAIfkEAQwAAQAsAAAAACAAIACBKp2PAAAAAAAAAAAA"
             "CDUAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYsYM2rcyLGjx48gQ4ocSbKkyZMoU6pcyVJkQAA7"));
         writeFile(animVideo, "not really a video, only made-up bytes\n");
+        // 60 MiB (sparse), so its copy into the set takes a moment.
+        if (QFile video(animVideo); video.open(QIODevice::ReadWrite))
+            video.resize(60LL * 1024 * 1024);
         QFile huge(animHuge);
         if (huge.open(QIODevice::WriteOnly))
             huge.resize(AnimationImport::MaxBytes + 1);
@@ -3791,9 +3794,22 @@ int main(int argc, char *argv[])
             if (QQuickItem *tab = findText(keyEditor, "Animation"))
                 clickItem(tab);
             QTest::qWait(300);
-            if (QQuickItem *choose = findItem(keyEditor, "chooseAnimation"))
+            QQuickItem *choose = findItem(keyEditor, "chooseAnimation");
+            if (choose)
                 clickItem(choose);
-            QTest::qWait(2500);
+            // The copy runs in the background: the window says so, keeps
+            // drawing, and the key takes the animation once it is there.
+            QQuickItem *copying = findItem(keyEditor, "animationCopying");
+            const bool sawCopying = QTest::qWaitFor([&] { return shown(copying); }, 3000);
+            const bool chooseOff = choose && !choose->isEnabled();
+            const QString during = deck.item(3).value("animation").toString();
+            grab(scenario + "-copying");
+            const bool done = QTest::qWaitFor([&] { return !animations.busy(); }, 10000);
+            report("%s: copying shown=%d choose off=%d animation while copying='%s' done=%d copying hidden=%d %s\n",
+                   qPrintable(scenario), int(sawCopying), int(chooseOff), qPrintable(during), int(done),
+                   int(!shown(copying)),
+                   sawCopying && chooseOff && during.isEmpty() && done && !shown(copying) ? "OK" : "FAILED");
+            QTest::qWait(2000);
             const QString animation = deck.item(3).value("animation").toString();
             QQuickItem *still = findItem(keyEditor, "animationStill");
             const QImage shownStill(QUrl(still ? still->property("source").toUrl() : QUrl()).toLocalFile());
