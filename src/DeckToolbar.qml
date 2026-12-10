@@ -28,6 +28,7 @@ Item {
     signal revertRequested()
     signal makeLiveRequested()
     signal shortcutsRequested()
+    signal aboutBerthRequested()
 
     objectName: "toolbar"
     implicitHeight: unit * 7
@@ -141,6 +142,37 @@ Item {
             text: toolbar.status === "live" ? qsTr("Save to pad") : qsTr("Save")
             enabled: toolbar.unsaved && !toolbar.serviceBlocked
             onClicked: toolbar.saveRequested()
+        }
+
+        // A quiet way in to About Berth (also Shift+F1).
+        AbstractButton {
+            id: aboutButton
+            objectName: "aboutBerthButton"
+            text: "i"
+            focusPolicy: Qt.TabFocus
+            Accessible.name: qsTr("About Berth")
+            implicitWidth: toolbar.unit * 4
+            implicitHeight: toolbar.unit * 4
+            onClicked: toolbar.aboutBerthRequested()
+            ToolTip.visible: hovered
+            ToolTip.delay: 600
+            ToolTip.text: qsTr("About Berth")
+            contentItem: Label {
+                text: aboutButton.text
+                color: aboutButton.hovered ? Greys.text : Greys.textDim
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            }
+            background: Rectangle {
+                radius: height / 2
+                color: Qt.rgba(1, 1, 1, aboutButton.pressed ? 0.14 : aboutButton.hovered ? 0.10 : 0)
+                border.width: 1
+                border.color: aboutButton.visualFocus ? theme.accent : Qt.rgba(1, 1, 1, 0.14)
+                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            }
         }
 
         // A quiet way in to the keyboard shortcuts (also `?`).

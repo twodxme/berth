@@ -574,10 +574,11 @@ int main(int argc, char *argv[])
     if (scenario == "about-pad-old")
         qputenv("FAKE_FEATURES", "timer,agents,folders,pad-actions,toggles");
     // A streamdock that predates `sets`: every call fails as too old.
-    if (scenario == "status-tooold" || scenario == "pad-tooold" || scenario.endsWith("first-start-tooold"))
+    if (scenario == "status-tooold" || scenario == "pad-tooold" || scenario.endsWith("first-start-tooold")
+        || scenario == "about-berth-tooold")
         qputenv("FAKE_OLD", "1");
     // first-start-tooold's says which version it is.
-    if (scenario.endsWith("first-start-tooold"))
+    if (scenario.endsWith("first-start-tooold") || scenario == "about-berth-tooold")
         qputenv("FAKE_VERSION", "0.1.0");
     // Everything the pad program 0.6.0 lists: the knob's direction and the
     // new agent actions among it.
@@ -694,6 +695,7 @@ int main(int argc, char *argv[])
     // k: the CLI is missing, as before the service cut-over (and on a first
     // start without the pad program).
     const QString program = scenario == "k" || scenario == "status-missing" || scenario.endsWith("first-start-missing")
+                                        || scenario == "about-berth-missing"
                                 ? root + "/no-such-streamdock"
                                             : QString(HARNESS_DIR) + "/../fake-streamdock";
     // l: the service is down and its live folder is gone.
@@ -4820,6 +4822,124 @@ int main(int argc, char *argv[])
             report("about-pad: from ? open=%d shortcuts closed=%d %s\n", card && card->isVisible(),
                    !(shortcuts && shortcuts->isVisible()),
                    card && card->isVisible() && !(shortcuts && shortcuts->isVisible()) ? "OK" : "FAILED");
+        }
+    } else if (scenario.startsWith("about-berth") || scenario == "de-about-berth-small") {
+        // About Berth: from Shift+F1, from the toolbar's entry and from the
+        // "?"; the same card while the pad program is missing or too old.
+        const bool de = scenario.startsWith("de-"), small = scenario.endsWith("small");
+        const bool missing = scenario == "about-berth-missing", old = scenario == "about-berth-tooold";
+        if (small) {
+            window->resize(900, 640);
+            QTest::qWait(300);
+        }
+        QTest::qWait(800);
+        QObject *root = engine.rootObjects().first();
+        auto cardOf = [&]() -> QQuickItem * {
+            QObject *o = root->findChild<QObject *>("aboutBerthDialog");
+            return o ? o->property("background").value<QQuickItem *>() : nullptr;
+        };
+        auto isOpen = [&] {
+            QQuickItem *card = cardOf();
+            return card && card->isVisible() && card->opacity() > 0.99;
+        };
+        auto text = [&](const QString &name) {
+            QQuickItem *it = item(name);
+            return it && it->isVisible() ? it->property("text").toString() : QString("<hidden>");
+        };
+        key(Qt::Key_F1, Qt::ShiftModifier);
+        QTest::qWait(700);
+        const bool openByKey = isOpen();
+        QQuickItem *card = cardOf();
+        const QString padProgram = text("aboutBerthPadProgram");
+        const QString wantPad = missing ? (de ? "streamdock: nicht installiert" : "streamdock: not installed")
+                                        : old ? (de ? "streamdock 0.1.0: zu alt" : "streamdock 0.1.0: too old")
+                                              : "streamdock 0.6.0";
+        // The version is the constant `berth --version` prints.
+        const QString wantVersion = QString("Version ") + BERTH_VERSION;
+        const QString wantTagline = de ? "Bearbeite, was dein Stream Dock N1 zeigt." : "Edit what your Stream Dock N1 shows.";
+        const QString wantAuthor = de ? "Von Tim Steuer" : "Made by Tim Steuer";
+        const QString wantLicense = de ? "MIT-Lizenz" : "MIT License";
+        const QString wantPadCredit = de ? "Pad-Programm: streamdock, basierend auf stevemurr/streamdock von Steve Murr"
+                                         : "Pad program: streamdock, based on stevemurr/streamdock by Steve Murr";
+        QStringList bad;
+        if (text("aboutBerthName") != "Berth")
+            bad << "name";
+        if (text("aboutBerthVersion") != wantVersion)
+            bad << "version";
+        if (text("aboutBerthTagline") != wantTagline)
+            bad << "tagline";
+        if (text("aboutBerthAuthor") != wantAuthor)
+            bad << "author";
+        if (!text("aboutBerthGithub").contains("github.com/twodxme/berth")
+            || !text("aboutBerthWebsite").contains("twodxme.com/berth"))
+            bad << "links";
+        if (text("aboutBerthLicense") != wantLicense)
+            bad << "license";
+        if (text("aboutBerthCreditPad") != wantPadCredit)
+            bad << "pad credit";
+        if (text("aboutBerthCreditQt") != (de ? "Gebaut mit Qt 6" : "Built with Qt 6"))
+            bad << "qt credit";
+        if (text("aboutBerthCreditOmarchy") != (de ? "Gemacht für Omarchy" : "Made for Omarchy"))
+            bad << "omarchy credit";
+        if (padProgram != wantPad)
+            bad << QString("pad program '%1'").arg(padProgram);
+        QQuickItem *icon = item("aboutBerthIcon");
+        if (!icon || icon->property("status").toInt() != 1 /* Image.Ready */ || icon->width() < 90)
+            bad << "icon";
+        // Everything inside the card, the card inside the window, nothing scrolling.
+        if (card) {
+            const QRectF box = card->mapRectToScene(QRectF(0, 0, card->width(), card->height()));
+            if (!QRectF(0, 0, window->width(), window->height()).contains(box))
+                bad << "card outside the window";
+            for (const char *name : {"aboutBerthName", "aboutBerthVersion", "aboutBerthTagline", "aboutBerthAuthor",
+                                     "aboutBerthGithub", "aboutBerthWebsite", "aboutBerthLicense", "aboutBerthCreditPad",
+                                     "aboutBerthCreditQt", "aboutBerthCreditOmarchy", "aboutBerthPadProgram",
+                                     "aboutBerthClose"})
+                if (QQuickItem *it = item(name))
+                    if (!box.contains(it->mapRectToScene(QRectF(0, 0, it->width(), it->height()))))
+                        bad << QString("%1 outside").arg(name);
+        }
+        QQuickItem *closeButton = item("aboutBerthClose");
+        if (!closeButton || !closeButton->hasActiveFocus())
+            bad << "Close has no focus";
+        // An open dialog counts: the window's own keys are off (Q does not quit).
+        const bool counted = root->property("dialogOpen").toBool();
+        report("%s: Shift+F1 open=%d dialogOpen=%d problems=[%s] %s\n", qPrintable(scenario), openByKey, counted,
+               qPrintable(bad.join(", ")), openByKey && counted && bad.isEmpty() ? "OK" : "FAILED");
+        grab(scenario);
+        // Esc closes it.
+        key(Qt::Key_Escape);
+        QTest::qWait(500);
+        const bool closedByEsc = !isOpen();
+        // The toolbar's entry opens it; its Close button closes it.
+        if (QQuickItem *entry = item("aboutBerthButton"))
+            clickItem(entry);
+        QTest::qWait(600);
+        const bool openByButton = isOpen();
+        if (QQuickItem *close = item("aboutBerthClose"))
+            clickItem(close);
+        QTest::qWait(500);
+        const bool closedByButton = !isOpen();
+        // The "?" has its entry, which replaces the list with About Berth.
+        if (QQuickItem *help = item("shortcutsButton"))
+            clickItem(help);
+        QTest::qWait(500);
+        if (QQuickItem *entry = item("shortcutsAboutBerth"))
+            clickItem(entry);
+        QTest::qWait(700);
+        const bool openByHelp = isOpen();
+        QObject *shortcuts = root->findChild<QObject *>("shortcutsOverlay");
+        QQuickItem *list = shortcuts ? shortcuts->property("background").value<QQuickItem *>() : nullptr;
+        const bool listClosed = !(list && list->isVisible());
+        key(Qt::Key_Escape);
+        QTest::qWait(500);
+        report("%s: Esc closes=%d toolbar entry opens=%d Close closes=%d from ? opens=%d list closed=%d %s\n",
+               qPrintable(scenario), closedByEsc, openByButton, closedByButton, openByHelp, listClosed,
+               closedByEsc && openByButton && closedByButton && openByHelp && listClosed && !isOpen() ? "OK" : "FAILED");
+        // While blocked, the edit keys stay off but this card opened all the same.
+        if (missing || old) {
+            const bool blocked = root->property("serviceBlocked").toBool();
+            report("%s: serviceBlocked=%d %s\n", qPrintable(scenario), blocked, blocked ? "OK" : "FAILED");
         }
     } else if (scenario == "de-shortcuts-small") {
         // German at the smallest window: the shortcuts card fits inside the

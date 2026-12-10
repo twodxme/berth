@@ -17,6 +17,8 @@ DialogCard {
 
     // About this pad was clicked: the window opens it.
     signal aboutRequested()
+    // About Berth was clicked.
+    signal aboutBerthRequested()
 
     ColumnLayout {
         // Fills the card, so a card capped to the window shrinks the list.
@@ -66,6 +68,7 @@ DialogCard {
                         { keys: qsTr("Ctrl+Shift+Z"), what: qsTr("Redo") },
                         { keys: qsTr("Esc"), what: qsTr("Leave a field (keeps what you typed), close a menu, or clear the selection") },
                         { keys: "F1", what: qsTr("About this pad") },
+                        { keys: qsTr("Shift+F1"), what: qsTr("About Berth") },
                         { keys: "?", what: qsTr("Show or hide this list") },
                         { keys: "Q", what: qsTr("Quit (asks first with unsaved edits)") }
                     ]
@@ -114,12 +117,21 @@ DialogCard {
             text: qsTr("Drag a key onto another to swap them. Right-click an item for Cut, Copy, Paste and Clear.")
         }
 
-        // Which pad this is, from the "?" too.
-        InspectorButton {
-            objectName: "shortcutsAbout"
-            unit: overlay.unit
-            text: qsTr("About this pad")
-            onClicked: overlay.aboutRequested()
+        // Which pad this is, and about Berth itself, from the "?" too.
+        RowLayout {
+            spacing: overlay.unit
+            InspectorButton {
+                objectName: "shortcutsAbout"
+                unit: overlay.unit
+                text: qsTr("About this pad")
+                onClicked: overlay.aboutRequested()
+            }
+            InspectorButton {
+                objectName: "shortcutsAboutBerth"
+                unit: overlay.unit
+                text: qsTr("About Berth")
+                onClicked: overlay.aboutBerthRequested()
+            }
         }
     }
 }

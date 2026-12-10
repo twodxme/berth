@@ -1,3 +1,4 @@
+#include "berth_version.h"
 #include <QDir>
 #include <QImage>
 #include <QImageReader>
@@ -4998,6 +4999,26 @@ private slots:
         QVERIFY(failed.wait(5000));
         QCOMPARE(failed.first().at(0).toString(), QString("info"));
         QCOMPARE(failed.first().at(1).toString(), Driver::tooOldMessage());
+    }
+
+    void aboutBerthShowsTheVersionOfBerthVersion()
+    {
+        // The dialog reads padInfo.berthVersion; the window and the harness
+        // build PadInfo from BERTH_VERSION, the constant `berth --version`
+        // prints. It is never typed twice.
+        PadInfo info(nullptr, BERTH_VERSION);
+        QCOMPARE(info.berthVersion(), QString(BERTH_VERSION));
+        QString printed, errors;
+        QTextStream o(&printed), e(&errors);
+        QCOMPARE(runCli({"--version"}, o, e), 0);
+        o.flush();
+        QCOMPARE(printed.trimmed(), QString("berth ") + info.berthVersion());
+        // The About Berth card shows that string, translated around it.
+        QFile qml(QFINDTESTDATA("../src/AboutBerthDialog.qml"));
+        QVERIFY(qml.open(QIODevice::ReadOnly));
+        const QString source = QString::fromUtf8(qml.readAll());
+        QVERIFY(source.contains("padInfo.berthVersion"));
+        QVERIFY(!source.contains(BERTH_VERSION));
     }
 
     void padInfoShowsTheRows()

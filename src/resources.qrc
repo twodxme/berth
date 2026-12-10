@@ -38,6 +38,8 @@
         <file alias="appname.js">appname.js</file>
         <file alias="AppRulesDialog.qml">AppRulesDialog.qml</file>
         <file alias="AboutPadDialog.qml">AboutPadDialog.qml</file>
+        <file alias="AboutBerthDialog.qml">AboutBerthDialog.qml</file>
+        <file alias="berth.svg">../pkgbuild/berth.svg</file>
         <file alias="actions.json">actions.json</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/de.json">i18n/de.json</file>

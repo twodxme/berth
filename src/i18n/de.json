@@ -348,5 +348,21 @@
 "Rename the open set": "Den geöffneten Satz umbenennen",
 "Delete the open set (asks first)": "Den geöffneten Satz löschen (fragt vorher nach)",
 "“%1” is no longer on disk. Save as a new set makes it again, with your edits.": "„%1“ ist nicht mehr auf der Festplatte. „Als neuen Satz speichern“ legt ihn mit deinen Änderungen neu an.",
-"A “Jump to agent by title” needs both a machine and a title. Fill in both, then save again.": "„Zum Agenten nach Titel springen“ braucht einen Rechner und einen Titel. Fülle beides aus und speichere dann erneut."
+"A “Jump to agent by title” needs both a machine and a title. Fill in both, then save again.": "„Zum Agenten nach Titel springen“ braucht einen Rechner und einen Titel. Fülle beides aus und speichere dann erneut.",
+"About Berth": "Über Berth",
+"Shift+F1": "Umschalt+F1",
+"Close": "Schließen",
+"Version %1": "Version %1",
+"Edit what your Stream Dock N1 shows.": "Bearbeite, was dein Stream Dock N1 zeigt.",
+"Made by Tim Steuer": "Von Tim Steuer",
+"MIT License": "MIT-Lizenz",
+"Credits": "Mitwirkende",
+"Pad program: streamdock, based on stevemurr/streamdock by Steve Murr": "Pad-Programm: streamdock, basierend auf stevemurr/streamdock von Steve Murr",
+"Built with Qt 6": "Gebaut mit Qt 6",
+"Made for Omarchy": "Gemacht für Omarchy",
+"streamdock: not installed": "streamdock: nicht installiert",
+"streamdock %1: too old": "streamdock %1: zu alt",
+"streamdock: too old": "streamdock: zu alt",
+"streamdock %1": "streamdock %1",
+"streamdock: version unknown": "streamdock: Version unbekannt"
 }

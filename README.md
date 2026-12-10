@@ -14,6 +14,7 @@ Edit what your Stream Dock N1 shows. Berth draws the pad as it is right now, let
 - **Moving and copying:** drag a key onto another to swap them; Ctrl+X, Ctrl+C and Ctrl+V work across sets, pictures included.
 - **Pad settings:** brightness, night dimming, key style, knob direction and app rules. They change the pad at once and are not part of a set.
 - **About this pad:** which pad is attached and how (F1, or under `?`).
+- **About Berth:** version, who made it, links, credits and the detected pad program version (Shift+F1, the `i` button in the toolbar, or under `?`); it opens while the pad program is missing too.
 - **Safe saves:** if the set was changed or deleted somewhere else since you opened it (another editor, an agent, the command line), Save asks first: Reload, Overwrite or Cancel (for a deleted set: Save as a new set or Cancel).
 - **One window:** opening Berth again brings the open window to the front.
 - Problems show in a banner under the toolbar; only questions that need an answer open a dialog.
@@ -79,6 +80,7 @@ The same list is in the window: press `?`.
 | Ctrl+Shift+Z | Redo |
 | Esc | Leave a field (keeps what you typed), close a menu, or clear the selection |
 | F1 | About this pad |
+| Shift+F1 | About Berth |
 | ? | Show or hide this list |
 | Q | Quit (asks first with unsaved edits) |
 

@@ -63,7 +63,7 @@ ApplicationWindow {
 
     // A menu that is open counts too: its keys are its own.
     readonly property bool dialogOpen: confirm.visible || folderConfirm.visible || crop.visible || overlay.visible
-                                       || rules.visible || about.visible || conflict.visible || revertConfirm.visible
+                                       || rules.visible || about.visible || aboutBerth.visible || conflict.visible || revertConfirm.visible
                                        || setMenu.dialogOpen || setMenu.popupOpen || inPopup(activeFocusItem)
 
     function inPopup(item) {
@@ -445,10 +445,17 @@ ApplicationWindow {
         onActivated: about.open()
     }
     Shortcut {
+        // Reads nothing from the pad: it opens while the pad program is missing too.
+        sequence: "Shift+F1"
+        context: Qt.ApplicationShortcut
+        enabled: !win.dialogOpen
+        onActivated: aboutBerth.open()
+    }
+    Shortcut {
         // Some keyboards report "?" with Shift held, some without.
         sequences: ["?", "Shift+?"]
         context: Qt.ApplicationShortcut
-        enabled: !confirm.visible && !folderConfirm.visible && !crop.visible && !rules.visible && !about.visible
+        enabled: !confirm.visible && !folderConfirm.visible && !crop.visible && !rules.visible && !about.visible && !aboutBerth.visible
                  && !setMenu.dialogOpen && !conflict.visible && !revertConfirm.visible
         onActivated: overlay.visible ? overlay.close() : overlay.open()
     }
@@ -762,6 +769,7 @@ ApplicationWindow {
             onRevertRequested: win.revert()
             onMakeLiveRequested: win.makeLive()
             onShortcutsRequested: overlay.open()
+            onAboutBerthRequested: aboutBerth.open()
         }
 
         Connections {
@@ -906,10 +914,20 @@ ApplicationWindow {
             overlay.close()
             about.open()
         }
+        onAboutBerthRequested: {
+            overlay.close()
+            aboutBerth.open()
+        }
     }
 
     AboutPadDialog {
         id: about
+        unit: win.unit
+        onClosed: padView.forceActiveFocus()
+    }
+
+    AboutBerthDialog {
+        id: aboutBerth
         unit: win.unit
         onClosed: padView.forceActiveFocus()
     }

@@ -27,6 +27,8 @@ class PadInfo : public QObject {
     Q_PROPERTY(bool loaded READ loaded NOTIFY changed)
     // The last call's failure; cleared by the next answer.
     Q_PROPERTY(QString error READ error NOTIFY changed)
+    // Berth's own version, as `berth --version` prints it (About Berth shows it).
+    Q_PROPERTY(QString berthVersion READ berthVersion CONSTANT)
 
 public:
     // `berthVersion` is shown as Berth's own version.
@@ -35,6 +37,7 @@ public:
     int revision() const { return m_revision; }
     bool loaded() const { return m_loaded; }
     QString error() const { return m_error; }
+    QString berthVersion() const { return m_berthVersion; }
 
     // Ask the service again. A call still out is not doubled.
     Q_INVOKABLE void refresh();

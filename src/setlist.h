@@ -60,6 +60,8 @@ public:
     QString minimumServiceVersion() const;
 
     Q_INVOKABLE void refresh();
+    // Asks the pad program for its version again (About Berth shows it); quiet.
+    Q_INVOKABLE void refreshServiceVersion();
     Q_INVOKABLE void activate(const QString &folder);
     Q_INVOKABLE void saveAs(const QString &name, const QString &fromFolder);
     Q_INVOKABLE void rename(const QString &folder, const QString &name);

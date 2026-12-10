@@ -153,6 +153,11 @@ void SetList::onFinished(const QString &op, const QJsonValue &result)
     refresh();
 }
 
+void SetList::refreshServiceVersion()
+{
+    m_driver->probeVersion();
+}
+
 void SetList::onFailed(const QString &op, const QString &message)
 {
     if (!claim(op))
