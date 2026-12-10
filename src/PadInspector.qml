@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
 import QtQuick.Templates as T
+import "greys.js" as Greys
 
 // The pad's own settings: brightness, how dim at night, key style, off while
 // away, blank when the pad program stops, the knob's direction, and the app
@@ -63,7 +64,7 @@ Item {
     // A row's name, in the names' column.
     component RowName: Text {
         Layout.preferredWidth: inspector.labelWidth
-        color: "#8e8e93"
+        color: Greys.textHint
         font.pixelSize: 13
         elide: Text.ElideRight
     }
@@ -86,14 +87,14 @@ Item {
             height: 4
             Rectangle {
                 anchors.fill: parent
-                radius: 2
+                radius: Math.min(height / 2, theme.radius)
                 color: Qt.rgba(1, 1, 1, 0.12)
             }
             Rectangle {
                 visible: padSettings.loaded
                 width: slider.handle.x - slider.leftPadding + slider.handle.width / 2
                 height: parent.height
-                radius: 2
+                radius: Math.min(height / 2, theme.radius)
                 color: slider.enabled ? theme.accent : Qt.rgba(1, 1, 1, 0.28)
                 Behavior on color { ColorAnimation { duration: 160; easing.type: Easing.OutCubic } }
             }
@@ -106,7 +107,7 @@ Item {
             width: inspector.unit * 2
             height: width
             radius: width / 2
-            color: !slider.enabled ? "#8e8e93" : slider.pressed ? "#d8d8de" : "#f2f2f5"
+            color: !slider.enabled ? Greys.textHint : slider.pressed ? Greys.textPressed : Greys.text
             border.width: slider.visualFocus ? 2 : 1
             border.color: slider.visualFocus ? theme.accent : Qt.rgba(0, 0, 0, 0.35)
             scale: slider.pressed ? 1.1 : 1
@@ -121,7 +122,7 @@ Item {
         Layout.leftMargin: -inspector.unit
         Layout.preferredWidth: Math.ceil(metrics.advanceWidth(qsTr("%1%").arg(100))) + 2
         text: padSettings.loaded ? qsTr("%1%").arg(value) : "–"
-        color: enabled ? "#f2f2f5" : "#6b6b73"
+        color: enabled ? Greys.text : Greys.textDisabled
         font.pixelSize: 13
         font.features: { "tnum": 1 }
     }
@@ -171,7 +172,7 @@ Item {
             objectName: check.labelName
             leftPadding: check.indicator.width + check.spacing
             text: check.text
-            color: "#ececf0"
+            color: Greys.textSoft
             font.pixelSize: 13
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
@@ -185,13 +186,13 @@ Item {
         implicitHeight: 62
         Rectangle {
             anchors.fill: parent
-            radius: 4
+            radius: Math.min(4, theme.radius)
             gradient: Gradient {
-                GradientStop { position: 0.0; color: "#3e3f45" }
-                GradientStop { position: 1.0; color: "#26272b" }
+                GradientStop { position: 0.0; color: Greys.shade3e }
+                GradientStop { position: 1.0; color: Greys.shade26 }
             }
             border.width: 1
-            border.color: "#4b4c52"
+            border.color: Greys.shade4b
         }
         Repeater {
             model: 2
@@ -201,8 +202,8 @@ Item {
                 y: 4
                 width: 4
                 height: 4
-                radius: 2
-                color: "#18191c"
+                radius: width / 2
+                color: Greys.shade18
             }
         }
         Rectangle {
@@ -210,8 +211,8 @@ Item {
             y: 11
             width: 22
             height: 4
-            radius: 1
-            color: "#050506"
+            radius: Math.min(1, theme.radius)
+            color: Greys.shade05
         }
         Grid {
             x: 4
@@ -223,8 +224,8 @@ Item {
                 Rectangle {
                     width: 6
                     height: 6
-                    radius: 1
-                    color: "#0c0d10"
+                    radius: Math.min(1, theme.radius)
+                    color: Greys.shade0c
                     border.width: 1
                     border.color: Qt.rgba(1, 1, 1, 0.10)
                 }
@@ -235,13 +236,13 @@ Item {
             y: -1
             width: 10
             height: 10
-            radius: 5
+            radius: width / 2
             gradient: Gradient {
-                GradientStop { position: 0.0; color: "#8a8c93" }
-                GradientStop { position: 1.0; color: "#3a3b40" }
+                GradientStop { position: 0.0; color: Greys.shade8a }
+                GradientStop { position: 1.0; color: Greys.shade3a }
             }
             border.width: 2
-            border.color: "#18191c"
+            border.color: Greys.shade18
         }
     }
 
@@ -265,7 +266,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 text: qsTr("Pad")
                 Accessible.name: qsTr("Pad settings")
-                color: "#f2f2f5"
+                color: Greys.text
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
@@ -330,7 +331,7 @@ Item {
                             text: inspector.nightActive
                                   ? qsTr("Night light is on, so the pad uses night brightness now.")
                                   : qsTr("Night means when night light is on.")
-                            color: "#8e8e93"
+                            color: Greys.textHint
                             font.pixelSize: 11
                             wrapMode: Text.Wrap
                             maximumLineCount: 2
@@ -343,7 +344,7 @@ Item {
                         spacing: inspector.unit * 2
                         RowName {
                             text: qsTr("Night brightness")
-                            color: padSettings.nightDim ? "#8e8e93" : "#5c5c63"
+                            color: padSettings.nightDim ? Greys.textHint : Greys.textDisabled
                             Behavior on color { ColorAnimation { duration: 160; easing.type: Easing.OutCubic } }
                         }
                         PadSlider {
@@ -391,7 +392,7 @@ Item {
                             width: under ? under.width : 0
                             height: parent.height - 4
                             radius: Math.min(4, theme.radius)
-                            color: "#3a3a40"
+                            color: Greys.shade3a
                             border.width: 1
                             border.color: Qt.rgba(1, 1, 1, 0.06)
                             Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
@@ -429,7 +430,7 @@ Item {
                                     contentItem: Text {
                                         objectName: "padStyleLabel-" + segment.modelData
                                         text: segment.text
-                                        color: segment.selected ? theme.accent : segment.hovered ? "#d0d0d6" : "#8e8e93"
+                                        color: segment.selected ? theme.accent : segment.hovered ? Greys.textBody : Greys.textHint
                                         font.pixelSize: 13
                                         font.weight: Font.Medium
                                         verticalAlignment: Text.AlignVCenter
@@ -508,7 +509,7 @@ Item {
                                     objectName: "padAppRulesText"
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: rules.text
-                                    color: "#f2f2f5"
+                                    color: Greys.text
                                     font.pixelSize: 13
                                     font.weight: Font.Medium
                                     font.features: { "tnum": 1 }
@@ -520,7 +521,7 @@ Item {
                                     height: inspector.unit * 1.5
                                     preferredRendererType: Shape.CurveRenderer
                                     ShapePath {
-                                        strokeColor: rules.hovered ? "#f2f2f5" : "#8e8e93"
+                                        strokeColor: rules.hovered ? Greys.text : Greys.textHint
                                         strokeWidth: 1.5
                                         fillColor: "transparent"
                                         capStyle: ShapePath.RoundCap
@@ -556,7 +557,7 @@ Item {
                 Layout.leftMargin: inspector.controlsX
                 visible: text !== ""
                 text: inspector.note
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
                 maximumLineCount: 2

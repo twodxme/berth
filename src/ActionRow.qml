@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
 import "palette.js" as Palette
+import "greys.js" as Greys
 
 // One ready-made action in the library: its icon, tinted with its colour,
 // and its title. Drag it onto a key or control; double-click it to apply it
@@ -55,7 +56,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: Math.min(4, theme.radius)
-            color: "#1c1c21"
+            color: Greys.shade1c
             border.width: 1
             border.color: Qt.rgba(1, 1, 1, 0.06)
             visible: picture.status !== Image.Ready && appPicture.status !== Image.Ready
@@ -133,7 +134,7 @@ Item {
         anchors.rightMargin: row.unit * 2
         anchors.verticalCenter: parent.verticalCenter
         text: row.entry.title || ""
-        color: "#ececf0"
+        color: Greys.textSoft
         font.pixelSize: 13
         elide: Text.ElideRight
     }
@@ -196,14 +197,14 @@ Item {
             anchors.topMargin: 4
             anchors.bottomMargin: -6
             radius: face.radius + 2
-            color: "#000000"
+            color: Greys.black
             opacity: 0.35
         }
         Rectangle {
             id: face
             anchors.fill: parent
             radius: width * 0.16
-            color: "#0c0d10"
+            color: Greys.shade0c
             border.width: 1
             border.color: Qt.rgba(1, 1, 1, 0.16)
             scale: proxy.visible ? 1 : 0.8

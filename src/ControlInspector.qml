@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "greys.js" as Greys
 
 // Edits a control and the strip cell under it as one unit: a row per input
 // (the knob's Turn right, Turn left and Press; a round button's Press), each
@@ -147,17 +148,17 @@ Item {
                 width: parent.width
                 height: width
                 radius: width / 2
-                color: "#18191c"
+                color: Greys.shade18
                 border.width: 3
-                border.color: "#2b2c30"
+                border.color: Greys.shade2b
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: 6
                     radius: width / 2
                     gradient: Gradient {
-                        GradientStop { position: 0.0; color: "#8a8c93" }
-                        GradientStop { position: 0.5; color: "#3a3b40" }
-                        GradientStop { position: 1.0; color: "#6b6d74" }
+                        GradientStop { position: 0.0; color: Greys.shade8a }
+                        GradientStop { position: 0.5; color: Greys.shade3a }
+                        GradientStop { position: 1.0; color: Greys.shade6b }
                     }
                     border.width: 1
                     border.color: Qt.rgba(1, 1, 1, 0.15)
@@ -171,8 +172,8 @@ Item {
                 height: width
                 radius: width / 2
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: "#5a5b60" }
-                    GradientStop { position: 1.0; color: "#2c2d31" }
+                    GradientStop { position: 0.0; color: Greys.shade5a }
+                    GradientStop { position: 1.0; color: Greys.shade2c }
                 }
                 border.width: 1
                 border.color: Qt.rgba(1, 1, 1, 0.08)
@@ -183,8 +184,8 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             width: inspector.unit * 5
             height: width
-            radius: 3
-            color: "#050506"
+            radius: Math.min(4, theme.radius)
+            color: Greys.shade05
             border.width: 1
             border.color: Qt.rgba(1, 1, 1, 0.08)
             Image {
@@ -226,7 +227,7 @@ Item {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
                     text: inspector.knob ? qsTr("Knob") : (translator.language, deck.controlLabel(inspector.control))
-                    color: "#f2f2f5"
+                    color: Greys.text
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
@@ -249,7 +250,7 @@ Item {
                     Text {
                         Layout.preferredWidth: inspector.labelWidth
                         text: qsTr("Knob does")
-                        color: "#8e8e93"
+                        color: Greys.textHint
                         font.pixelSize: 13
                         elide: Text.ElideRight
                     }
@@ -285,7 +286,7 @@ Item {
                         Text {
                             Layout.preferredWidth: inspector.labelWidth
                             text: inspector.inputName(row.modelData)
-                            color: "#8e8e93"
+                            color: Greys.textHint
                             font.pixelSize: 13
                             elide: Text.ElideRight
                         }
@@ -314,7 +315,7 @@ Item {
                     Text {
                         Layout.preferredWidth: inspector.labelWidth
                         text: qsTr("When held")
-                        color: "#8e8e93"
+                        color: Greys.textHint
                         font.pixelSize: 13
                         elide: Text.ElideRight
                     }
@@ -341,7 +342,7 @@ Item {
                     Text {
                         Layout.preferredWidth: inspector.labelWidth
                         text: qsTr("Label picture")
-                        color: "#8e8e93"
+                        color: Greys.textHint
                         font.pixelSize: 13
                         elide: Text.ElideRight
                     }
@@ -374,7 +375,7 @@ Item {
                                 text: label.info.kind === "image" ? qsTr("Picture")
                                     : label.info.kind === "animation" ? qsTr("Animation")
                                     : label.info.label || label.info.icon || qsTr("Nothing shown")
-                                color: label.info.kind === "empty" ? "#8e8e93" : "#ececf0"
+                                color: label.info.kind === "empty" ? Greys.textHint : Greys.textSoft
                                 font.pixelSize: 13
                                 font.weight: label.info.kind === "empty" ? Font.Normal : Font.Medium
                                 elide: Text.ElideRight
@@ -385,7 +386,7 @@ Item {
                                 anchors.rightMargin: inspector.unit * 1.5
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("Edit…")
-                                color: "#f2f2f5"
+                                color: Greys.text
                                 font.pixelSize: 13
                                 font.weight: Font.Medium
                             }
@@ -415,7 +416,6 @@ Item {
                 objectName: "clearItem"
                 Layout.alignment: Qt.AlignTop
                 unit: inspector.unit
-                flat: true
                 text: qsTr("Clear")
                 onClicked: deck.clearItem(inspector.control)
             }

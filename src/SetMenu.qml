@@ -4,6 +4,7 @@ import QtQuick.Controls.Material
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Shapes
+import "greys.js" as Greys
 
 // The open set's name in the toolbar. Clicked, it lists every set (a dot on
 // the live one) and what can be done with the open set: New set, Save as,
@@ -21,6 +22,29 @@ AbstractButton {
 
     // Opens the name question of New set, for the empty window's button too.
     function askNewSet() { namePrompt.ask("new", qsTr("New set"), qsTr("Create"), "") }
+    // The list of sets and what can be done with the open one (Ctrl+P).
+    function openMenu() {
+        if (!menu.visible)
+            menu.popup(setMenu, 0, setMenu.height + unit)
+    }
+    // Rename the open set (F2).
+    function askRename() {
+        if (hasSet)
+            namePrompt.ask("rename", qsTr("Rename “%1”").arg(setMenu.setName), qsTr("Rename"), deck.name)
+    }
+    // Delete the open set, asking first (Ctrl+Shift+Delete).
+    function askDelete() {
+        if (!hasSet)
+            return
+        // Worded when asked, for the set as it is at that moment.
+        deleteConfirm.title = qsTr("Delete “%1”?").arg(setMenu.setName)
+        deleteConfirm.text = setMenu.openIsLive
+            ? qsTr("This set is live on the pad. Make another set live before deleting it.")
+            : qsTr("The set and its pictures are removed from disk.")
+        // The live set cannot be deleted: only Cancel.
+        deleteConfirm.showAccept = !setMenu.openIsLive
+        deleteConfirm.open()
+    }
 
     signal openRequested(string folder)
     signal makeLiveRequested()
@@ -44,7 +68,7 @@ AbstractButton {
     implicitHeight: unit * 4
     leftPadding: unit * 2
     rightPadding: unit
-    onClicked: menu.visible ? menu.close() : menu.popup(setMenu, 0, setMenu.height + unit)
+    onClicked: menu.visible ? menu.close() : openMenu()
 
     contentItem: RowLayout {
         spacing: setMenu.unit
@@ -53,7 +77,7 @@ AbstractButton {
             Layout.fillWidth: true
             text: setMenu.text
             elide: Text.ElideMiddle
-            color: "#f2f2f5"
+            color: Greys.text
             font.pixelSize: 13
             font.weight: Font.DemiBold
         }
@@ -65,7 +89,7 @@ AbstractButton {
             rotation: menu.visible ? 180 : 0
             Behavior on rotation { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             ShapePath {
-                strokeColor: "#9a9aa2"
+                strokeColor: Greys.textDim
                 strokeWidth: 1.5
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
@@ -102,7 +126,7 @@ AbstractButton {
                     anchors.centerIn: parent
                     width: 6
                     height: 6
-                    radius: 3
+                    radius: width / 2
                     visible: entry.dot
                     color: "#32d74b"
                 }
@@ -112,7 +136,7 @@ AbstractButton {
                 text: entry.text
                 elide: Text.ElideMiddle
                 font: entry.font
-                color: !entry.enabled ? "#5c5c64" : entry.current ? theme.accent : "#e8e8ec"
+                color: !entry.enabled ? Greys.textDisabled : entry.current ? theme.accent : Greys.textMenu
             }
         }
     }
@@ -130,14 +154,14 @@ AbstractButton {
 
         background: Rectangle {
             implicitWidth: setMenu.unit * 34
-            color: "#1d1d21"
+            color: Greys.shade1d
             radius: theme.radius
             border.width: 1
-            border.color: "#303037"
+            border.color: Greys.shade30
             layer.enabled: true
             layer.effect: MultiEffect {
                 shadowEnabled: true
-                shadowColor: "#000000"
+                shadowColor: Greys.black
                 shadowOpacity: 0.55
                 shadowBlur: 1
                 shadowVerticalOffset: 6
@@ -176,7 +200,7 @@ AbstractButton {
         Entry {
             text: qsTr("Rename…")
             enabled: setMenu.hasSet
-            onTriggered: namePrompt.ask("rename", qsTr("Rename “%1”").arg(setMenu.setName), qsTr("Rename"), deck.name)
+            onTriggered: setMenu.askRename()
         }
         Entry {
             text: qsTr("Duplicate…")
@@ -187,16 +211,7 @@ AbstractButton {
         Entry {
             text: qsTr("Delete…")
             enabled: setMenu.hasSet
-            onTriggered: {
-                // Worded when asked, for the set as it is at that moment.
-                deleteConfirm.title = qsTr("Delete “%1”?").arg(setMenu.setName)
-                deleteConfirm.text = setMenu.openIsLive
-                    ? qsTr("This set is live on the pad. Make another set live before deleting it.")
-                    : qsTr("The set and its pictures are removed from disk.")
-                // The live set cannot be deleted: only Cancel.
-                deleteConfirm.showAccept = !setMenu.openIsLive
-                deleteConfirm.open()
-            }
+            onTriggered: setMenu.askDelete()
         }
 
         MenuSeparator {
@@ -214,6 +229,7 @@ AbstractButton {
     // Asks for a set name for New set, Save as, Rename and Duplicate.
     DialogCard {
         id: namePrompt
+        objectName: "setNamePrompt"
         property string purpose: ""
         unit: setMenu.unit
         width: Math.min(parent ? parent.width - setMenu.unit * 8 : setMenu.unit * 50, setMenu.unit * 56)
@@ -273,6 +289,7 @@ AbstractButton {
 
     ConfirmDialog {
         id: deleteConfirm
+        objectName: "deleteSetConfirm"
         unit: setMenu.unit
         acceptText: qsTr("Delete")
         showDiscard: false

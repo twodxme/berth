@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "greys.js" as Greys
 
 // Something that went wrong, said in a card that slides down under the
 // toolbar. Closing it hides that message until a different one comes.
@@ -66,7 +67,7 @@ Item {
             anchors.bottom: parent.bottom
             anchors.margins: banner.unit
             width: 3
-            radius: 1.5
+            radius: Math.min(width / 2, theme.radius)
             color: banner.tone
         }
 
@@ -84,7 +85,7 @@ Item {
                 Layout.fillWidth: true
                 text: banner.more > 0 ? qsTr("%1 (+%n more)", "", banner.more).arg(banner.shownText)
                                       : banner.shownText
-                color: "#f2f2f5"
+                color: Greys.text
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
                 maximumLineCount: 3
@@ -104,7 +105,7 @@ Item {
                 onClicked: banner.expandToggled()
                 contentItem: Label {
                     text: toggle.text
-                    color: toggle.hovered ? "#f2f2f5" : "#c7c7cc"
+                    color: toggle.hovered ? Greys.text : Greys.textSecondary
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
                     horizontalAlignment: Text.AlignHCenter
@@ -133,7 +134,7 @@ Item {
                 }
                 contentItem: Label {
                     text: "×"
-                    color: close.hovered ? "#f2f2f5" : "#9a9aa2"
+                    color: close.hovered ? Greys.text : Greys.textDim
                     font.pixelSize: 20
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter

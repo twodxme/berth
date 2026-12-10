@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "greys.js" as Greys
 
 // What an item does, as one chip: the action's icon and title (the library
 // entry it matches, else "Command"), and Change…, which goes to the library.
@@ -186,7 +187,7 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, parent.width)
                 text: chip.title
-                color: chip.info.action === "none" ? "#8e8e93" : "#ececf0"
+                color: chip.info.action === "none" ? Greys.textHint : Greys.textSoft
                 font.pixelSize: 13
                 font.weight: chip.info.action === "none" ? Font.Normal : Font.Medium
                 elide: Text.ElideRight
@@ -199,7 +200,7 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: folder || chip.info.action === "command" && !chip.match.title
                 text: folder ? chip.info.target : chip.info.command
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: folder ? 13 : 11
                 font.family: folder ? Qt.application.font.family : "monospace"
                 elide: Text.ElideRight
@@ -324,7 +325,7 @@ FocusScope {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "›"
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: 15
                 rotation: chip.commandOpen ? 90 : 0
                 Behavior on rotation { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
@@ -332,7 +333,7 @@ FocusScope {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: qsTr("Command")
-                color: disclosure.hovered || disclosure.visualFocus ? "#ececf0" : "#8e8e93"
+                color: disclosure.hovered || disclosure.visualFocus ? Greys.textSoft : Greys.textHint
                 font.pixelSize: 11
                 font.weight: Font.Medium
                 Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }

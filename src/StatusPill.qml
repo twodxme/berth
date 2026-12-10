@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 import "appname.js" as AppName
+import "greys.js" as Greys
 
 // One line on how the pad is doing, most important first: no pad program,
 // one too old, the service stopped, the pad unplugged or asleep, the open set not live, or
@@ -29,8 +30,8 @@ Rectangle {
 
     readonly property color tone: status === "missing" || status === "tooOld" || status === "stopped" ? "#ff6961"
                                 : status === "unplugged" ? "#ff9f0a"
-                                : forApp ? (openOnPad ? "#32d74b" : "#9a9aa2")
-                                : status === "live" ? "#32d74b" : "#9a9aa2"
+                                : forApp ? (openOnPad ? "#32d74b" : Greys.textDim)
+                                : status === "live" ? "#32d74b" : Greys.textDim
     readonly property bool glows: forApp ? openOnPad : status === "live"
     readonly property string text: forApp ? qsTr("On your pad: %1, for %2").arg(padSetName).arg(AppName.label(byApp))
                                  : status === "missing" ? qsTr("Not installed")
@@ -119,7 +120,7 @@ Rectangle {
 
             contentItem: Label {
                 text: action.text
-                color: "#f2f2f5"
+                color: Greys.text
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
                 verticalAlignment: Text.AlignVCenter

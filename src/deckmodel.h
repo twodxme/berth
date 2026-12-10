@@ -11,6 +11,9 @@
 #include <QTimer>
 #include <QVariantMap>
 
+#include "imagekeeper.h"
+#include "setfilestamp.h"
+
 class AppCatalog;
 class Driver;
 class KeyClipboard;
@@ -111,7 +114,15 @@ public:
 
     Q_INVOKABLE void load(const QString &folder);
     // A save while one is running queues one more, run when it lands.
+    // When the set's file was changed or deleted elsewhere since Berth
+    // last read or wrote it, nothing is written: saveConflict asks first.
     Q_INVOKABLE void save();
+    // The answer to saveConflict: "reload" drops the edits and reads the
+    // set again, "overwrite" writes them anyway (also over a deleted
+    // file), anything else ("cancel") leaves everything as it is.
+    Q_INVOKABLE void resolveConflict(const QString &choice);
+    // Pictures and animations are still being read in the background.
+    bool readingImages() const;
     // Save the edits into another (just created) set folder under `name` and
     // keep editing that one: "Save as" without losing what is not saved yet.
     // Refused (false) while another save is still running. Before every
@@ -255,6 +266,9 @@ signals:
     void previewReady(int index);
     // A save reached the disk.
     void saved();
+    // save() found the set's file "changed" or "deleted" elsewhere: answer
+    // with resolveConflict.
+    void saveConflict(const QString &kind);
     // A driver call failed; `op` is the Driver's op name. Edits are kept.
     void failed(const QString &op, const QString &message);
     // Before the set is swapped for another on its own (the live set changed
@@ -304,16 +318,14 @@ private:
     bool plays(const QJsonObject &json) const;
     // A picture or a played animation hides the face and any live screen.
     bool covered(const QJsonObject &json) const;
-    // Remember the bytes of every picture, app icon and animation `set`
-    // names that exists in `dir` (an animation up to 16 MiB).
+    // Remember, read in the background, the bytes of every picture, app
+    // icon and animation `set` names that exists in `dir` (an animation up
+    // to 16 MiB).
     void keepImages(const QJsonObject &set, const QString &dir);
-    // Put back, into `dir`, any picture, app icon or animation `set` names
-    // that is missing there: from the bytes kept, else (a big animation)
-    // copied again from the file it was imported from.
-    void restoreImages(const QJsonObject &set, const QString &dir);
-    // Copy `path`'s remembered import source into `dir`/`path`, atomically
-    // and only when its bytes still hash to that name; true when it did.
-    bool copyAnimationSource(const QString &path, const QString &dir);
+    // The open set's file (set.yaml), or "" without a set.
+    QString setFilePath() const;
+    // `m_set` becomes one more undo step back, the oldest going past the cap.
+    void pushUndo();
     // Write `bytes` into the open set's folder at `path`, or the first
     // "name-N.ext" beside it that is free or already holds them; the path used.
     QString placePicture(const QString &path, const QByteArray &bytes);
@@ -340,13 +352,17 @@ private:
     // save() during a save: one more save once this one lands.
     bool m_saveQueued = false;
     QJsonObject m_savingSnapshot;
-    // Key pictures seen in any set folder (128 px PNGs, small), by their
-    // set-relative path, so a save can put back what the service pruned.
-    QHash<QString, QByteArray> m_images;
-    // The file each animation ("animations/<hash>.<suffix>") was imported
-    // from this session. Named by its bytes, so it holds in any set; kept
-    // across set loads.
-    QHash<QString, QString> m_animationSources;
+    // Which save the background restore before a write belongs to: a
+    // load in between drops the write.
+    int m_saveToken = 0;
+    // The set's file as Berth last read or wrote it; a save that finds it
+    // changed asks first (saveConflict).
+    SetFileStamp m_fileStamp;
+    // Pictures and animations the open set (and its undo) names, by their
+    // set-relative path, so a save can put back what the service pruned;
+    // also the file each animation was imported from this session (named
+    // by its bytes, so that holds in any set and across loads).
+    ImageKeeper m_keeper;
 
     QTemporaryDir m_tmp;
     int m_renderCounter = 0;

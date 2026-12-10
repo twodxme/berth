@@ -3,7 +3,6 @@
 #include <algorithm>
 
 #include <QCoreApplication>
-#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -26,10 +25,12 @@ constexpr int ScreenCount = PadLayout::GridCount + PadLayout::StripCount;
 constexpr int ControlCount = sizeof(PadLayout::Controls) / sizeof(PadLayout::Controls[0]);
 constexpr int PreviewDebounceMs = 250;
 constexpr int MaxRenders = 4;
-constexpr qint64 MaxKeptImageBytes = 4 * 1024 * 1024;
+constexpr qint64 MaxKeptImageBytes = ImageKeeper::MaxPictureBytes;
 // An animation's bytes are held up to this; a bigger one is copied again
-// from the file it was imported from (see m_animationSources).
-constexpr qint64 MaxKeptAnimationBytes = 16 * 1024 * 1024;
+// from the file it was imported from (ImageKeeper::rememberSource).
+constexpr qint64 MaxKeptAnimationBytes = ImageKeeper::MaxAnimationBytes;
+// Undo and redo each keep this many steps; older ones go.
+constexpr int MaxUndoSteps = 200;
 const QString SetPrefix = QStringLiteral("set:");
 const QString FolderPrefix = QStringLiteral("folder:");
 // agent:<machine label>:<title glob>, a jump to an agent by its pane's title.
@@ -910,7 +911,7 @@ void DeckModel::commit(const QJsonObject &next, bool askFolderLoss)
             return;
         }
     }
-    m_undo.append(m_set);
+    pushUndo();
     m_redo.clear();
     const QJsonObject before = m_set;
     m_set = next;
@@ -997,7 +998,7 @@ bool DeckModel::setAnimationAt(const QString &place, int index, const QString &r
     if (item(index).value("animation").toString() != relativePath)
         return false;
     if (!sourcePath.isEmpty() && plainAnimation(relativePath))
-        m_animationSources.insert(relativePath, sourcePath);
+        m_keeper.rememberSource(relativePath, sourcePath);
     return true;
 }
 
@@ -1194,8 +1195,17 @@ void DeckModel::step(QList<QJsonObject> &from, QList<QJsonObject> &to)
         return;
     const QJsonObject before = m_set;
     to.append(m_set);
+    while (to.size() > MaxUndoSteps)
+        to.removeFirst();
     m_set = from.takeLast();
     announce(before);
+}
+
+void DeckModel::pushUndo()
+{
+    m_undo.append(m_set);
+    while (m_undo.size() > MaxUndoSteps)
+        m_undo.removeFirst();
 }
 
 void DeckModel::undo() { step(m_undo, m_redo); }
@@ -1206,7 +1216,7 @@ void DeckModel::revert()
 {
     if (!dirty())
         return;
-    m_undo.append(m_set);
+    pushUndo();
     m_redo.clear();
     const QJsonObject before = m_set;
     m_set = m_saved;
@@ -1230,87 +1240,59 @@ void DeckModel::save()
         m_saveQueued = true;
         return;
     }
+    // Changed or deleted elsewhere since Berth read or wrote it: ask.
+    const QString change = m_fileStamp.changeTo(SetFileStamp::of(setFilePath()));
+    if (!change.isEmpty()) {
+        emit saveConflict(change);
+        return;
+    }
     startSave();
+}
+
+void DeckModel::resolveConflict(const QString &choice)
+{
+    if (m_folder.isEmpty())
+        return;
+    if (choice == QLatin1String("reload")) {
+        load(m_folder);
+    } else if (choice == QLatin1String("overwrite")) {
+        if (m_saving)
+            m_saveQueued = true;
+        else
+            startSave();
+    }
+}
+
+bool DeckModel::readingImages() const { return m_keeper.busy(); }
+
+QString DeckModel::setFilePath() const
+{
+    const QString dir = setPath();
+    return dir.isEmpty() ? QString() : QDir(dir).filePath(QStringLiteral("set.yaml"));
 }
 
 void DeckModel::startSave()
 {
     m_saving = true;
     m_savingSnapshot = m_set;
+    const int token = ++m_saveToken;
+    const QString folder = m_folder;
     // The service prunes pictures the written set does not name, and a copy
-    // (Save as) holds only what the saved set named: put back what is missing.
+    // (Save as) holds only what the saved set named: put back what is
+    // missing, in the background, once every read asked for is done. The
+    // write waits for it.
     keepImages(m_set, setPath());
-    restoreImages(m_set, setPath());
-    m_driver->writeSet(m_folder, m_set);
+    m_keeper.restoreThen(imagePaths(m_set), setPath(), [this, token, folder] {
+        // A load (another set, or this one read again) came in between.
+        if (!m_saving || token != m_saveToken || folder != m_folder)
+            return;
+        m_driver->writeSet(folder, m_savingSnapshot);
+    });
 }
 
 void DeckModel::keepImages(const QJsonObject &set, const QString &dir)
 {
-    if (dir.isEmpty())
-        return;
-    for (const QString &path : imagePaths(set)) {
-        if (m_images.contains(path))
-            continue;
-        QFile file(QDir(dir).filePath(path));
-        const qint64 most = plainAnimation(path) ? MaxKeptAnimationBytes : MaxKeptImageBytes;
-        if (file.size() > most || !file.open(QIODevice::ReadOnly))
-            continue;
-        m_images.insert(path, file.readAll());
-    }
-}
-
-void DeckModel::restoreImages(const QJsonObject &set, const QString &dir)
-{
-    if (dir.isEmpty())
-        return;
-    for (const QString &path : imagePaths(set)) {
-        const QString target = QDir(dir).filePath(path);
-        if (QFileInfo::exists(target))
-            continue;
-        const auto bytes = m_images.constFind(path);
-        if (bytes == m_images.constEnd()) {
-            copyAnimationSource(path, dir);
-            continue;
-        }
-        QDir(dir).mkpath(path.section('/', 0, 0));
-        QSaveFile file(target);
-        if (file.open(QIODevice::WriteOnly) && file.write(*bytes) == bytes->size())
-            file.commit();
-    }
-}
-
-bool DeckModel::copyAnimationSource(const QString &path, const QString &dir)
-{
-    const QString source = m_animationSources.value(path);
-    if (source.isEmpty() || !plainAnimation(path))
-        return false;
-    // A regular file only, as at import: never a pipe or a device.
-    if (!QFileInfo(source).isFile())
-        return false;
-    QFile in(source);
-    if (in.size() > AnimationImport::MaxBytes || !in.open(QIODevice::ReadOnly))
-        return false;
-    if (!QDir(dir).mkpath(QStringLiteral("animations")))
-        return false;
-    // Named by its bytes ("<16 hex of sha256>.<suffix>"): only the same
-    // bytes may land under that name. Atomic: all or nothing.
-    QSaveFile out(QDir(dir).filePath(path));
-    if (!out.open(QIODevice::WriteOnly))
-        return false;
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    while (!in.atEnd()) {
-        const QByteArray chunk = in.read(1024 * 1024);
-        if (chunk.isEmpty() || out.write(chunk) != chunk.size()) {
-            out.cancelWriting();
-            return false;
-        }
-        hash.addData(chunk);
-    }
-    if (QString::fromLatin1(hash.result().toHex().left(16)) != QFileInfo(path).completeBaseName()) {
-        out.cancelWriting();
-        return false;
-    }
-    return out.commit();
+    m_keeper.keep(imagePaths(set), dir);
 }
 
 bool DeckModel::saveTo(const QString &folder, const QString &name)
@@ -1331,6 +1313,9 @@ bool DeckModel::saveTo(const QString &folder, const QString &name)
     for (QJsonObject &set : m_redo)
         rename(set);
     m_folder = folder;
+    // The new folder was just made from this set by Berth: its file is the
+    // base, not a change made elsewhere.
+    m_fileStamp = SetFileStamp::of(setFilePath());
     emit changed();
     save();
     return true;
@@ -1353,10 +1338,14 @@ void DeckModel::onFinished(const QString &op, const QJsonValue &result)
         m_saved = set;
         m_saving = false;
         m_saveQueued = false;
+        // A write still waiting for its pictures is for what came before.
+        ++m_saveToken;
+        // What a later save compares the file with.
+        m_fileStamp = SetFileStamp::of(setFilePath());
         // The pictures kept belong to the set shown before (and its undo,
         // now gone): a copy here must never pick up another set's picture
         // under the same path.
-        m_images.clear();
+        m_keeper.clear();
         keepImages(set, setPath());
         m_set = set;
         m_undo.clear();
@@ -1367,6 +1356,8 @@ void DeckModel::onFinished(const QString &op, const QJsonValue &result)
     } else if (op == "write" && m_saving) {
         m_saving = false;
         m_saved = m_savingSnapshot;
+        // Berth's own write: the file as it is now is the new base.
+        m_fileStamp = SetFileStamp::of(setFilePath());
         if (m_saveQueued) {
             m_saveQueued = false;
             if (dirty())
@@ -1533,8 +1524,8 @@ bool DeckModel::copyItem(int index)
             QFile file(QDir(setPath()).filePath(path));
             if (!setPath().isEmpty() && file.size() <= MaxKeptImageBytes && file.open(QIODevice::ReadOnly))
                 pictures.insert(path, file.readAll());
-            else if (m_images.contains(path))
-                pictures.insert(path, m_images.value(path));
+            else if (m_keeper.contains(path))
+                pictures.insert(path, m_keeper.bytes(path));
         }
     }
     m_clipboard->hold(kind, entry, m_folder, name().isEmpty() ? m_folder : name(),
@@ -1666,7 +1657,7 @@ QString DeckModel::placePicture(const QString &path, const QByteArray &bytes)
         // A save puts this back if the service prunes it: an animation
         // only up to MaxKeptAnimationBytes (a bigger one is not held).
         if (bytes.size() <= (plainAnimation(candidate) ? MaxKeptAnimationBytes : MaxKeptImageBytes))
-            m_images.insert(candidate, bytes);
+            m_keeper.insert(candidate, bytes);
         return candidate;
     }
     return path;

@@ -533,6 +533,13 @@ int main(int argc, char *argv[])
     qputenv("FAKE_LIVE_DIR", (root + "/livefaces").toUtf8());
     if (scenario == "h")
         qputenv("FAKE_WRITE_FAIL", "1");
+    // save-conflict*: daily has its set.yaml, which the fake rewrites on
+    // every save, as the service does; the scenario changes it behind
+    // the window's back.
+    if (scenario.contains("save-conflict")) {
+        writeFile(setsRoot + "/sets/daily/set.yaml", "settings:\n  name: Daily\n");
+        qputenv("FAKE_WRITE_YAML", "1");
+    }
     // A pad service from before live screens and app icons.
     if (scenario == "key-live-oldservice")
         qputenv("FAKE_NO_LIVE", "1");
@@ -2112,7 +2119,22 @@ int main(int argc, char *argv[])
         key(Qt::Key_S, Qt::ControlModifier);
         key(Qt::Key_Z, Qt::ControlModifier);
         key(Qt::Key_Space);
+        // Nor do the set shortcuts: nothing opens.
+        key(Qt::Key_P, Qt::ControlModifier);
+        key(Qt::Key_N, Qt::ControlModifier);
+        key(Qt::Key_F2);
+        key(Qt::Key_Delete, Qt::ControlModifier | Qt::ShiftModifier);
+        key(Qt::Key_R, Qt::ControlModifier);
         QTest::qWait(800);
+        {
+            QObject *root = engine.rootObjects().first();
+            QStringList opened;
+            for (const char *name : {"setMenu", "setNamePrompt", "deleteSetConfirm", "revertConfirm"})
+                if (QObject *o = root->findChild<QObject *>(name); o && o->property("visible").toBool())
+                    opened << name;
+            report("blocked-keys: set shortcuts opened=[%s] %s\n", qPrintable(opened.join(", ")),
+                   opened.isEmpty() ? "OK" : "FAILED");
+        }
         const bool same = deck.item(2) == before && deck.dirty();
         const int writes = cliLog().count("sets write") - writesBefore,
                   activates = cliLog().count("sets activate") - activatesBefore;
@@ -4441,7 +4463,9 @@ int main(int argc, char *argv[])
         QQuickItem *top = window->contentItem()->parentItem() ? window->contentItem()->parentItem()
                                                                : window->contentItem();
         QStringList missing;
-        for (const QString &k : {QString("/"), QString("Delete"), QString("Esc"), QString("P")})
+        for (const QString &k : {QString("/"), QString("Delete"), QString("Esc"), QString("P"), QString("Ctrl+P"),
+                                 QString("Ctrl+N"), QString("F2"), QString("Ctrl+Shift+Delete"), QString("Ctrl+R"),
+                                 QString("F1")})
             if (!showsText(top, k))
                 missing << k;
         report("shortcuts: missing=[%s] %s\n", qPrintable(missing.join(", ")), missing.isEmpty() ? "OK" : "FAILED");
@@ -5014,6 +5038,179 @@ int main(int argc, char *argv[])
                 key(Qt::Key_Escape);
             }
         }
+    } else if (scenario.contains("save-conflict")) {
+        // The set's file changes (or goes) behind the window's back: Ctrl+S
+        // asks instead of writing. save-conflict: Cancel writes nothing,
+        // Reload drops the edits, Overwrite writes them. -deleted: Save
+        // anyway writes it back. de-save-conflict-small: the German
+        // question fits the smallest window.
+        const bool deleted = scenario.endsWith("deleted");
+        if (scenario.endsWith("small")) {
+            window->resize(900, 640);
+            QTest::qWait(400);
+        }
+        QObject *dialog = engine.rootObjects().first()->findChild<QObject *>("saveConflict");
+        QQuickItem *top = window->contentItem()->parentItem() ? window->contentItem()->parentItem()
+                                                               : window->contentItem();
+        auto shown = [&] { return dialog && dialog->property("visible").toBool(); };
+        auto writes = [&] { return int(cliLog().count("sets write")); };
+        auto edit = [&](const QString &label) {
+            deck.setFace(2, "x", label, "");
+            if (auto *pv = item("padView"))
+                pv->forceActiveFocus();
+            QTest::qWait(200);
+        };
+        auto changeElsewhere = [&] {
+            if (deleted)
+                QFile::remove(setsRoot + "/sets/daily/set.yaml");
+            else
+                writeFile(setsRoot + "/sets/daily/set.yaml", "settings:\n  name: Changed by an agent\n");
+        };
+        edit("Mine");
+        changeElsewhere();
+        key(Qt::Key_S, Qt::ControlModifier);
+        QTest::qWait(500);
+        const QString wantTitle = scenario.startsWith("de") ? (deleted ? "Dieser Satz wurde anderswo gelöscht"
+                                                                       : "Dieser Satz wurde anderswo geändert")
+                                  : deleted ? "This set was deleted somewhere else" : "This set was changed somewhere else";
+        const QString title = dialog ? dialog->property("title").toString() : QString();
+        report("%s: asks=%d title='%s' writes=%d %s\n", qPrintable(scenario), shown(), qPrintable(title), writes(),
+               shown() && title == wantTitle && writes() == 0 ? "OK" : "FAILED");
+        if (scenario.endsWith("small")) {
+            QQuickItem *card = dialog ? dialog->property("background").value<QQuickItem *>() : nullptr;
+            const QRectF win(0, 0, window->width(), window->height());
+            QStringList bad;
+            if (!card)
+                bad << "no card";
+            else if (!win.contains(card->mapRectToScene(QRectF(0, 0, card->width(), card->height()))))
+                bad << "card outside the window";
+            for (const QString &b : {QString("Abbrechen"), QString("Neu laden"), QString("Überschreiben")}) {
+                QQuickItem *button = findText(top, b);
+                if (!button)
+                    bad << b + " missing";
+                else if (card && !card->mapRectToScene(QRectF(0, 0, card->width(), card->height()))
+                                      .contains(button->mapRectToScene(QRectF(0, 0, button->width(), button->height()))))
+                    bad << b + " outside the card";
+            }
+            report("%s: fits problems=[%s] %s\n", qPrintable(scenario), qPrintable(bad.join(", ")),
+                   bad.isEmpty() ? "OK" : "FAILED");
+        }
+        grab(scenario);
+        // The rest is the choices, once, in English.
+        if (!scenario.endsWith("small")) {
+        // Cancel (Esc): nothing written, the edit stays.
+        key(Qt::Key_Escape);
+        QTest::qWait(400);
+        report("%s: cancel closes=%d writes=%d dirty=%d %s\n", qPrintable(scenario), !shown(), writes(), deck.dirty(),
+               !shown() && writes() == 0 && deck.dirty() ? "OK" : "FAILED");
+        if (!deleted) {
+            // Reload: the edits go, the set is read again, nothing written.
+            key(Qt::Key_S, Qt::ControlModifier);
+            QTest::qWait(400);
+            QQuickItem *reload = findText(top, "Reload");
+            if (reload)
+                clickItem(reload);
+            QTest::qWait(1000);
+            report("%s: reload shown=%d dirty=%d label='%s' writes=%d %s\n", qPrintable(scenario), reload != nullptr,
+                   deck.dirty(), qPrintable(deck.item(2).value("label").toString()), writes(),
+                   reload && !deck.dirty() && deck.item(2).value("label") != "Mine" && writes() == 0 ? "OK" : "FAILED");
+            edit("Again");
+            changeElsewhere();
+        }
+        // Overwrite, or Save anyway: Return on the main answer writes.
+        key(Qt::Key_S, Qt::ControlModifier);
+        QTest::qWait(400);
+        const QString accept = dialog ? dialog->property("acceptText").toString() : QString();
+        key(Qt::Key_Return);
+        QTest::qWait(1200);
+        const bool back = QFile::exists(setsRoot + "/sets/daily/set.yaml");
+        report("%s: '%s' writes=%d dirty=%d file=%d %s\n", qPrintable(scenario), qPrintable(accept), writes(),
+               deck.dirty(), back,
+               accept == (deleted ? "Save anyway" : "Overwrite") && writes() == 1 && !deck.dirty() && back ? "OK"
+                                                                                                          : "FAILED");
+        // Berth's own save is no change elsewhere: the next one just saves.
+        edit("Third");
+        key(Qt::Key_S, Qt::ControlModifier);
+        QTest::qWait(1200);
+        report("%s: own save asks=%d writes=%d %s\n", qPrintable(scenario), shown(), writes(),
+               !shown() && writes() == 2 ? "OK" : "FAILED");
+        }
+    } else if (scenario == "set-shortcuts") {
+        // Set management from the keyboard: Ctrl+P, Ctrl+N, F2,
+        // Ctrl+Shift+Delete, Ctrl+R (asking only with unsaved edits) and F1
+        // each open what they say; Esc closes it again.
+        QObject *root = engine.rootObjects().first();
+        auto visible = [&](const char *name) {
+            QObject *o = root->findChild<QObject *>(name);
+            return o && o->property("visible").toBool();
+        };
+        auto focusPad = [&] {
+            if (auto *pv = item("padView"))
+                pv->forceActiveFocus();
+            QTest::qWait(150);
+        };
+        QStringList bad;
+        auto check = [&](const QString &what, bool ok) {
+            if (!ok)
+                bad << what;
+        };
+        focusPad();
+        key(Qt::Key_P, Qt::ControlModifier);
+        QTest::qWait(400);
+        check("Ctrl+P menu", visible("setMenu"));
+        grab("set-shortcuts-menu");
+        key(Qt::Key_Escape);
+        QTest::qWait(400);
+        focusPad();
+        key(Qt::Key_N, Qt::ControlModifier);
+        QTest::qWait(400);
+        QObject *prompt = root->findChild<QObject *>("setNamePrompt");
+        check("Ctrl+N prompt", visible("setNamePrompt") && prompt->property("purpose") == "new");
+        key(Qt::Key_Escape);
+        QTest::qWait(400);
+        focusPad();
+        key(Qt::Key_F2);
+        QTest::qWait(400);
+        check("F2 prompt", visible("setNamePrompt") && prompt->property("purpose") == "rename");
+        grab("set-shortcuts-rename");
+        key(Qt::Key_Escape);
+        QTest::qWait(400);
+        focusPad();
+        key(Qt::Key_Delete, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::qWait(400);
+        check("Ctrl+Shift+Delete asks", visible("deleteSetConfirm"));
+        key(Qt::Key_Escape);
+        QTest::qWait(400);
+        check("delete cancelled", cliLog().count("sets delete") == 0);
+        focusPad();
+        // Nothing unsaved: Ctrl+R has nothing to ask about.
+        key(Qt::Key_R, Qt::ControlModifier);
+        QTest::qWait(400);
+        check("Ctrl+R silent when saved", !visible("revertConfirm"));
+        deck.setFace(2, "x", "Edit", "");
+        focusPad();
+        key(Qt::Key_R, Qt::ControlModifier);
+        QTest::qWait(400);
+        check("Ctrl+R asks", visible("revertConfirm"));
+        grab("set-shortcuts-revert");
+        key(Qt::Key_Return);
+        QTest::qWait(400);
+        check("Ctrl+R reverts", !deck.dirty() && !visible("revertConfirm"));
+        focusPad();
+        key(Qt::Key_F1);
+        QTest::qWait(600);
+        check("F1 about", visible("aboutPadDialog"));
+        key(Qt::Key_Escape);
+        QTest::qWait(400);
+        // The Clear button looks like a button: filled, not bare text.
+        deck.setSelected(1);
+        QTest::qWait(400);
+        auto *clear = item("clearItem");
+        auto *clearBg = clear ? clear->property("background").value<QQuickItem *>() : nullptr;
+        check("Clear is a button", clear && !clear->property("flat").toBool() && clearBg
+                                       && clearBg->property("color").value<QColor>().alpha() > 0);
+        report("set-shortcuts: problems=[%s] %s\n", qPrintable(bad.join(", ")), bad.isEmpty() ? "OK" : "FAILED");
+        grab("set-shortcuts-clear");
     } else if (scenario == "screenshot") {
         // The README picture: the demo set, the default accent, and the
         // Play key selected, its face, icon, colour and action agreeing.

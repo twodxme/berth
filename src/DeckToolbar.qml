@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "greys.js" as Greys
 
 // The strip across the top of the window: the open set (a menu), how the pad
 // is doing, how many changes are not saved yet, and Revert and Save. It is
@@ -46,7 +47,7 @@ Item {
         contentItem: Label {
             id: label
             text: button.text
-            color: button.filled ? theme.accentForeground : button.enabled ? "#f2f2f5" : "#6b6b73"
+            color: button.filled ? theme.accentForeground : button.enabled ? Greys.text : Greys.textDisabled
             font.pixelSize: 13
             font.weight: button.filled ? Font.DemiBold : Font.Medium
             horizontalAlignment: Text.AlignHCenter
@@ -114,7 +115,7 @@ Item {
             Rectangle {
                 Layout.preferredWidth: 6
                 Layout.preferredHeight: 6
-                radius: 3
+                radius: width / 2
                 color: "#ff9f0a"
             }
             Label {
@@ -157,7 +158,7 @@ Item {
             ToolTip.text: qsTr("Keyboard shortcuts")
             contentItem: Label {
                 text: help.text
-                color: help.hovered ? "#f2f2f5" : "#9a9aa2"
+                color: help.hovered ? Greys.text : Greys.textDim
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
                 horizontalAlignment: Text.AlignHCenter

@@ -1,4 +1,4 @@
-QT += core gui qml quick quickcontrols2 dbus svg concurrent
+QT += core gui network qml quick quickcontrols2 dbus svg concurrent
 
 CONFIG += c++17 release
 TARGET = berth
@@ -17,7 +17,10 @@ HEADERS += \
     src/imageimport.h \
     src/keyclipboard.h \
     src/liveview.h \
+    src/setfilestamp.h \
     src/setlist.h \
+    src/singleinstance.h \
+    src/imagekeeper.h \
     src/status.h \
     src/padfilewatcher.h \
     src/padlayout.h \
@@ -38,7 +41,10 @@ SOURCES += \
     src/driver.cpp \
     src/iconcatalog.cpp \
     src/liveview.cpp \
+    src/setfilestamp.cpp \
     src/setlist.cpp \
+    src/singleinstance.cpp \
+    src/imagekeeper.cpp \
     src/status.cpp \
     src/main.cpp \
     src/imageimport.cpp \

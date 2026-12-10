@@ -18,6 +18,8 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QtTest>
+#include <QProcess>
+#include <cmath>
 
 #include "actionlibrary.h"
 #include "animationimport.h"
@@ -34,6 +36,7 @@
 #include "padinfo.h"
 #include "padsettings.h"
 #include "setlist.h"
+#include "singleinstance.h"
 #include "status.h"
 #include "theme.h"
 #include "translator.h"
@@ -6080,7 +6083,378 @@ private slots:
         QTest::qWait(500);
         QVERIFY(!sets.serviceMissing());
     }
+
+    // --- Safe saves: a set changed or deleted elsewhere is asked about ---
+
+    // Opens "daily" from a sets root whose set.yaml the fake rewrites on
+    // every write, as the real service does; the shown set comes from
+    // show/daily.json.
+    static void loadDaily(QTemporaryDir &dir, FakeEnv &env, Driver *&driver, DeckModel *&model,
+                          const QByteArray &label = "Mine")
+    {
+        QDir().mkpath(dir.filePath("root/sets/daily"));
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{{"settings", QJsonObject{{"name", "Daily"}}},
+                              {"pages", QJsonArray{QJsonObject{
+                                            {"name", "main"},
+                                            {"keys", QJsonArray{QJsonObject{{"position", 0},
+                                                                            {"label", QString::fromUtf8(label)}}}}}}}};
+        write(dir.filePath("show/daily.json"), QJsonDocument(set).toJson());
+        write(dir.filePath("root/sets/daily/set.yaml"), "settings:\n  name: Daily\n");
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        env.set("FAKE_WRITE_YAML", "1");
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        const QString root = dir.filePath("root");
+        driver = new Driver(fake(), root);
+        model = new DeckModel(driver, driver);
+        model->setSetsRoot(root);
+        model->load("daily");
+        QTRY_VERIFY_WITH_TIMEOUT(model->folder() == "daily", 5000);
+    }
+    static int writesLogged(QTemporaryDir &dir) { return callsLogged(dir.filePath("log")).filter("sets write").size(); }
+
+    void saveAsksWhenTheSetChangedElsewhere()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadDaily(dir, env, driver, model);
+        std::unique_ptr<Driver> owner(driver);
+        model->setFace(1, "x", "Edit", "");
+        // An agent or another editor rewrote the set meanwhile.
+        write(dir.filePath("root/sets/daily/set.yaml"), "settings:\n  name: Theirs\n");
+        QSignalSpy conflict(model, &DeckModel::saveConflict);
+        QSignalSpy saved(model, &DeckModel::saved);
+        model->save();
+        QCOMPARE(conflict.count(), 1);
+        QCOMPARE(conflict.first().first().toString(), QString("changed"));
+        QTest::qWait(300);
+        QCOMPARE(saved.count(), 0);
+        QCOMPARE(writesLogged(dir), 0);
+        // Cancel: nothing is written, the edits stay, and the next save asks again.
+        model->resolveConflict("cancel");
+        QTest::qWait(300);
+        QCOMPARE(writesLogged(dir), 0);
+        QVERIFY(model->dirty());
+        model->save();
+        QCOMPARE(conflict.count(), 2);
+        // Overwrite: the edits are written over theirs.
+        model->resolveConflict("overwrite");
+        QVERIFY(saved.wait(5000));
+        QCOMPARE(writesLogged(dir), 1);
+        QVERIFY(!model->dirty());
+        QVERIFY(readAll(dir.filePath("root/sets/daily/set.yaml")).contains("Edit"));
+    }
+
+    void saveConflictReloadDropsMyEdits()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadDaily(dir, env, driver, model);
+        std::unique_ptr<Driver> owner(driver);
+        model->setFace(0, "x", "Edit", "");
+        // Theirs: what the set holds now.
+        const QJsonObject theirs{{"settings", QJsonObject{{"name", "Daily"}}},
+                                 {"pages", QJsonArray{QJsonObject{
+                                               {"name", "main"},
+                                               {"keys", QJsonArray{QJsonObject{{"position", 0}, {"label", "Theirs"}}}}}}}};
+        write(dir.filePath("show/daily.json"), QJsonDocument(theirs).toJson());
+        write(dir.filePath("root/sets/daily/set.yaml"), "label: Theirs\n");
+        QSignalSpy conflict(model, &DeckModel::saveConflict);
+        model->save();
+        QCOMPARE(conflict.count(), 1);
+        model->resolveConflict("reload");
+        QTRY_COMPARE_WITH_TIMEOUT(model->item(0).value("label").toString(), QString("Theirs"), 5000);
+        QVERIFY(!model->dirty());
+        QCOMPARE(writesLogged(dir), 0);
+        // What was reloaded is the new base: the next save asks nothing.
+        QSignalSpy saved(model, &DeckModel::saved);
+        model->setFace(0, "x", "Again", "");
+        model->save();
+        QVERIFY(saved.wait(5000));
+        QCOMPARE(conflict.count(), 1);
+    }
+
+    void saveAsksWhenTheSetWasDeletedElsewhere()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadDaily(dir, env, driver, model);
+        std::unique_ptr<Driver> owner(driver);
+        model->setFace(0, "x", "Edit", "");
+        QVERIFY(QFile::remove(dir.filePath("root/sets/daily/set.yaml")));
+        QSignalSpy conflict(model, &DeckModel::saveConflict);
+        QSignalSpy saved(model, &DeckModel::saved);
+        model->save();
+        QCOMPARE(conflict.count(), 1);
+        QCOMPARE(conflict.first().first().toString(), QString("deleted"));
+        model->resolveConflict("cancel");
+        QTest::qWait(300);
+        QCOMPARE(writesLogged(dir), 0);
+        // Save anyway writes it back.
+        model->save();
+        QCOMPARE(conflict.count(), 2);
+        model->resolveConflict("overwrite");
+        QVERIFY(saved.wait(5000));
+        QVERIFY(QFile::exists(dir.filePath("root/sets/daily/set.yaml")));
+    }
+
+    // Berth's own save changes the file too: that is never "elsewhere".
+    void ownSavesNeverConflict()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadDaily(dir, env, driver, model);
+        std::unique_ptr<Driver> owner(driver);
+        QSignalSpy conflict(model, &DeckModel::saveConflict);
+        QSignalSpy saved(model, &DeckModel::saved);
+        for (const char *label : {"One", "Two", "Three"}) {
+            model->setFace(0, "x", label, "");
+            model->save();
+            QVERIFY(saved.wait(5000));
+        }
+        QCOMPARE(conflict.count(), 0);
+        QCOMPARE(writesLogged(dir), 3);
+    }
+
+    // --- Undo is capped ---
+
+    void undoAndRedoKeepAtMost200Steps()
+    {
+        Driver driver(fake());
+        DeckModel model(&driver);
+        loadDeck(model);
+        for (int i = 0; i < 250; ++i)
+            model.setFace(1, "x", QString::number(i), "");
+        int undos = 0;
+        while (model.canUndo() && undos < 1000) {
+            model.undo();
+            ++undos;
+        }
+        QCOMPARE(undos, 200);
+        QCOMPARE(model.item(1).value("label").toString(), QString("49"));
+        int redos = 0;
+        while (model.canRedo() && redos < 1000) {
+            model.redo();
+            ++redos;
+        }
+        QCOMPARE(redos, 200);
+        QCOMPARE(model.item(1).value("label").toString(), QString("249"));
+    }
+
+    // --- Pictures and animations are read off the window's thread ---
+
+    void bigAnimationsOpenWithoutBlocking()
+    {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("root/sets/anims/animations"));
+        QDir().mkpath(dir.filePath("show"));
+        // 20 animations of 16 MiB each (sparse: no disk or tmpfs space),
+        // on the main page and in a folder.
+        QJsonArray mainKeys, folderKeys;
+        for (int i = 0; i < 20; ++i) {
+            const QString name = QString("animations/%1.gif").arg(i, 16, 16, QChar('0'));
+            QFile file(dir.filePath("root/sets/anims/" + name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QVERIFY(file.resize(16 * 1024 * 1024));
+            file.close();
+            (i < 15 ? mainKeys : folderKeys).append(QJsonObject{{"position", i < 15 ? i : i - 14}, {"animation", name}});
+        }
+        const QJsonObject set{{"settings", QJsonObject{{"name", "Anims"}}},
+                              {"pages", QJsonArray{QJsonObject{{"name", "main"}, {"keys", mainKeys}},
+                                                   QJsonObject{{"name", "More"}, {"keys", folderKeys}}}}};
+        write(dir.filePath("show/anims.json"), QJsonDocument(set).toJson());
+        FakeEnv env;
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        const QString root = dir.filePath("root");
+        Driver driver(fake(), root);
+        DeckModel model(&driver);
+        model.setSetsRoot(root);
+        // A probe ticking every 5 ms: the longest gap is how long the
+        // window's thread was blocked.
+        QElapsedTimer clock;
+        qint64 last = 0, longest = 0;
+        QTimer probe;
+        probe.setInterval(5);
+        QObject::connect(&probe, &QTimer::timeout, [&] {
+            const qint64 now = clock.elapsed();
+            longest = qMax(longest, now - last);
+            last = now;
+        });
+        bool sawReading = false;
+        clock.start();
+        probe.start();
+        model.load("anims");
+        QTRY_VERIFY_WITH_TIMEOUT(model.folder() == "anims", 5000);
+        sawReading = model.readingImages();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.readingImages(), 30000);
+        probe.stop();
+        QVERIFY2(longest < 100, qPrintable(QString("blocked for %1 ms").arg(longest)));
+        Q_UNUSED(sawReading);
+        // They were kept all the same: a pruned one comes back on save.
+        const QString first = dir.filePath("root/sets/anims/animations/0000000000000000.gif");
+        QVERIFY(QFile::remove(first));
+        QSignalSpy saved(&model, &DeckModel::saved);
+        model.setFace(16, "x", "Edit", "");
+        model.save();
+        QVERIFY(saved.wait(10000));
+        QCOMPARE(QFileInfo(first).size(), qint64(16 * 1024 * 1024));
+    }
+
+    // --- One window: a second `berth open` raises the first ---
+
+    void secondInstanceRaisesTheFirst()
+    {
+        const QString name = QString("berth-test-%1").arg(QCoreApplication::applicationPid());
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert("BERTH_INSTANCE_HELPER", name);
+        env.insert("QT_QPA_PLATFORM", "offscreen");
+        QProcess first;
+        first.setProcessEnvironment(env);
+        first.start(QCoreApplication::applicationFilePath(), {"first"});
+        QVERIFY(first.waitForStarted(5000));
+        QByteArray said;
+        QTRY_VERIFY_WITH_TIMEOUT((said += first.readAllStandardOutput()).contains("listening"), 10000);
+        env.insert("XDG_ACTIVATION_TOKEN", "token-42");
+        QProcess second;
+        second.setProcessEnvironment(env);
+        second.start(QCoreApplication::applicationFilePath(), {"second"});
+        QVERIFY(second.waitForFinished(10000));
+        QCOMPARE(second.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(second.exitCode(), 0);
+        // The first one was asked to raise its window, with the launcher's token.
+        QVERIFY(first.waitForFinished(10000));
+        QCOMPARE(first.exitCode(), 0);
+        said += first.readAllStandardOutput();
+        QVERIFY2(said.contains("raised token-42"), said.constData());
+        // With nobody listening, `open` goes on to open a window of its own.
+        QProcess alone;
+        alone.setProcessEnvironment(env);
+        alone.start(QCoreApplication::applicationFilePath(), {"second"});
+        QVERIFY(alone.waitForFinished(10000));
+        QCOMPARE(alone.exitCode(), 1);
+    }
+
+    // --- Theme ---
+
+    static QStringList qmlFiles()
+    {
+        const QDir src(QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath());
+        QStringList files;
+        for (const QString &name : src.entryList({"*.qml"}, QDir::Files))
+            files << src.filePath(name);
+        return files;
+    }
+
+    // Corners follow the theme's rounding: no radius is a bare number.
+    void radiiFollowTheTheme()
+    {
+        const QRegularExpression fixed(QStringLiteral("^\\s*radius:\\s*[0-9.]+\\s*$"), QRegularExpression::MultilineOption);
+        QStringList found;
+        for (const QString &file : qmlFiles()) {
+            const QString text = QString::fromUtf8(readAll(file));
+            for (auto it = fixed.globalMatch(text); it.hasNext();)
+                found << QFileInfo(file).fileName() + ": " + it.next().captured(0).trimmed();
+        }
+        QVERIFY2(found.isEmpty(), qPrintable(found.join(" | ")));
+    }
+
+    // The palette's greys, by name, from src/greys.js.
+    static QHash<QString, QString> greys()
+    {
+        QHash<QString, QString> out;
+        const QString text = QString::fromUtf8(readAll(QFINDTESTDATA("../src/greys.js")));
+        const QRegularExpression entry(QStringLiteral("var\\s+(\\w+)\\s*=\\s*\"(#[0-9a-fA-F]{6,8})\""));
+        for (auto it = entry.globalMatch(text); it.hasNext();) {
+            const auto m = it.next();
+            out.insert(m.captured(1), m.captured(2));
+        }
+        return out;
+    }
+    static double luminance(const QColor &c)
+    {
+        auto channel = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF()) + 0.0722 * channel(c.blueF());
+    }
+
+    // Every grey the window draws comes from the one palette.
+    void greysComeFromThePalette()
+    {
+        QVERIFY(greys().size() > 10);
+        const QRegularExpression hex(QStringLiteral("\"#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})\""));
+        QStringList found;
+        for (const QString &file : qmlFiles()) {
+            const QString text = QString::fromUtf8(readAll(file));
+            for (auto it = hex.globalMatch(text); it.hasNext();) {
+                const QString value = it.next().captured(1);
+                const QColor c("#" + value.right(6));
+                if (qMax(c.red(), qMax(c.green(), c.blue())) - qMin(c.red(), qMin(c.green(), c.blue())) <= 12)
+                    found << QFileInfo(file).fileName() + ": #" + value;
+            }
+        }
+        QVERIFY2(found.isEmpty(), qPrintable(found.join(" | ")));
+    }
+
+    // Text greys read at 4.5:1 or better on the window's colour.
+    void paletteTextHasContrast()
+    {
+        const auto palette = greys();
+        QVERIFY(palette.contains("window"));
+        const double window = luminance(QColor(palette.value("window")));
+        QStringList low;
+        int texts = 0;
+        for (auto it = palette.cbegin(); it != palette.cend(); ++it) {
+            if (!it.key().startsWith("text"))
+                continue;
+            ++texts;
+            const double ratio = (luminance(QColor(it.value())) + 0.05) / (window + 0.05);
+            if (ratio < 4.5)
+                low << QString("%1 %2 %3:1").arg(it.key(), it.value()).arg(ratio, 0, 'f', 2);
+        }
+        QVERIFY(texts >= 4);
+        QVERIFY2(low.isEmpty(), qPrintable(low.join(" | ")));
+    }
 };
 
-QTEST_MAIN(BerthTests)
+// The single-instance test runs this binary twice more as a stand-in for
+// `berth open`: "first" listens and reports a raise, "second" hands off.
+static int instanceHelper(int argc, char *argv[])
+{
+    QGuiApplication app(argc, argv);
+    const QString name = qEnvironmentVariable("BERTH_INSTANCE_HELPER");
+    const QString role = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
+    SingleInstance instance(name);
+    QTextStream out(stdout);
+    if (role == "second")
+        return instance.handOff(qEnvironmentVariable("XDG_ACTIVATION_TOKEN")) ? 0 : 1;
+    if (!instance.listen())
+        return 2;
+    QObject::connect(&instance, &SingleInstance::raiseRequested, &app, [&](const QString &token) {
+        out << "raised " << token << "\n";
+        out.flush();
+        app.quit();
+    });
+    out << "listening\n";
+    out.flush();
+    QTimer::singleShot(15000, &app, [&] { app.exit(3); });
+    return app.exec();
+}
+
+int main(int argc, char *argv[])
+{
+    if (qEnvironmentVariableIsSet("BERTH_INSTANCE_HELPER"))
+        return instanceHelper(argc, argv);
+    QGuiApplication app(argc, argv);
+    app.setAttribute(Qt::AA_Use96Dpi, true);
+    BerthTests tests;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&tests, argc, argv);
+}
 #include "berth_tests.moc"

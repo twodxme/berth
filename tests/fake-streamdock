@@ -112,7 +112,16 @@ JSON
     fi
     echo '{"settings":{"name":"Daily"},"pages":[{"name":"main","keys":[]}]}' ;;
 "sets write")
-    if [ "${FAKE_PRUNE:-}" = 1 ] && [ -n "$root" ]; then
+    # FAKE_WRITE_YAML=1 also writes the set to <root>/sets/<folder>/set.yaml,
+    # as the real service does, so a test can see Berth's own save there.
+    if [ "${FAKE_WRITE_YAML:-}" = 1 ] && [ -n "$root" ]; then
+        tmp=$(mktemp)
+        cat > "$tmp"
+        mkdir -p "$root/sets/$3"
+        cp "$tmp" "$root/sets/$3/set.yaml"
+        cp "$tmp" "${FAKE_OUT:-/dev/null}"
+        rm -f "$tmp"
+    elif [ "${FAKE_PRUNE:-}" = 1 ] && [ -n "$root" ]; then
         tmp=$(mktemp)
         cat > "$tmp"
         cp "$tmp" "${FAKE_OUT:-/dev/null}"

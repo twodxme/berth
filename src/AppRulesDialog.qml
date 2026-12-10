@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import QtQuick.Shapes
 import QtQuick.Templates as T
 import "appname.js" as AppName
+import "greys.js" as Greys
 
 // The app rules: while one of these apps is in front, the pad shows its set.
 // Each rule's set can be changed in place or the rule removed; a new rule
@@ -81,14 +82,14 @@ DialogCard {
                 Text {
                     Layout.fillWidth: true
                     text: entry.shown
-                    color: "#f2f2f5"
+                    color: Greys.text
                     font.pixelSize: 13
                     elide: Text.ElideRight
                 }
                 Text {
                     visible: !box.textRole && entry.value !== entry.shown.toLowerCase()
                     text: entry.value
-                    color: "#8e8e93"
+                    color: Greys.textHint
                     font.pixelSize: 11
                     font.family: "monospace"
                 }
@@ -107,7 +108,7 @@ DialogCard {
             height: dialog.unit * 1.5
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
-                strokeColor: box.hovered || box.down ? "#f2f2f5" : "#8e8e93"
+                strokeColor: box.hovered || box.down ? Greys.text : Greys.textHint
                 strokeWidth: 1.5
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
@@ -124,9 +125,9 @@ DialogCard {
             autoScroll: box.editable
             readOnly: box.down
             verticalAlignment: TextInput.AlignVCenter
-            color: box.warn ? "#ff9f0a" : "#f2f2f5"
+            color: box.warn ? "#ff9f0a" : Greys.text
             selectionColor: Qt.alpha(theme.accent, 0.45)
-            selectedTextColor: "#ffffff"
+            selectedTextColor: Greys.textWhite
             font: box.font
             selectByMouse: true
             background: null
@@ -135,7 +136,7 @@ DialogCard {
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width
                 text: box.placeholder
-                color: "#8e8e93"
+                color: Greys.textHint
                 font: box.font
                 elide: Text.ElideRight
                 visible: box.editable && !parent.length && !parent.preeditText
@@ -167,10 +168,10 @@ DialogCard {
                 ScrollIndicator.vertical: ScrollIndicator {}
             }
             background: Rectangle {
-                color: "#232328"
+                color: Greys.shade23
                 radius: Math.min(4, theme.radius) + 2
                 border.width: 1
-                border.color: "#34343b"
+                border.color: Greys.shade34
             }
             enter: Transition {
                 NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120; easing.type: Easing.OutCubic }
@@ -184,7 +185,7 @@ DialogCard {
     // The arrow between an app and its set.
     component Arrow: Text {
         text: "→"
-        color: "#6b6b73"
+        color: Greys.textDisabled
         font.pixelSize: 13
         Accessible.ignored: true
     }
@@ -196,7 +197,7 @@ DialogCard {
         Text {
             Layout.fillWidth: true
             text: qsTr("While one of these apps is in front, the pad shows its set. Your own set comes back when you leave the app.")
-            color: "#8e8e93"
+            color: Greys.textHint
             font.pixelSize: 13
             wrapMode: Text.Wrap
         }
@@ -215,7 +216,7 @@ DialogCard {
                 anchors.centerIn: parent
                 visible: list.count === 0
                 text: qsTr("No rules yet.")
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: 13
             }
 
@@ -264,7 +265,7 @@ DialogCard {
                                 objectName: "appRuleName-" + row.app
                                 Layout.maximumWidth: dialog.unit * 20
                                 text: AppName.label(row.app)
-                                color: "#f2f2f5"
+                                color: Greys.text
                                 font.pixelSize: 13
                                 font.weight: Font.Medium
                                 elide: Text.ElideRight
@@ -273,7 +274,7 @@ DialogCard {
                                 Layout.fillWidth: true
                                 visible: row.app !== AppName.label(row.app).toLowerCase()
                                 text: row.app
-                                color: "#8e8e93"
+                                color: Greys.textHint
                                 font.pixelSize: 11
                                 font.family: "monospace"
                                 elide: Text.ElideRight
@@ -340,7 +341,7 @@ DialogCard {
                             contentItem: Shape {
                                 preferredRendererType: Shape.CurveRenderer
                                 ShapePath {
-                                    strokeColor: remove.hovered ? "#f2f2f5" : "#8e8e93"
+                                    strokeColor: remove.hovered ? Greys.text : Greys.textHint
                                     strokeWidth: 1.5
                                     fillColor: "transparent"
                                     capStyle: ShapePath.RoundCap
@@ -432,7 +433,7 @@ DialogCard {
             Layout.fillWidth: true
             visible: text !== ""
             text: appRules.error
-            color: "#8e8e93"
+            color: Greys.textHint
             font.pixelSize: 11
             wrapMode: Text.Wrap
             maximumLineCount: 3

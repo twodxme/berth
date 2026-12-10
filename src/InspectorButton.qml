@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "greys.js" as Greys
 
 // A compact inspector button. `flat` shows no fill until hovered; `primary`
 // fills it with the theme's accent.
@@ -23,7 +24,7 @@ AbstractButton {
     contentItem: Text {
         id: label
         text: button.text
-        color: button.filled ? theme.accentForeground : button.enabled ? "#f2f2f5" : "#6b6b73"
+        color: button.filled ? theme.accentForeground : button.enabled ? Greys.text : Greys.textDisabled
         font.pixelSize: button.monospace ? 11 : 13
         font.family: button.monospace ? "monospace" : Qt.application.font.family
         font.weight: button.filled ? Font.DemiBold : Font.Medium

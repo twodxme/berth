@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
 import QtQuick.Templates as T
+import "greys.js" as Greys
 
 // A compact drop-down list of `choices` ({kind, text} each). Its list opens
 // above it, as the inspectors sit at the window's foot. Its entries are
@@ -60,7 +61,7 @@ T.ComboBox {
             Text {
                 Layout.fillWidth: true
                 text: entry.modelData.text
-                color: "#f2f2f5"
+                color: Greys.text
                 font.pixelSize: 13
                 elide: Text.ElideRight
             }
@@ -94,7 +95,7 @@ T.ComboBox {
         height: box.unit * 1.5
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
-            strokeColor: box.hovered || box.down ? "#f2f2f5" : "#8e8e93"
+            strokeColor: box.hovered || box.down ? Greys.text : Greys.textHint
             strokeWidth: 1.5
             fillColor: "transparent"
             capStyle: ShapePath.RoundCap
@@ -105,7 +106,7 @@ T.ComboBox {
 
     contentItem: Text {
         text: box.displayText
-        color: box.enabled ? "#f2f2f5" : "#6b6b73"
+        color: box.enabled ? Greys.text : Greys.textDisabled
         font: box.font
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
@@ -135,7 +136,7 @@ T.ComboBox {
                 leftPadding: box.unit * 1.5
                 verticalAlignment: Text.AlignVCenter
                 text: box.title
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
                 font.capitalization: Font.AllUppercase
@@ -161,10 +162,10 @@ T.ComboBox {
             }
             Rectangle {
                 anchors.fill: parent
-                color: "#232328"
+                color: Greys.shade23
                 radius: Math.min(4, theme.radius) + 2
                 border.width: 1
-                border.color: "#34343b"
+                border.color: Greys.shade34
             }
         }
         enter: Transition {

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "greys.js" as Greys
 
 // Asks one question with up to three answers: the main one (Save), an
 // optional throw-away one (Discard) and Cancel. Escape cancels.
@@ -54,7 +55,7 @@ DialogCard {
         width: dialog.availableWidth
         text: dialog.text
         wrapMode: Text.Wrap
-        color: "#c8c8ce"
+        color: Greys.textSecondary
     }
 
     footer: RowLayout {

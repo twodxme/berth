@@ -4,6 +4,7 @@ import QtQuick.Controls.Material
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Shapes
+import "greys.js" as Greys
 
 ApplicationWindow {
     id: win
@@ -13,7 +14,7 @@ ApplicationWindow {
     minimumHeight: 640
     visible: true
     title: deck.name ? qsTr("Berth: %1").arg(deck.name) : "Berth"
-    color: "#0e0e10"
+    color: Greys.window
 
     Material.theme: Material.Dark
     Material.accent: theme.accent
@@ -62,7 +63,7 @@ ApplicationWindow {
 
     // A menu that is open counts too: its keys are its own.
     readonly property bool dialogOpen: confirm.visible || folderConfirm.visible || crop.visible || overlay.visible
-                                       || rules.visible || about.visible
+                                       || rules.visible || about.visible || conflict.visible || revertConfirm.visible
                                        || setMenu.dialogOpen || setMenu.popupOpen || inPopup(activeFocusItem)
 
     function inPopup(item) {
@@ -392,12 +393,58 @@ ApplicationWindow {
         enabled: win.editKeys && deck.canRedo
         onActivated: deck.redo()
     }
+    // Set management. Off in dialogs and while the pad program is missing
+    // or too old (editKeys), like every key that edits.
+    Shortcut {
+        sequence: "Ctrl+P"
+        context: Qt.ApplicationShortcut
+        enabled: win.editKeys
+        onActivated: setMenu.openMenu()
+    }
+    Shortcut {
+        sequence: "Ctrl+N"
+        context: Qt.ApplicationShortcut
+        enabled: win.editKeys
+        onActivated: setMenu.askNewSet()
+    }
+    Shortcut {
+        sequence: "F2"
+        context: Qt.ApplicationShortcut
+        enabled: win.editKeys && deck.folder !== ""
+        onActivated: setMenu.askRename()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+Delete"
+        context: Qt.ApplicationShortcut
+        enabled: win.editKeys && deck.folder !== ""
+        onActivated: setMenu.askDelete()
+    }
+    Shortcut {
+        // Asks first: the edits go (Ctrl+Z brings them back).
+        sequence: "Ctrl+R"
+        context: Qt.ApplicationShortcut
+        enabled: win.editKeys && win.unsaved
+        onActivated: {
+            inspector.commit()
+            // Worded when asked, for the set as it is at that moment.
+            revertConfirm.title = qsTr("Revert to the saved set?")
+            revertConfirm.text = qsTr("Your edits to “%1” go. Ctrl+Z brings them back.").arg(deck.name || deck.folder)
+            revertConfirm.open()
+        }
+    }
+    Shortcut {
+        // Only reads the pad: it works while the pad program is missing too.
+        sequence: "F1"
+        context: Qt.ApplicationShortcut
+        enabled: !win.dialogOpen
+        onActivated: about.open()
+    }
     Shortcut {
         // Some keyboards report "?" with Shift held, some without.
         sequences: ["?", "Shift+?"]
         context: Qt.ApplicationShortcut
         enabled: !confirm.visible && !folderConfirm.visible && !crop.visible && !rules.visible && !about.visible
-                 && !setMenu.dialogOpen
+                 && !setMenu.dialogOpen && !conflict.visible && !revertConfirm.visible
         onActivated: overlay.visible ? overlay.close() : overlay.open()
     }
     Shortcut {
@@ -505,10 +552,10 @@ ApplicationWindow {
                             centerRadius: Math.max(canvas.width, canvas.height) * 0.7
                             focalX: centerX
                             focalY: centerY
-                            GradientStop { position: 0.0; color: "#34343b" }
-                            GradientStop { position: 0.35; color: "#212126" }
-                            GradientStop { position: 0.75; color: "#121215" }
-                            GradientStop { position: 1.0; color: "#0b0b0d" }
+                            GradientStop { position: 0.0; color: Greys.shade34 }
+                            GradientStop { position: 0.35; color: Greys.shade21 }
+                            GradientStop { position: 0.75; color: Greys.shade12 }
+                            GradientStop { position: 1.0; color: Greys.shade0b }
                         }
                         PathRectangle { width: canvas.width; height: canvas.height }
                     }
@@ -534,7 +581,7 @@ ApplicationWindow {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: qsTr("No sets yet")
                             font.pixelSize: 20
-                            color: "#ececf0"
+                            color: Greys.textSoft
                         }
                         Button {
                             objectName: "emptyNewSet"
@@ -582,7 +629,7 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 width: frame.libraryWidth
-                color: "#141417"
+                color: Greys.shade14
             }
         }
 
@@ -762,6 +809,37 @@ ApplicationWindow {
             win.pendingAction = null
             win.continueAfterSave = false
         }
+    }
+
+    // A save found the set changed or deleted elsewhere (deck.saveConflict).
+    // Whatever waited on the save goes on only once it is written.
+    SaveConflictDialog {
+        id: conflict
+        unit: win.unit
+        setName: deck.name || deck.folder
+        onOverwriteChosen: deck.resolveConflict("overwrite")
+        onReloadChosen: {
+            win.pendingAction = null
+            win.continueAfterSave = false
+            deck.resolveConflict("reload")
+        }
+        onCancelChosen: {
+            win.pendingAction = null
+            win.continueAfterSave = false
+        }
+    }
+    Connections {
+        target: deck
+        function onSaveConflict(kind) { conflict.ask(kind) }
+    }
+
+    ConfirmDialog {
+        id: revertConfirm
+        objectName: "revertConfirm"
+        unit: win.unit
+        acceptText: qsTr("Revert")
+        showDiscard: false
+        onSaveChosen: win.revert()
     }
 
     // Clearing a key that opens a folder asks first, as every edit that

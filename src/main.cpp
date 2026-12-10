@@ -5,6 +5,7 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickWindow>
 #include <QQuickStyle>
 #include <QUrl>
 
@@ -24,6 +25,7 @@
 #include "padsettings.h"
 #include "portalfilepicker.h"
 #include "setlist.h"
+#include "singleinstance.h"
 #include "status.h"
 #include "theme.h"
 #include "translator.h"
@@ -55,6 +57,16 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("berth");
     app.setApplicationVersion(BERTH_VERSION);
+
+    // One window per user: a Berth already open is raised instead, with
+    // the launcher's activation token so the compositor lets it take focus.
+    // Should listening fail, this one still opens; it just cannot be raised.
+    SingleInstance instance;
+    const QString token = qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
+    if (instance.handOff(token))
+        return 0;
+    if (!instance.listen() && instance.handOff(token))
+        return 0;
 
     // Matches the window to berth.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
@@ -137,6 +149,18 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    QObject::connect(&instance, &SingleInstance::raiseRequested, window, [window](const QString &token) {
+        // Qt's Wayland plugin takes the token from the environment on
+        // requestActivate and clears it again.
+        if (!token.isEmpty())
+            qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
+        if (window->visibility() == QWindow::Minimized)
+            window->showNormal();
+        window->show();
+        window->raise();
+        window->requestActivate();
+    });
 
     return app.exec();
 }

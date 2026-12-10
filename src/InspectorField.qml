@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Templates as T
+import "greys.js" as Greys
 
 // A compact text field for the inspector: a quiet fill, the accent on focus,
 // and its placeholder drawn inside it (no floating label).
@@ -16,10 +17,10 @@ T.TextField {
     topPadding: 0
     bottomPadding: 0
     verticalAlignment: TextInput.AlignVCenter
-    color: "#f2f2f5"
+    color: Greys.text
     selectionColor: Qt.alpha(theme.accent, 0.45)
-    selectedTextColor: "#ffffff"
-    placeholderTextColor: "#8e8e93"
+    selectedTextColor: Greys.textWhite
+    placeholderTextColor: Greys.textHint
     font.pixelSize: 13
     font.family: monospace ? "monospace" : Qt.application.font.family
     selectByMouse: true

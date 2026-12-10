@@ -1,4 +1,5 @@
 import QtQuick
+import "greys.js" as Greys
 
 // The bottom inspector: one quiet line with nothing selected, the key editor
 // for a key, the control editor for a control and its strip cell, or the
@@ -107,7 +108,7 @@ Item {
         width: parent.width - inspector.unit * 6
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
-        color: "#8e8e93"
+        color: Greys.textHint
         font.pixelSize: 13
         text: qsTr("Click a key or control to edit it. Drag an action from the right onto any key.")
         opacity: inspector.isScreen || inspector.isControl || inspector.isPad ? 0 : 1

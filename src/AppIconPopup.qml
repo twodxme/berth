@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Templates as T
+import "greys.js" as Greys
 
 // The installed apps' own icons, for any key: a search over the apps and a
 // grid of their icons, the one the key shows wearing the accent ring. A
@@ -64,16 +65,16 @@ T.Popup {
             anchors.leftMargin: -2
             anchors.rightMargin: -2
             radius: card.radius + 4
-            color: "#000000"
+            color: Greys.black
             opacity: 0.35
         }
         Rectangle {
             id: card
             anchors.fill: parent
-            color: "#232328"
+            color: Greys.shade23
             radius: Math.min(4, theme.radius) + 2
             border.width: 1
-            border.color: "#34343b"
+            border.color: Greys.shade34
         }
     }
 
@@ -83,7 +84,7 @@ T.Popup {
         Text {
             width: parent.width
             text: qsTr("App icons")
-            color: "#8e8e93"
+            color: Greys.textHint
             font.pixelSize: 11
             font.weight: Font.DemiBold
             font.capitalization: Font.AllUppercase
@@ -181,7 +182,7 @@ T.Popup {
                 text: appCatalog.loading ? qsTr("Finding apps…")
                     : popup.allApps.length === 0 ? qsTr("No app icons found")
                     : qsTr("No apps match “%1”").arg(search.text.trim())
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: 13
             }
         }

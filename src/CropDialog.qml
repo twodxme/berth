@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "greys.js" as Greys
 
 // Picks the square of a picture that becomes a key image. The square starts
 // as the largest one in the middle; drag it to move it, and use the wheel or
@@ -124,22 +125,22 @@ DialogCard {
             Rectangle {
                 x: dialog.imageX; y: dialog.imageY
                 width: dialog.imageW; height: square.y - dialog.imageY
-                color: "#a0000000"
+                color: Greys.scrim
             }
             Rectangle {
                 x: dialog.imageX; y: square.y + square.side
                 width: dialog.imageW; height: dialog.imageY + dialog.imageH - y
-                color: "#a0000000"
+                color: Greys.scrim
             }
             Rectangle {
                 x: dialog.imageX; y: square.y
                 width: square.x - dialog.imageX; height: square.side
-                color: "#a0000000"
+                color: Greys.scrim
             }
             Rectangle {
                 x: square.x + square.side; y: square.y
                 width: dialog.imageX + dialog.imageW - x; height: square.side
-                color: "#a0000000"
+                color: Greys.scrim
             }
 
             Rectangle {
@@ -200,7 +201,7 @@ DialogCard {
             Layout.fillWidth: true
             Layout.preferredWidth: stage.width
             wrapMode: Text.Wrap
-            color: "#8a8a92"
+            color: Greys.textHint
             font.pixelSize: 11
             text: qsTr("Drag the square to move it. The wheel, the corner or + and − resize it.")
         }

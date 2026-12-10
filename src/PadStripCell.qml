@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "greys.js" as Greys
 
 // One of the three small screens in the black strip. It belongs to the round
 // button or knob above it: clicking either selects the pair, and a press of
@@ -54,9 +55,9 @@ Item {
         readonly property bool empty: cell.empty
         anchors.fill: parent
         radius: cell.radius
-        color: "#000000"
+        color: Greys.black
         border.width: cell.empty ? 1 : 0
-        border.color: "#1c1d21"
+        border.color: Greys.shade1c
         clip: true
         scale: cell.settleScale
 
@@ -72,7 +73,7 @@ Item {
 
         Rectangle {
             anchors.fill: parent
-            color: "#ffffff"
+            color: Greys.textWhite
             opacity: cell.hovered ? 0.07 : 0
             Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
         }
@@ -80,7 +81,7 @@ Item {
         Rectangle {
             id: glowFill
             anchors.fill: parent
-            color: "#ffffff"
+            color: Greys.textWhite
             opacity: 0
         }
 
@@ -101,7 +102,7 @@ Item {
         radius: cell.radius + 2
         color: "transparent"
         border.width: 2
-        border.color: "#ffffff"
+        border.color: Greys.textWhite
         opacity: 0
     }
     ParallelAnimation {
@@ -143,7 +144,7 @@ Item {
         y: -width * 0.4
         color: "#ff9f0a"
         border.width: 2
-        border.color: "#050506"
+        border.color: Greys.shade05
     }
 
     MouseArea {

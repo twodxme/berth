@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "greys.js" as Greys
 
 // The service's built-in icons as a searchable grid of small pictures, tinted
 // with the key's colour; the names stay behind the pictures (tooltips). The
@@ -148,7 +149,7 @@ FocusScope {
         anchors.centerIn: view
         visible: view.count === 0
         text: icons.names.length === 0 ? qsTr("No icons yet") : qsTr("No icons match “%1”").arg(search.text.trim())
-        color: "#8e8e93"
+        color: Greys.textHint
         font.pixelSize: 13
     }
 }

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "greys.js" as Greys
 
 // No pad program, or one too old: nothing can be edited, so the canvas says
 // what is missing and where to get it, in place of the pad. This is the
@@ -33,7 +34,7 @@ Item {
             objectName: "serviceStateTitle"
             width: parent.width
             text: state.title
-            color: "#ececf0"
+            color: Greys.textSoft
             font.pixelSize: 20
             font.weight: Font.Medium
             horizontalAlignment: Text.AlignHCenter
@@ -43,7 +44,7 @@ Item {
             objectName: "serviceStateHint"
             width: parent.width
             text: state.hint
-            color: "#9a9aa2"
+            color: Greys.textDim
             font.pixelSize: 13
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
@@ -65,7 +66,7 @@ Item {
                 text: state.source
                 readOnly: true
                 selectByMouse: true
-                color: "#ececf0"
+                color: Greys.textSoft
                 selectionColor: theme.accent
                 selectedTextColor: theme.accentForeground
                 font.family: "monospace"

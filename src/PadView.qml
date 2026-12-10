@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Effects
 import QtQuick.Layouts
+import "greys.js" as Greys
 
 // The N1 drawn front-on, as it sits on the desk: two round buttons and the
 // knob on top, each over one of the strip's three small screens, then the
@@ -146,13 +147,13 @@ FocusScope {
                 Layout.fillWidth: true
                 text: entry.text
                 font: entry.font
-                color: entry.enabled ? "#e8e8ec" : "#5c5c64"
+                color: entry.enabled ? Greys.textMenu : Greys.textDisabled
             }
             Label {
                 visible: entry.keys !== ""
                 text: entry.keys
                 font.pixelSize: 11
-                color: entry.enabled ? "#8e8e93" : "#4a4a52"
+                color: entry.enabled ? Greys.textHint : Greys.textDisabled
             }
         }
     }
@@ -169,14 +170,14 @@ FocusScope {
 
         background: Rectangle {
             implicitWidth: pad.unit * 26
-            color: "#1d1d21"
+            color: Greys.shade1d
             radius: theme.radius
             border.width: 1
-            border.color: "#303037"
+            border.color: Greys.shade30
             layer.enabled: true
             layer.effect: MultiEffect {
                 shadowEnabled: true
-                shadowColor: "#000000"
+                shadowColor: Greys.black
                 shadowOpacity: 0.55
                 shadowBlur: 1
                 shadowVerticalOffset: 6
@@ -329,9 +330,9 @@ FocusScope {
             width: drawing.gridWidth
             height: Math.round(drawing.w * pad.stripHeightFrac)
             radius: Math.max(1, drawing.w * 0.008)
-            color: "#050506"
+            color: Greys.shade05
             border.width: 1
-            border.color: "#000000"
+            border.color: Greys.black
 
             // A click between its screens is a near miss, not the case.
             MouseArea {
@@ -475,7 +476,7 @@ FocusScope {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: crumb.index > 0
                         text: "›"
-                        color: "#8e8e93"
+                        color: Greys.textHint
                         font.pixelSize: 13
                     }
                     Text {
@@ -485,7 +486,7 @@ FocusScope {
                         width: Math.min(implicitWidth, pad.unit * 20)
                         elide: Text.ElideRight
                         text: crumb.modelData
-                        color: crumb.last ? "#f2f2f5" : crumbMouse.containsMouse ? "#d0d0d6" : "#8e8e93"
+                        color: crumb.last ? Greys.text : crumbMouse.containsMouse ? Greys.textBody : Greys.textHint
                         font.pixelSize: 13
                         font.weight: crumb.last ? Font.DemiBold : Font.Medium
                         Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }

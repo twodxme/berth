@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "greys.js" as Greys
 
 // Edits one screen, left to right: a large preview of its face; what it
 // shows (its own face, or a live screen the service draws) and its face, as
@@ -244,7 +245,7 @@ Item {
             width: under ? under.width : 0
             height: parent.height - 4
             radius: Math.min(4, theme.radius)
-            color: "#3a3a40"
+            color: Greys.shade3a
             border.width: 1
             border.color: Qt.rgba(1, 1, 1, 0.06)
             Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
@@ -272,7 +273,7 @@ Item {
                     onClicked: segmented.chosen(index)
                     contentItem: Text {
                         text: segment.text
-                        color: segmented.current === segment.index ? "#f2f2f5" : segment.hovered ? "#d0d0d6" : "#8e8e93"
+                        color: segmented.current === segment.index ? Greys.text : segment.hovered ? Greys.textBody : Greys.textHint
                         font.pixelSize: 13
                         font.weight: Font.Medium
                         verticalAlignment: Text.AlignVCenter
@@ -309,7 +310,7 @@ Item {
                 Layout.preferredWidth: inspector.unit * 9
                 Layout.preferredHeight: inspector.unit * 9
                 radius: Math.min(theme.radius, 8) + 4
-                color: "#0b0b0d"
+                color: Greys.shade0b
                 border.width: 1
                 border.color: Qt.rgba(1, 1, 1, 0.10)
 
@@ -328,18 +329,18 @@ Item {
                     visible: inspector.info.edited
                     width: 12
                     height: 12
-                    radius: 6
+                    radius: width / 2
                     x: parent.width - 8
                     y: -4
                     color: "#ff9f0a"
                     border.width: 2
-                    border.color: "#1b1b1e"
+                    border.color: Greys.shade1b
                 }
             }
             Text {
                 Layout.fillWidth: true
                 text: inspector.name
-                color: "#f2f2f5"
+                color: Greys.text
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
@@ -347,9 +348,6 @@ Item {
             InspectorButton {
                 objectName: "clearItem"
                 unit: inspector.unit
-                flat: true
-                leftPadding: 0
-                rightPadding: inspector.unit
                 text: inspector.showAction ? qsTr("Clear key") : qsTr("Clear")
                 enabled: inspector.info.kind !== "empty" || inspector.showAction && inspector.info.action !== "none"
                 onClicked: inspector.clearRequested(inspector.index)
@@ -384,7 +382,7 @@ Item {
                     objectName: "keyShowsCaption"
                     visible: showsRow.captionFits
                     text: qsTr("Shows")
-                    color: "#8e8e93"
+                    color: Greys.textHint
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
                     font.capitalization: Font.AllUppercase
@@ -460,7 +458,7 @@ Item {
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.Wrap
                                 text: qsTr("This screen shows %1 live.").arg(inspector.liveName(inspector.liveKind))
-                                color: "#c7c7cc"
+                                color: Greys.textSecondary
                                 font.pixelSize: 13
                             }
                             // An agent screen: which agent it follows (slots fill
@@ -476,7 +474,7 @@ Item {
                                     horizontalAlignment: Text.AlignHCenter
                                     elide: Text.ElideRight
                                     text: qsTr("Agent number")
-                                    color: "#8e8e93"
+                                    color: Greys.textHint
                                     font.pixelSize: 11
                                     font.weight: Font.DemiBold
                                     font.capitalization: Font.AllUppercase
@@ -606,7 +604,7 @@ Item {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("Drop a picture here, or")
-                                color: "#c7c7cc"
+                                color: Greys.textSecondary
                                 font.pixelSize: 13
                             }
                             InspectorButton {
@@ -623,7 +621,7 @@ Item {
                             horizontalAlignment: Text.AlignHCenter
                             elide: Text.ElideRight
                             text: qsTr("Ctrl+O chooses one too. You pick the square to keep.")
-                            color: "#8e8e93"
+                            color: Greys.textHint
                             font.pixelSize: 11
                         }
                     }
@@ -675,7 +673,7 @@ Item {
                             Layout.preferredWidth: Math.min(inspector.unit * 10, animationZone.height - inspector.unit * 2)
                             Layout.preferredHeight: Layout.preferredWidth
                             radius: Math.min(theme.radius, 8) + 2
-                            color: "#0b0b0d"
+                            color: Greys.shade0b
                             clip: true
                             readonly property bool video: animations.isVideo(inspector.info.animation)
                             readonly property bool playing: inspector.visible && animationZone.visible
@@ -734,7 +732,7 @@ Item {
                                     height: chooseAnimationButton.height
                                     verticalAlignment: Text.AlignVCenter
                                     text: qsTr("Drop an animation here, or")
-                                    color: "#c7c7cc"
+                                    color: Greys.textSecondary
                                     font.pixelSize: 13
                                 }
                                 InspectorButton {
@@ -755,7 +753,7 @@ Item {
                                 width: parent.width
                                 elide: Text.ElideRight
                                 text: qsTr("Copying…")
-                                color: "#c7c7cc"
+                                color: Greys.textSecondary
                                 font.pixelSize: 11
                             }
                             Text {
@@ -763,7 +761,7 @@ Item {
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 text: qsTr("A GIF, WebP, APNG or video up to 64 MiB. It is copied into the set; your file stays as it is.")
-                                color: "#8e8e93"
+                                color: Greys.textHint
                                 font.pixelSize: 11
                             }
                         }
@@ -803,7 +801,7 @@ Item {
                 Layout.preferredHeight: inspector.unit * 3
                 verticalAlignment: Text.AlignVCenter
                 text: inspector.isTimer ? qsTr("Timer") : qsTr("When pressed")
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
                 font.capitalization: Font.AllUppercase
@@ -837,7 +835,7 @@ Item {
                 }
                 Text {
                     text: qsTr("Minutes")
-                    color: "#c7c7cc"
+                    color: Greys.textSecondary
                     font.pixelSize: 13
                 }
             }
@@ -848,7 +846,7 @@ Item {
                 Layout.fillWidth: true
                 elide: Text.ElideRight
                 text: qsTr("Now %1 s").arg(inspector.info.timerSeconds)
-                color: "#c7c7cc"
+                color: Greys.textSecondary
                 font.pixelSize: 11
             }
             Text {
@@ -857,7 +855,7 @@ Item {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: qsTr("Tap starts or pauses it; holding resets it.")
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: 11
             }
             ActionChip {
@@ -892,7 +890,7 @@ Item {
                     Layout.preferredHeight: inspector.unit * 3
                     verticalAlignment: Text.AlignVCenter
                     text: qsTr("When held")
-                    color: "#8e8e93"
+                    color: Greys.textHint
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
                     font.capitalization: Font.AllUppercase
@@ -936,7 +934,7 @@ Item {
         anchors.bottomMargin: 1
         elide: Text.ElideRight
         text: qsTr("Update the pad service to use live screens and app icons.")
-        color: "#8e8e93"
+        color: Greys.textHint
         font.pixelSize: 11
     }
 }

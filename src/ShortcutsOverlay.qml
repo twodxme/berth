@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "greys.js" as Greys
 
 // Every shortcut, shown with `?`.
 DialogCard {
@@ -56,9 +57,15 @@ DialogCard {
                         { keys: qsTr("Ctrl+V"), what: qsTr("Paste onto the selected key or control") },
                         { keys: qsTr("Ctrl+click"), what: qsTr("Open the folder a key opens") },
                         { keys: qsTr("Ctrl+S"), what: qsTr("Save the set") },
+                        { keys: qsTr("Ctrl+R"), what: qsTr("Revert to the saved set (asks first)") },
+                        { keys: qsTr("Ctrl+P"), what: qsTr("Open the set menu, to switch sets") },
+                        { keys: qsTr("Ctrl+N"), what: qsTr("Make a new set") },
+                        { keys: "F2", what: qsTr("Rename the open set") },
+                        { keys: qsTr("Ctrl+Shift+Delete"), what: qsTr("Delete the open set (asks first)") },
                         { keys: qsTr("Ctrl+Z"), what: qsTr("Undo (also after Revert)") },
                         { keys: qsTr("Ctrl+Shift+Z"), what: qsTr("Redo") },
                         { keys: qsTr("Esc"), what: qsTr("Leave a field (keeps what you typed), close a menu, or clear the selection") },
+                        { keys: "F1", what: qsTr("About this pad") },
                         { keys: "?", what: qsTr("Show or hide this list") },
                         { keys: "Q", what: qsTr("Quit (asks first with unsaved edits)") }
                     ]
@@ -74,9 +81,9 @@ DialogCard {
                                 width: keyLabel.implicitWidth + overlay.unit * 2
                                 height: parent.height
                                 radius: Math.min(theme.radius, 4)
-                                color: "#24242a"
+                                color: Greys.shade24
                                 border.width: 1
-                                border.color: "#34343c"
+                                border.color: Greys.shade34
                                 Label {
                                     id: keyLabel
                                     anchors.centerIn: parent
@@ -96,14 +103,14 @@ DialogCard {
         Label {
             Layout.maximumWidth: overlay.unit * 60
             wrapMode: Text.Wrap
-            color: "#8a8a92"
+            color: Greys.textHint
             text: qsTr("Drop a picture file on a screen to use it there.")
         }
 
         Label {
             Layout.maximumWidth: overlay.unit * 60
             wrapMode: Text.Wrap
-            color: "#8a8a92"
+            color: Greys.textHint
             text: qsTr("Drag a key onto another to swap them. Right-click an item for Cut, Copy, Paste and Clear.")
         }
 

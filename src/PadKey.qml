@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Shapes
+import "greys.js" as Greys
 
 // One of the fifteen keys: a lit square screen sunk in a translucent glass
 // frame. It shows what the pad shows right now, unless the key has unsaved
@@ -132,7 +133,7 @@ Item {
             anchors.leftMargin: -key.width * 0.01
             anchors.rightMargin: -key.width * 0.01
             radius: key.frameRadius * 1.6
-            color: "#000000"
+            color: Greys.black
             opacity: 0.22
         }
         Rectangle {
@@ -140,7 +141,7 @@ Item {
             anchors.topMargin: key.width * 0.02
             anchors.bottomMargin: -key.width * 0.025
             radius: key.frameRadius
-            color: "#000000"
+            color: Greys.black
             opacity: 0.5
         }
 
@@ -149,7 +150,7 @@ Item {
             id: frame
             anchors.fill: parent
             radius: key.frameRadius
-            color: "#0c0d10"
+            color: Greys.shade0c
         }
 
         // The screen's light, caught and spread by the glass. It blurs its
@@ -217,7 +218,7 @@ Item {
             width: key.screenSize + key.width * 0.05
             height: width
             radius: key.width * 0.035
-            color: "#020203"
+            color: Greys.shade02
             border.width: 1
             border.color: Qt.rgba(0, 0, 0, 0.9)
         }
@@ -232,7 +233,7 @@ Item {
             width: key.screenSize
             height: width
             radius: key.width * 0.02
-            color: "#000000"
+            color: Greys.black
             clip: true
 
             Image {
@@ -250,7 +251,7 @@ Item {
             // Hover brightens the screen a little.
             Rectangle {
                 anchors.fill: parent
-                color: "#ffffff"
+                color: Greys.textWhite
                 opacity: key.hovered ? 0.07 : 0
                 Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
             }
@@ -265,7 +266,7 @@ Item {
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "‹"
-                    color: "#c7c7cc"
+                    color: Greys.textSecondary
                     font.pixelSize: Math.round(screen.width * 0.4)
                     font.weight: Font.Light
                 }
@@ -274,7 +275,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: implicitWidth <= screen.width - 4
                     text: qsTr("Back")
-                    color: "#c7c7cc"
+                    color: Greys.textSecondary
                     font.pixelSize: screen.width >= 64 ? 13 : 11
                 }
             }
@@ -283,7 +284,7 @@ Item {
             Text {
                 anchors.centerIn: parent
                 text: "+"
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: Math.round(parent.width * 0.45)
                 font.weight: Font.Light
                 opacity: key.empty && !key.back && (key.hovered || key.dragOver) ? 0.6 : 0
@@ -374,7 +375,7 @@ Item {
         y: parent.height - size - key.width * 0.08
         color: theme.accent
         border.width: 1
-        border.color: "#2a2b2f"
+        border.color: Greys.shade2a
     }
 
     // Edited, not saved yet.
@@ -387,7 +388,7 @@ Item {
         y: -width * 0.4
         color: "#ff9f0a"
         border.width: 2
-        border.color: "#2a2b2f"
+        border.color: Greys.shade2a
     }
 
     MouseArea {
@@ -480,13 +481,13 @@ Item {
             anchors.topMargin: 4
             anchors.bottomMargin: -6
             radius: key.frameRadius + 2
-            color: "#000000"
+            color: Greys.black
             opacity: 0.35
         }
         Rectangle {
             anchors.fill: parent
             radius: key.frameRadius
-            color: "#0c0d10"
+            color: Greys.shade0c
             border.width: 2
             border.color: theme.accent
             Image {

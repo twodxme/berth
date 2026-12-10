@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Shapes
+import "greys.js" as Greys
 
 // The big knob that overhangs the top-right corner: a knurled ring round a
 // spun-metal cap. It turns one 15° detent for every turn the pad reports.
@@ -81,14 +82,14 @@ Item {
             id: footprint
             anchors.fill: parent
             radius: width / 2
-            color: "#111215"
+            color: Greys.shade11
             visible: false
         }
         MultiEffect {
             source: footprint
             anchors.fill: footprint
             shadowEnabled: true
-            shadowColor: "#000000"
+            shadowColor: Greys.black
             shadowOpacity: 0.8
             shadowBlur: 0.8
             blurMax: 32
@@ -109,7 +110,7 @@ Item {
                     y: 0
                     width: Math.max(1, knob.width * 0.014)
                     height: knob.ring
-                    color: index % 2 ? "#3c3d43" : "#26272b"
+                    color: index % 2 ? Greys.shade3c : Greys.shade26
                     transform: Rotation {
                         origin.x: width / 2
                         origin.y: knob.height / 2
@@ -128,15 +129,15 @@ Item {
                     fillGradient: ConicalGradient {
                         centerX: knob.width / 2; centerY: knob.height / 2
                         angle: 200
-                        GradientStop { position: 0.0; color: "#6d6f76" }
-                        GradientStop { position: 0.13; color: "#34353a" }
-                        GradientStop { position: 0.25; color: "#25262a" }
-                        GradientStop { position: 0.38; color: "#4a4c52" }
-                        GradientStop { position: 0.5; color: "#8c8e95" }
-                        GradientStop { position: 0.63; color: "#3a3b40" }
-                        GradientStop { position: 0.75; color: "#232428" }
-                        GradientStop { position: 0.88; color: "#45474d" }
-                        GradientStop { position: 1.0; color: "#6d6f76" }
+                        GradientStop { position: 0.0; color: Greys.shade6d }
+                        GradientStop { position: 0.13; color: Greys.shade34 }
+                        GradientStop { position: 0.25; color: Greys.shade25 }
+                        GradientStop { position: 0.38; color: Greys.shade4a }
+                        GradientStop { position: 0.5; color: Greys.shade8c }
+                        GradientStop { position: 0.63; color: Greys.shade3a }
+                        GradientStop { position: 0.75; color: Greys.shade23 }
+                        GradientStop { position: 0.88; color: Greys.shade45 }
+                        GradientStop { position: 1.0; color: Greys.shade6d }
                     }
                     PathAngleArc {
                         centerX: knob.width / 2; centerY: knob.height / 2
@@ -155,7 +156,7 @@ Item {
             ShapePath {
                 fillColor: "transparent"
                 strokeWidth: knob.ring
-                strokeColor: "#000000"
+                strokeColor: Greys.black
                 strokeGradient: LinearGradient {
                     x1: 0; y1: 0
                     x2: knob.width; y2: knob.height
@@ -257,7 +258,7 @@ Item {
         y: parent.height * 0.146 - width / 2
         color: "#ff9f0a"
         border.width: 2
-        border.color: "#1d1e22"
+        border.color: Greys.shade1d
     }
 
     MouseArea {

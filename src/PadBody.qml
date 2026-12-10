@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
+import "greys.js" as Greys
 
 // The N1's aluminium slab: rounded corners, a matte vertical sheen, a hairline
 // rim, and a round bite out of the top-right corner where the knob sits. It
@@ -60,9 +61,9 @@ Item {
             fillGradient: LinearGradient {
                 x1: body.width * 0.2; y1: 0
                 x2: body.width * 0.8; y2: body.height
-                GradientStop { position: 0.0; color: "#3e3f45" }
-                GradientStop { position: 0.35; color: "#303136" }
-                GradientStop { position: 1.0; color: "#25262a" }
+                GradientStop { position: 0.0; color: Greys.shade3e }
+                GradientStop { position: 0.35; color: Greys.shade30 }
+                GradientStop { position: 1.0; color: Greys.shade25 }
             }
             PathSvg { path: body.outline }
         }
@@ -81,7 +82,7 @@ Item {
         ShapePath {
             fillColor: "transparent"
             strokeWidth: 1
-            strokeColor: body.hovered ? "#5e5f66" : "#4b4c52"
+            strokeColor: body.hovered ? Greys.shade5e : Greys.shade4b
             Behavior on strokeColor { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
             PathSvg { path: body.outline }
         }
@@ -92,7 +93,7 @@ Item {
         source: slab
         anchors.fill: slab
         shadowEnabled: true
-        shadowColor: "#000000"
+        shadowColor: Greys.black
         shadowOpacity: 1.0
         shadowBlur: 1.0
         blurMax: 64
@@ -103,7 +104,7 @@ Item {
         source: slab
         anchors.fill: slab
         shadowEnabled: true
-        shadowColor: "#000000"
+        shadowColor: Greys.black
         shadowOpacity: 0.6
         shadowBlur: 0.25
         blurMax: 32

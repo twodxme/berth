@@ -5,6 +5,7 @@
         <file alias="ActionRow.qml">ActionRow.qml</file>
         <file alias="AppIconPopup.qml">AppIconPopup.qml</file>
         <file alias="ConfirmDialog.qml">ConfirmDialog.qml</file>
+        <file alias="SaveConflictDialog.qml">SaveConflictDialog.qml</file>
         <file alias="CropDialog.qml">CropDialog.qml</file>
         <file alias="DialogCard.qml">DialogCard.qml</file>
         <file alias="DeckToolbar.qml">DeckToolbar.qml</file>
@@ -33,6 +34,7 @@
         <file alias="KeyInspector.qml">KeyInspector.qml</file>
         <file alias="AnimationVideo.qml">AnimationVideo.qml</file>
         <file alias="palette.js">palette.js</file>
+        <file alias="greys.js">greys.js</file>
         <file alias="appname.js">appname.js</file>
         <file alias="AppRulesDialog.qml">AppRulesDialog.qml</file>
         <file alias="AboutPadDialog.qml">AboutPadDialog.qml</file>

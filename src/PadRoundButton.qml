@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Shapes
+import "greys.js" as Greys
 
 // A round button on the top row: a matte dome with a caption under it saying
 // what it does. It dips when pressed on the pad.
@@ -95,9 +96,9 @@ Item {
                     centerX: button.width * 0.45; centerY: button.height * 0.32
                     centerRadius: button.width * 0.75
                     focalX: centerX; focalY: centerY
-                    GradientStop { position: 0.0; color: button.hovered ? "#64656b" : "#5a5b61" }
-                    GradientStop { position: 0.6; color: "#3b3c41" }
-                    GradientStop { position: 1.0; color: "#2a2b2f" }
+                    GradientStop { position: 0.0; color: button.hovered ? Greys.shade64 : Greys.shade5a }
+                    GradientStop { position: 0.6; color: Greys.shade3b }
+                    GradientStop { position: 1.0; color: Greys.shade2a }
                 }
                 PathAngleArc {
                     centerX: button.width / 2; centerY: button.height / 2
@@ -121,7 +122,7 @@ Item {
             source: dome
             anchors.fill: dome
             shadowEnabled: true
-            shadowColor: "#000000"
+            shadowColor: Greys.black
             shadowOpacity: 0.7
             shadowBlur: 0.5
             blurMax: 16
@@ -162,7 +163,7 @@ Item {
         y: parent.height * 0.15 - width / 2
         color: "#ff9f0a"
         border.width: 2
-        border.color: "#34353a"
+        border.color: Greys.shade34
     }
 
     Label {
@@ -176,7 +177,7 @@ Item {
         horizontalAlignment: Text.AlignHCenter
         text: button.caption
         elide: Text.ElideRight
-        color: "#d0d0d6"
+        color: Greys.textBody
         font.pixelSize: button.captionSize
         font.weight: Font.DemiBold
     }

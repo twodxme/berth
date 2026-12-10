@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "greys.js" as Greys
 
 // About this pad: which pad is attached, since when, and how it is set up,
 // as the pad service tells it (padInfo). Asked when the dialog opens and
@@ -76,7 +77,7 @@ DialogCard {
             objectName: "aboutSection-" + section.number
             Layout.fillWidth: true
             text: section.data_.title
-            color: "#f2f2f5"
+            color: Greys.text
             font.pixelSize: 15
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
@@ -86,7 +87,7 @@ DialogCard {
             Layout.fillWidth: true
             visible: text !== ""
             text: section.data_.note
-            color: "#8e8e93"
+            color: Greys.textHint
             font.pixelSize: 13
             wrapMode: Text.Wrap
         }
@@ -107,7 +108,7 @@ DialogCard {
                     Layout.preferredWidth: Math.min(section.labelWidth, section.width * 0.45)
                     Layout.alignment: Qt.AlignTop
                     text: row.modelData.label
-                    color: "#8e8e93"
+                    color: Greys.textHint
                     font.pixelSize: 13
                     wrapMode: Text.Wrap
                 }
@@ -121,7 +122,7 @@ DialogCard {
                         objectName: "aboutValue-" + row.modelData.name
                         Layout.fillWidth: true
                         text: row.modelData.value
-                        color: row.modelData.missing ? "#6b6b73" : "#f2f2f5"
+                        color: row.modelData.missing ? Greys.textDisabled : Greys.text
                         font.pixelSize: 13
                         font.features: { "tnum": 1 }
                         // A serial number breaks only when it cannot fit.
@@ -132,7 +133,7 @@ DialogCard {
                         Layout.fillWidth: true
                         visible: text !== ""
                         text: row.modelData.detail
-                        color: "#8e8e93"
+                        color: Greys.textHint
                         font.pixelSize: 11
                         font.features: { "tnum": 1 }
                         wrapMode: Text.Wrap
@@ -188,7 +189,7 @@ DialogCard {
                 Layout.fillWidth: true
                 visible: !dialog.offered
                 text: qsTr("This pad service cannot tell which pad is attached. Update the pad service to see it here.")
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
             }

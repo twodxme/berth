@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Shapes
 import QtQuick.Templates as T
+import "greys.js" as Greys
 
 // The library of ready-made actions down the right of the window: a search
 // field over the entries, grouped by category. Drag an entry onto a key or
@@ -78,11 +79,11 @@ FocusScope {
             leftPadding: panel.unit * 4
             rightPadding: text ? panel.unit * 4 : panel.unit
             verticalAlignment: TextInput.AlignVCenter
-            color: "#f2f2f5"
+            color: Greys.text
             selectionColor: Qt.alpha(theme.accent, 0.45)
-            selectedTextColor: "#ffffff"
+            selectedTextColor: Greys.textWhite
             placeholderText: qsTr("Search actions")
-            placeholderTextColor: "#8e8e93"
+            placeholderTextColor: Greys.textHint
             font.pixelSize: 13
             selectByMouse: true
             text: library.query
@@ -121,14 +122,14 @@ FocusScope {
                 height: 13
                 preferredRendererType: Shape.CurveRenderer
                 ShapePath {
-                    strokeColor: "#8e8e93"
+                    strokeColor: Greys.textHint
                     strokeWidth: 1.5
                     fillColor: "transparent"
                     capStyle: ShapePath.RoundCap
                     PathAngleArc { centerX: 5.5; centerY: 5.5; radiusX: 4.5; radiusY: 4.5; startAngle: 0; sweepAngle: 360 }
                 }
                 ShapePath {
-                    strokeColor: "#8e8e93"
+                    strokeColor: Greys.textHint
                     strokeWidth: 1.5
                     fillColor: "transparent"
                     capStyle: ShapePath.RoundCap
@@ -162,7 +163,7 @@ FocusScope {
                     Text {
                         anchors.centerIn: parent
                         text: "✕"
-                        color: "#8e8e93"
+                        color: Greys.textHint
                         font.pixelSize: 11
                     }
                 }
@@ -235,7 +236,7 @@ FocusScope {
                 anchors.bottomMargin: panel.unit / 2
                 text: parent.section
                 font.capitalization: Font.AllUppercase
-                color: "#8e8e93"
+                color: Greys.textHint
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
                 font.letterSpacing: 0.6
@@ -252,7 +253,7 @@ FocusScope {
             wrapMode: Text.Wrap
             visible: list.count === 0 && library.query !== ""
             text: qsTr("No actions match “%1”").arg(library.query)
-            color: "#8e8e93"
+            color: Greys.textHint
             font.pixelSize: 13
         }
     }
@@ -267,7 +268,7 @@ FocusScope {
         Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
         gradient: Gradient {
             GradientStop { position: 0.0; color: Qt.rgba(0.078, 0.078, 0.090, 0) }
-            GradientStop { position: 1.0; color: "#141417" }
+            GradientStop { position: 1.0; color: Greys.shade14 }
         }
     }
 }
