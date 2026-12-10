@@ -21,7 +21,7 @@ Item {
                                     .arg(sets.minimumServiceVersion).arg(sets.serviceVersion)
         : qsTr("Berth needs streamdock %1 or newer.").arg(sets.minimumServiceVersion)
     readonly property string hint: kind !== "tooOld"
-        ? qsTr("Install the pad program and its user service, then open Berth again:")
+        ? qsTr("Install the pad program and its user service. Berth notices it within a few seconds:")
         : qsTr("Update the pad program and its user service, then open Berth again:")
 
     Column {

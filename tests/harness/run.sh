@@ -27,7 +27,7 @@ set -- ${@:-a b c d e f g h i j k l m n o p q r s t v de de-d de-e de-min pad pa
     keys-nav keys-delete keys-esc keys-slash shortcuts key-drag-swap key-copy-paste key-paste-other-set key-context-menu de-shortcuts-small \
     key-hold key-hold-command key-hold-timer-hidden key-hold-old-service control-hold-knob-press key-hold-small control-hold-small no-sets no-sets-small \
     first-start-missing de-first-start-missing first-start-tooold de-first-start-tooold status-missing banners-many de-banners-many \
-    pad-knob-reverse pad-knob-reverse-old key-agent-jump de-key-agent-jump key-agent-jump-old-service screenshot}
+    blocked-keys pad-knob-reverse pad-knob-reverse-old key-agent-jump de-key-agent-jump key-agent-jump-old-service screenshot}
 for s in "$@"; do
     echo "=== $s"
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi QSG_RENDER_LOOP=basic QT_FORCE_STDERR_LOGGING=1 \

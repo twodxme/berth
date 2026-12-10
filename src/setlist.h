@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QString>
+#include <QTimer>
 
 class Driver;
 
@@ -22,8 +23,12 @@ class SetList : public QAbstractListModel {
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     // A failure said the streamdock CLI is too old; stays set once seen.
     Q_PROPERTY(bool serviceTooOld READ serviceTooOld NOTIFY lastErrorChanged)
-    // The streamdock CLI could not be started at all; cleared by a list
-    // that answers.
+    // The streamdock CLI could not be started before any list answered (a
+    // first start without the pad program). The list is asked again every
+    // FirstStartRetryMs meanwhile; one that answers clears it. Once a list
+    // has answered, a call that cannot start never sets it: the list is
+    // asked again after AfterLoadRetryMs, a few times, and the failure is
+    // that call's alone.
     Q_PROPERTY(bool serviceMissing READ serviceMissing NOTIFY lastErrorChanged)
     // What a too-old CLI says its version is (asked once, when it is found
     // too old), or "" when it cannot say.
@@ -34,7 +39,13 @@ class SetList : public QAbstractListModel {
 public:
     enum Role { FolderRole = Qt::UserRole + 1, NameRole, LiveRole };
 
+    static constexpr int FirstStartRetryMs = 5000;
+    static constexpr int AfterLoadRetryMs = 2000;
+    static constexpr int AfterLoadRetries = 3;
+
     explicit SetList(Driver *driver, QObject *parent = nullptr);
+    // For tests: shorter waits than the defaults above.
+    void setRetryIntervals(int firstStartMs, int afterLoadMs);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -91,6 +102,9 @@ private:
     bool m_tooOld = false;
     bool m_missing = false;
     bool m_versionAsked = false;
+    QTimer m_retry;
+    int m_firstStartRetryMs = FirstStartRetryMs, m_afterLoadRetryMs = AfterLoadRetryMs;
+    int m_retriesLeft = 0;
     QString m_serviceVersion;
     bool m_loaded = false;
     QStringList m_pending;

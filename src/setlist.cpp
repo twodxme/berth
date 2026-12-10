@@ -14,6 +14,14 @@ SetList::SetList(Driver *driver, QObject *parent) : QAbstractListModel(parent), 
         m_serviceVersion = version;
         emit serviceVersionChanged();
     });
+    m_retry.setSingleShot(true);
+    connect(&m_retry, &QTimer::timeout, this, &SetList::refresh);
+}
+
+void SetList::setRetryIntervals(int firstStartMs, int afterLoadMs)
+{
+    m_firstStartRetryMs = firstStartMs;
+    m_afterLoadRetryMs = afterLoadMs;
 }
 
 QString SetList::minimumServiceVersion() const { return Driver::minimumServiceVersion(); }
@@ -119,6 +127,8 @@ void SetList::onFinished(const QString &op, const QJsonValue &result)
             m_sets.append({o.value("folder").toString(), o.value("name").toString(), o.value("live").toBool()});
         }
         endResetModel();
+        m_retry.stop();
+        m_retriesLeft = AfterLoadRetries;
         if (m_missing) {
             m_missing = false;
             emit lastErrorChanged();
@@ -152,8 +162,18 @@ void SetList::onFailed(const QString &op, const QString &message)
     m_lastError = message;
     if (Driver::isTooOld(message))
         m_tooOld = true;
-    if (Driver::isNotInstalled(message))
-        m_missing = true;
+    if (Driver::isNotInstalled(message)) {
+        if (!m_loaded) {
+            // A first start without the program: keep asking, so installing
+            // it needs no restart.
+            m_missing = true;
+            m_retry.start(m_firstStartRetryMs);
+        } else if (m_retriesLeft > 0 && !m_retry.isActive()) {
+            // Mid-session (an update replacing the program): look again soon.
+            --m_retriesLeft;
+            m_retry.start(m_afterLoadRetryMs);
+        }
+    }
     // Too old: the message says which version this is, asked once.
     if (m_tooOld && !m_versionAsked) {
         m_versionAsked = true;

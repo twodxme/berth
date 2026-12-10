@@ -322,7 +322,7 @@
 "Berth needs the streamdock pad program": "Berth braucht das Pad-Programm streamdock",
 "Berth needs streamdock %1 or newer, this is %2.": "Berth braucht streamdock %1 oder neuer, installiert ist %2.",
 "Berth needs streamdock %1 or newer.": "Berth braucht streamdock %1 oder neuer.",
-"Install the pad program and its user service, then open Berth again:": "Installiere das Pad-Programm und seinen Benutzerdienst und öffne Berth dann erneut:",
+"Install the pad program and its user service. Berth notices it within a few seconds:": "Installiere das Pad-Programm und seinen Benutzerdienst. Berth bemerkt es nach wenigen Sekunden:",
 "Update the pad program and its user service, then open Berth again:": "Aktualisiere das Pad-Programm und seinen Benutzerdienst und öffne Berth dann erneut:",
 "%1 (+%n more)": {"one": "%1 (+%n weitere)", "other": "%1 (+%n weitere)"},
 "Show all": "Alle zeigen",

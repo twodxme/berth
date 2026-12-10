@@ -6036,6 +6036,50 @@ private slots:
         QCOMPARE(back.value("toggle_file").toString(), QString("/tmp/x"));
         QCOMPARE(back.value("label").toString(), QString("Send!"));
     }
+
+    // A first start without the program asks again, so installing it while
+    // the window is open needs no restart.
+    void setListRetriesUntilTheProgramIsInstalled()
+    {
+        QTemporaryDir dir;
+        const QString program = dir.filePath("streamdock");
+        Driver driver(program);
+        SetList sets(&driver);
+        sets.setRetryIntervals(200, 200);
+        sets.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(sets.serviceMissing(), 5000);
+        QVERIFY(QFile::link(fake(), program));
+        QTRY_VERIFY_WITH_TIMEOUT(!sets.serviceMissing(), 5000);
+        QVERIFY(sets.loaded());
+        QCOMPARE(sets.count(), 1);
+    }
+
+    // Once listed, a call that cannot start (the program being replaced)
+    // is that call's failure: the window is not taken over, and the list
+    // is asked again a little later.
+    void setListMidSessionFailureDoesNotBlock()
+    {
+        QTemporaryDir dir;
+        const QString program = dir.filePath("streamdock");
+        QVERIFY(QFile::link(fake(), program));
+        FakeEnv env;
+        env.set("FAKE_LOG", dir.filePath("log").toUtf8());
+        Driver driver(program);
+        SetList sets(&driver);
+        sets.setRetryIntervals(200, 300);
+        sets.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(sets.loaded(), 5000);
+        QVERIFY(QFile::remove(program));
+        QSignalSpy errors(&sets, &SetList::error);
+        sets.activate("work");
+        QVERIFY(errors.wait(5000));
+        QVERIFY(Driver::isNotInstalled(errors.first().first().toString()));
+        QVERIFY(!sets.serviceMissing());
+        QVERIFY(QFile::link(fake(), program));
+        QTRY_VERIFY_WITH_TIMEOUT(callsLogged(dir.filePath("log")).count("sets list --json") >= 2, 5000);
+        QTest::qWait(500);
+        QVERIFY(!sets.serviceMissing());
+    }
 };
 
 QTEST_MAIN(BerthTests)

@@ -78,6 +78,8 @@ Item {
             Layout.minimumWidth: toolbar.unit * 12
             Layout.maximumWidth: toolbar.unit * 30
             Layout.preferredWidth: implicitWidth
+            // Nothing to open, make or switch without the pad program.
+            enabled: !toolbar.serviceBlocked
         }
 
         // Nothing is said about the pad until the first service check has
@@ -128,7 +130,7 @@ Item {
 
         ToolbarButton {
             text: qsTr("Revert")
-            enabled: toolbar.unsaved
+            enabled: toolbar.unsaved && !toolbar.serviceBlocked
             onClicked: toolbar.revertRequested()
         }
         ToolbarButton {
@@ -136,7 +138,7 @@ Item {
             primary: true
             // Only a save that reaches the pad right now says so.
             text: toolbar.status === "live" ? qsTr("Save to pad") : qsTr("Save")
-            enabled: toolbar.unsaved
+            enabled: toolbar.unsaved && !toolbar.serviceBlocked
             onClicked: toolbar.saveRequested()
         }
 

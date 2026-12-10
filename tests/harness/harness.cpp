@@ -2093,6 +2093,37 @@ int main(int argc, char *argv[])
         report("%s: pill='%s' banners=[%s] %s\n", qPrintable(scenario), qPrintable(statusText()),
                qPrintable(banners.join(" | ")), statusText() == wantPill && banners.isEmpty() ? "OK" : "FAILED");
         grab(scenario);
+    } else if (scenario == "blocked-keys") {
+        // The pad program turns out too old after the set is open (with an
+        // edit): the window is blocked, and Delete, Ctrl+S, Ctrl+Z and Space
+        // do nothing to the hidden set; ? still opens the shortcuts.
+        deck.setFace(2, "x", "Edit", "");
+        deck.setSelected(2);
+        QTest::qWait(300);
+        qputenv("FAKE_OLD", "1");
+        sets.refresh();
+        QTest::qWait(800);
+        const bool blocked = window->property("serviceBlocked").toBool();
+        const int writesBefore = cliLog().count("sets write"), activatesBefore = cliLog().count("sets activate");
+        const QVariantMap before = deck.item(2);
+        if (auto *pv = item("padView"))
+            pv->forceActiveFocus();
+        key(Qt::Key_Delete);
+        key(Qt::Key_S, Qt::ControlModifier);
+        key(Qt::Key_Z, Qt::ControlModifier);
+        key(Qt::Key_Space);
+        QTest::qWait(800);
+        const bool same = deck.item(2) == before && deck.dirty();
+        const int writes = cliLog().count("sets write") - writesBefore,
+                  activates = cliLog().count("sets activate") - activatesBefore;
+        report("blocked-keys: blocked=%d unchanged=%d writes=%d activates=%d %s\n", blocked, same, writes,
+               activates, blocked && same && writes == 0 && activates == 0 ? "OK" : "FAILED");
+        key(Qt::Key_Question, Qt::ShiftModifier);
+        QTest::qWait(400);
+        auto *overlay = engine.rootObjects().first()->findChild<QObject *>("shortcutsOverlay");
+        report("blocked-keys: help opens=%d %s\n", overlay && overlay->property("visible").toBool(),
+               overlay && overlay->property("visible").toBool() ? "OK" : "FAILED");
+        grab("blocked-keys");
     } else if (scenario.endsWith("banners-many")) {
         // The service's error and warning and the window's own problem: one
         // banner says the first and how many more; Show all unfolds them.

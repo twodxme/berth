@@ -29,8 +29,10 @@ ApplicationWindow {
     property string problem: ""
     // Say what went wrong, unless it is about the pad program as a whole
     // (not installed, too old): the canvas says that instead.
+    // Once sets have been listed, though, a call that cannot start (the
+    // program being replaced by an update) is just that call's failure.
     function report(message) {
-        if (!statusHelper.isServiceProblem(message))
+        if (!statusHelper.isServiceProblem(message) || sets.loaded && !serviceBlocked)
             problem = message
     }
     // No pad program, or one too old: nothing can be edited.
@@ -70,7 +72,11 @@ ApplicationWindow {
         return false
     }
     // Pad keys work unless a dialog is up or the keyboard is in a panel.
-    readonly property bool padKeys: !dialogOpen && !within(activeFocusItem, [inspector, toolbar, actionLibrary])
+    // Off too while there is no pad program to edit for (serviceBlocked).
+    readonly property bool padKeys: !dialogOpen && !serviceBlocked
+                                    && !within(activeFocusItem, [inspector, toolbar, actionLibrary])
+    // Shortcuts that edit, save or go live: off in dialogs and while blocked.
+    readonly property bool editKeys: !dialogOpen && !serviceBlocked
 
     function within(item, containers) {
         for (let it = item; it; it = it.parent)
@@ -181,6 +187,10 @@ ApplicationWindow {
         inspector.reload(false, true)
     }
 
+    // The pad program turned up (installed while the window was open): list
+    // the icons again, which failed without it.
+    onServiceBlockedChanged: if (!serviceBlocked) icons.load()
+
     // The library's icon previews (listed, and rendered once into the
     // cache) and the installed apps.
     Component.onCompleted: {
@@ -215,7 +225,7 @@ ApplicationWindow {
                 win.pendingAction = null
                 win.continueAfterSave = false
             }
-            if (statusHelper.isServiceProblem(message))
+            if (statusHelper.isServiceProblem(message) && (!sets.loaded || win.serviceBlocked))
                 return
             win.problem = op === "write" ? qsTr("Could not save: %1").arg(message)
                         : op === "show" ? qsTr("Could not open the set: %1").arg(message)
@@ -325,7 +335,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+O"
         context: Qt.ApplicationShortcut
-        enabled: !win.dialogOpen && !win.padSelected
+        enabled: win.editKeys && !win.padSelected
         onActivated: win.chooseImage(inspector.pictureIndex)
     }
     Shortcut {
@@ -366,20 +376,20 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+S"
         context: Qt.ApplicationShortcut
-        enabled: !win.dialogOpen && win.unsaved
+        enabled: win.editKeys && win.unsaved
         onActivated: win.save()
     }
     Shortcut {
         sequences: [StandardKey.Undo]
         context: Qt.ApplicationShortcut
-        enabled: !win.dialogOpen && deck.canUndo
+        enabled: win.editKeys && deck.canUndo
         onActivated: deck.undo()
     }
     Shortcut {
         // Ctrl+Shift+Z on Linux, plus the platform's other redo keys.
         sequences: [StandardKey.Redo]
         context: Qt.ApplicationShortcut
-        enabled: !win.dialogOpen && deck.canRedo
+        enabled: win.editKeys && deck.canRedo
         onActivated: deck.redo()
     }
     Shortcut {
@@ -394,7 +404,7 @@ ApplicationWindow {
         // Searches the actions. Typed into a text field, "/" stays text.
         sequence: "/"
         context: Qt.ApplicationShortcut
-        enabled: !win.dialogOpen
+        enabled: win.editKeys
         onActivated: actionLibrary.focusSearch()
     }
     Shortcut {
