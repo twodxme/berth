@@ -428,7 +428,7 @@ ERR
     if [ "$features" = all ]; then
         features=pad-actions,toggles,folders,timer,agents,info,hold,agent-slots,agent-machines,agent-warnings
         features=$features,toggle-file,animation,agent_ignore,agents_peek,agent_jump_by_title,only_if_app
-        features=$features,toggle_dim,app_rule_globs,knob_reverse
+        features=$features,toggle_dim,app_rule_globs,knob_reverse,agents_answer
     fi
     out=
     for name in $(printf '%s' "$features" | tr ',' ' '); do

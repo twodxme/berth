@@ -59,6 +59,23 @@ FocusScope {
         property: "forHold"
         value: panel.holdMode
     }
+    // What the target key shows ("agent", "timer", ...): some entries are for
+    // one kind of live screen only.
+    property string targetLive: target >= 0 ? deck.item(target).live || "" : ""
+    Connections {
+        target: deck
+        function onItemChanged(changed) {
+            if (changed === panel.target)
+                panel.targetLive = deck.item(panel.target).live || ""
+        }
+        function onChanged() { panel.targetLive = panel.target >= 0 ? deck.item(panel.target).live || "" : "" }
+    }
+    onTargetChanged: targetLive = target >= 0 ? deck.item(target).live || "" : ""
+    Binding {
+        target: library
+        property: "liveKind"
+        value: panel.targetLive
+    }
 
     Item {
         id: header
@@ -210,10 +227,11 @@ FocusScope {
             required property string category
             required property string desktopId
             required property url iconUrl
+            required property string help
             width: ListView.view.width
             unit: panel.unit
             entry: ({title: title, icon: icon, color: color, kind: kind, value: value, category: category,
-                     desktopId: desktopId, iconUrl: iconUrl})
+                     desktopId: desktopId, iconUrl: iconUrl, help: help})
             current: panel.keyboard && ListView.isCurrentItem
             onPressed: {
                 list.currentIndex = index

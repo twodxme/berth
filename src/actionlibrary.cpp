@@ -21,7 +21,8 @@ ActionLibrary::ActionLibrary(SetList *sets, const QString &jsonPath, QObject *pa
             for (const QJsonValue &v : g.toObject().value("entries").toArray()) {
                 const QJsonObject o = v.toObject();
                 m_bundled.append({o.value("title").toString(), o.value("icon").toString(), o.value("color").toString(), o.value("kind").toString(),
-                                  o.value("value").toString(), category, {}, {}, o.value("feature").toString()});
+                                  o.value("value").toString(), category, {}, {}, o.value("feature").toString(),
+                                  o.value("live").toString(), o.value("help").toString()});
             }
         }
     }
@@ -46,6 +47,7 @@ QVariant ActionLibrary::data(const QModelIndex &index, int role) const
     case CategoryRole: return e.category;
     case DesktopIdRole: return e.desktopId;
     case IconUrlRole: return e.iconUrl;
+    case HelpRole: return e.help;
     }
     return {};
 }
@@ -54,7 +56,7 @@ QHash<int, QByteArray> ActionLibrary::roleNames() const
 {
     return {{TitleRole, "title"}, {IconRole, "icon"},         {ColorRole, "color"},
             {KindRole, "kind"},   {ValueRole, "value"},       {CategoryRole, "category"},
-            {DesktopIdRole, "desktopId"}, {IconUrlRole, "iconUrl"}};
+            {DesktopIdRole, "desktopId"}, {IconUrlRole, "iconUrl"}, {HelpRole, "help"}};
 }
 
 void ActionLibrary::setApps(AppCatalog *apps)
@@ -84,6 +86,15 @@ void ActionLibrary::setForHold(bool forHold)
     emit forHoldChanged();
 }
 
+void ActionLibrary::setLiveKind(const QString &kind)
+{
+    if (kind == m_liveKind)
+        return;
+    m_liveKind = kind;
+    rebuild();
+    emit liveKindChanged();
+}
+
 void ActionLibrary::setQuery(const QString &query)
 {
     if (query == m_query)
@@ -96,7 +107,7 @@ void ActionLibrary::setQuery(const QString &query)
 QVariantMap ActionLibrary::toMap(const Item &e)
 {
     return {{"title", e.title}, {"icon", e.icon},   {"color", e.color},       {"kind", e.kind},
-            {"value", e.value}, {"category", e.category}, {"desktopId", e.desktopId}, {"iconUrl", e.iconUrl}};
+            {"value", e.value}, {"category", e.category}, {"desktopId", e.desktopId}, {"iconUrl", e.iconUrl}, {"help", e.help}};
 }
 
 QVariantMap ActionLibrary::entry(int row) const
@@ -145,7 +156,7 @@ void ActionLibrary::rebuild()
         for (int i = 0; i < m_sets->rowCount(); ++i) {
             const QModelIndex ix = m_sets->index(i);
             all.insert(setsAt + i, {QCoreApplication::translate("actions", "Switch to %1").arg(ix.data(SetList::NameRole).toString()),
-                                    "cycle", "blue", "set", ix.data(SetList::FolderRole).toString(), "Deck", {}, {}, {}});
+                                    "cycle", "blue", "set", ix.data(SetList::FolderRole).toString(), "Deck", {}, {}, {}, {}, {}});
         }
     }
     // The apps come last, launched the way Omarchy launches them.
@@ -155,7 +166,7 @@ void ActionLibrary::rebuild()
             const QModelIndex ix = m_apps->index(i);
             const QString id = ix.data(AppCatalog::DesktopIdRole).toString();
             all.append({ix.data(AppCatalog::NameRole).toString(), "monitor", "", "command", appCommand(id), apps, id,
-                        ix.data(AppCatalog::IconUrlRole).toUrl(), {}});
+                        ix.data(AppCatalog::IconUrlRole).toUrl(), {}, {}, {}});
         }
     }
     const QString q = m_query.trimmed();
@@ -171,9 +182,14 @@ void ActionLibrary::rebuild()
         // are translated (or named) already.
         if (e.kind != "set" && e.desktopId.isEmpty())
             e.title = translated(e.title);
+        if (!e.help.isEmpty())
+            e.help = translated(e.help);
         if (e.desktopId.isEmpty())
             e.category = translated(e.category);
         m_all.append(e);
+        // Offered on the selected key only if it shows that kind of screen.
+        if (!e.live.isEmpty() && e.live != m_liveKind)
+            continue;
         if (q.isEmpty() || e.title.contains(q, Qt::CaseInsensitive) || e.category.contains(q, Qt::CaseInsensitive))
             m_items.append(e);
     }

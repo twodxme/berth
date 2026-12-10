@@ -16,15 +16,18 @@ class SetList;
 // `desktopId` and `iconUrl` (its own icon; `icon` is the built-in stand-in).
 // `query` filters on title and category, case-insensitively. A bundled entry
 // naming a `feature` (kind "action": a built-in service action such as
-// "pad:brighter") is listed only while the pad service has that feature.
+// "pad:brighter") is listed only while the pad service has that feature. One
+// naming a `live` screen kind is listed only while `liveKind` is that kind
+// (the selected key shows it); `help` is a line saying what it does.
 class ActionLibrary : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
     Q_PROPERTY(bool forHold READ forHold WRITE setForHold NOTIFY forHoldChanged)
+    Q_PROPERTY(QString liveKind READ liveKind WRITE setLiveKind NOTIFY liveKindChanged)
 
 public:
     enum Role { TitleRole = Qt::UserRole + 1, IconRole, ColorRole, KindRole, ValueRole, CategoryRole, DesktopIdRole,
-                IconUrlRole };
+                IconUrlRole, HelpRole };
 
     explicit ActionLibrary(SetList *sets, const QString &jsonPath = ":/actions.json", QObject *parent = nullptr);
 
@@ -42,6 +45,12 @@ public:
     // behind the key, is left out.
     bool forHold() const { return m_forHold; }
     void setForHold(bool forHold);
+
+    // What the selected key shows ("agent", "timer", ... or ""): entries for
+    // another kind of live screen are left out of the list (entryFor still
+    // knows them).
+    QString liveKind() const { return m_liveKind; }
+    void setLiveKind(const QString &kind);
 
     // What the pad service can do (Driver::features); none until told.
     void setFeatures(const QStringList &features);
@@ -64,6 +73,7 @@ public slots:
 signals:
     void queryChanged();
     void forHoldChanged();
+    void liveKindChanged();
 
 private:
     struct Item {
@@ -72,6 +82,8 @@ private:
         QUrl iconUrl;
         // The service feature it needs, or "".
         QString feature;
+        // The live screen kind it is for, or "" for any key; and its help line.
+        QString live, help;
     };
 
     void rebuild();
@@ -84,5 +96,6 @@ private:
     QList<Item> m_items;       // what is served: m_all, filtered
     QString m_query;
     bool m_forHold = false;
+    QString m_liveKind;
     QStringList m_features;
 };

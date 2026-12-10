@@ -50,6 +50,8 @@ constexpr int MinTimerSeconds = 60;
 constexpr int MaxTimerSeconds = 24 * 60 * 60;
 // The press an agents key gets when it does nothing else.
 const QString AgentsNext = QStringLiteral("agents:next");
+// The press only an agent key takes: Yes/No when its agent asks.
+const QString AgentsAnswer = QStringLiteral("agents:answer");
 // The agent screen shows one agent: the slot (1 to 15) it follows.
 constexpr int MinAgentSlot = 1;
 constexpr int MaxAgentSlot = 15;
@@ -1041,6 +1043,8 @@ void DeckModel::setLive(int index, const QString &kind)
         if (was == "timer" && kind != "timer")
             json.remove("timer_seconds");
         if (was == "agents" && kind != "agents" && json.value("action").toString() == AgentsNext)
+            json.remove("action");
+        if (was == "agent" && kind != "agent" && json.value("action").toString() == AgentsAnswer)
             json.remove("action");
         // A timer's press is the timer: a folder it opened would be lost.
         if (kind == "timer" && !folderTarget(json).isEmpty())

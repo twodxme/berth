@@ -26,14 +26,15 @@ The `streamdock` service is what drives the pad. Berth never talks to the hardwa
 
 - **Editing:** Berth reads and writes sets in `~/.config/streamdock/sets` by calling the `streamdock` command (`streamdock sets ...`, `streamdock render-key`). It never edits those files itself; it only checks a set's `set.yaml` (size, time and checksum) before saving, to notice changes made elsewhere.
 - **Seeing the pad:** the window shows a live mirror of the pad from `$XDG_RUNTIME_DIR/streamdock/live` (`state.json` and one picture per screen), which the service keeps up to date; Berth watches the folder (and its parent, for when the service starts) rather than polling it. Whether the service runs is asked with `systemctl --user is-active streamdock` at start and every 10 s. If the service is not running, the screens are empty and a Start button appears.
-- **Features:** Berth asks `streamdock features --json` once and offers only what the service lists (folders, timers, agents, agent slots, holds, animations, pad brightness actions, About this pad, the knob's direction, peek and the jump by title); with an older service those stay hidden.
+- **Features:** Berth asks `streamdock features --json` once and offers only what the service lists (folders, timers, agents, agent slots, holds, animations, pad brightness actions, About this pad, the knob's direction, peek, the jump by title and Answer agents); with an older service those stay hidden.
 - **Pad settings:** read and changed with `streamdock sets pad`, the app rules with `streamdock sets rules` (and the open apps listed with `streamdock sets apps`). About this pad asks `streamdock info --json` when it opens and every 10 s while it stays open; it never opens the device. Berth watches `~/.config/streamdock/pad.yaml` (which it never writes) and follows changes made elsewhere, such as Omarchy's Appearance panel.
+- **Answer agents:** an action for keys that show one agent (Agents in the library). When that agent asks for permission with a Yes/No menu, the key shows a "?" and pressing it opens an answer page on the pad; otherwise it jumps to the agent. It needs pad program 0.7.0; with an older one the entry is hidden, and a key that already holds it is listed as "Answer agents (needs a newer pad program)".
 - **Going live:** the set you edit is not on the pad until you make it live (Space, or "Make live").
 
 ## Requirements
 
 - Arch Linux with Wayland, Qt 6 (`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-wayland`).
-- The `streamdock` pad program (0.2.0 or newer; 0.6.0 for the knob's direction, peek and the jump by title) and its user service. It is not part of this package (it will live at https://github.com/twodxme/streamdock). Until it is installed, the window says so in place of the pad and nothing can be edited. With no sets yet, the window offers "New set".
+- The `streamdock` pad program (0.2.0 or newer; 0.6.0 for the knob's direction, peek and the jump by title; 0.7.0 for Answer agents) and its user service. It is not part of this package (it will live at https://github.com/twodxme/streamdock). Until it is installed, the window says so in place of the pad and nothing can be edited. With no sets yet, the window offers "New set".
 - Live screens and app icons need a pad service whose `render-key` has `--live` and `--icon-image`. With an older one Berth turns both off and says so.
 - `xdg-desktop-portal`: needed for the picture and animation chooser; Omarchy normally ships it.
 - `qt6-multimedia` (optional): plays video animations in the inspector; without it the inspector shows their first frame.
@@ -96,7 +97,7 @@ berth set list              # one line per set; * marks the live one
 berth set list --json       # the same as a compact JSON array
 berth set activate <folder> # make a set live on the pad
 berth help
-berth --version             # prints "berth 0.9.0"
+berth --version             # prints "berth 0.10.0"
 ```
 
 For trying things without the real service, `BERTH_STREAMDOCK` (the command to run), `BERTH_SETS_ROOT` (the streamdock folder) and `BERTH_LIVE_DIR` (the live mirror folder) override the defaults.

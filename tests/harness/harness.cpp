@@ -585,6 +585,11 @@ int main(int argc, char *argv[])
     if (scenario == "pad-knob-reverse" || scenario.startsWith("key-agent-jump") || scenario == "de-key-agent-jump")
         qputenv("FAKE_FEATURES", scenario == "key-agent-jump-old-service"
                                      ? "timer,agents,folders,pad-actions,toggles,info,hold" : "all");
+    // Answer agents: all of 0.7.0, or a service from before it (0.6.0).
+    if (scenario.contains("answer-agents"))
+        qputenv("FAKE_FEATURES", scenario == "answer-agents-old-service"
+                                     ? "timer,agents,folders,pad-actions,toggles,info,hold,agent-slots,agents_peek,agent_jump_by_title"
+                                     : "all");
     // The pad's own settings, kept by the fake between calls.
     const QString padFile = root + "/pad.json";
     writeFile(padFile, QString(R"({"brightness": %1, "style": "slate", "keepalive_seconds": 2.0, "clear_on_exit": true%2})")
@@ -1940,7 +1945,7 @@ int main(int argc, char *argv[])
                shown(empty) && texts && buttonText == (small ? "Neuer Satz" : "New set") && bad.isEmpty()
                        && deck.folder().isEmpty() ? "OK" : "FAILED");
         report("%s: version %s %s\n", qPrintable(scenario), BERTH_VERSION,
-               QString(BERTH_VERSION) == "0.9.0" ? "OK" : "FAILED");
+               QString(BERTH_VERSION) == "0.10.0" ? "OK" : "FAILED");
         grab(scenario + "-empty");
         if (button)
             clickItem(button);
@@ -2283,6 +2288,66 @@ int main(int argc, char *argv[])
             report("%s: saved=%d %s\n", qPrintable(scenario), written().contains("\"agent:box:claude*\""),
                    written().contains("\"agent:box:claude*\"") ? "OK" : "FAILED");
         }
+    } else if (scenario.contains("answer-agents")) {
+        // Answer agents is offered on a key that shows one agent, with its
+        // help line; saved as agents:answer. Not offered on any other key,
+        // nor by a service from before it: a key holding it says so.
+        // de-answer-agents-action-small: German at the smallest window.
+        const bool de = scenario.startsWith("de-"), old = scenario == "answer-agents-old-service";
+        const QString answer = de ? "Agenten beantworten" : "Answer agents",
+                      help = de ? "Zeigt Ja/Nein auf dem Pad, wenn dieser Agent um Erlaubnis fragt. Sonst springt es zu ihm."
+                                : "Shows Yes/No on the pad when this agent asks permission. Otherwise jumps to it.",
+                      newer = de ? "Agenten beantworten (braucht ein neueres Pad-Programm)"
+                                 : "Answer agents (needs a newer pad program)";
+        if (scenario.endsWith("-small")) {
+            window->resize(900, 640);
+            QTest::qWait(300);
+        }
+        auto titles = [&] {
+            QStringList out;
+            for (int row = 0; row < library.rowCount(); ++row)
+                out << library.data(library.index(row), ActionLibrary::TitleRole).toString();
+            return out;
+        };
+        deck.setSelected(5);
+        QTest::qWait(300);
+        const bool onPlainKey = titles().contains(answer);
+        deck.setSelected(4);
+        deck.setLive(4, "agent");
+        QTest::qWait(500);
+        const bool onAgentKey = titles().contains(answer);
+        report("%s: plain key offers=%d agent key offers=%d %s\n", qPrintable(scenario), onPlainKey, onAgentKey,
+               !onPlainKey && onAgentKey == !old ? "OK" : "FAILED");
+        if (old) {
+            deck.setAction(4, "action", "agents:answer");
+            QTest::qWait(500);
+        } else {
+            int row = -1;
+            for (int r = 0; r < library.rowCount(); ++r)
+                if (library.data(library.index(r), ActionLibrary::TitleRole).toString() == answer)
+                    row = r;
+            QMetaObject::invokeMethod(item("actionLibrary"), "apply", Q_ARG(QVariant, row));
+            QTest::qWait(500);
+        }
+        auto *chip = item("actionChip-4");
+        auto *helpLine = chip ? findItem(chip, "actionHelp") : nullptr;
+        const QString chipTitle = chip ? chip->property("title").toString() : QString();
+        const QString helpText = helpLine && helpLine->isVisible() ? helpLine->property("text").toString() : QString();
+        report("%s: chip='%s' help='%s' %s\n", qPrintable(scenario), qPrintable(chipTitle), qPrintable(helpText),
+               old ? (chipTitle == newer && helpText.isEmpty() ? "OK" : "FAILED")
+                   : (chipTitle == answer && helpText == help ? "OK" : "FAILED"));
+        // Inside the window, not clipped by it.
+        if (helpLine && helpLine->isVisible()) {
+            const QRectF r = helpLine->mapRectToScene(QRectF(0, 0, helpLine->width(), helpLine->height()));
+            report("%s: help at %g,%g %gx%g inside=%d %s\n", qPrintable(scenario), r.x(), r.y(), r.width(), r.height(),
+                   int(QRectF(0, 0, window->width(), window->height()).contains(r)),
+                   QRectF(0, 0, window->width(), window->height()).contains(r) ? "OK" : "FAILED");
+        }
+        grab(scenario);
+        deck.save();
+        QTest::qWait(1000);
+        report("%s: saved=%d %s\n", qPrintable(scenario), written().contains("\"agents:answer\""),
+               written().contains("\"agents:answer\"") ? "OK" : "FAILED");
     } else if (scenario == "error-banner") {
         // The service's error slides in under the toolbar; closing it hides it.
         auto *banner = findItem(window->contentItem(), "serviceErrorBanner");

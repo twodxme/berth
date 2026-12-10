@@ -168,6 +168,10 @@ Item {
                 row.dropped()
         }
         onDoubleClicked: row.activated()
+        // What the entry does, for the ones that say.
+        ToolTip.visible: containsMouse && !drag.active && !!row.entry.help
+        ToolTip.delay: 600
+        ToolTip.text: row.entry.help || ""
     }
 
     // What the hand carries while dragging: a small key face. It rises to

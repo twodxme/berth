@@ -5783,8 +5783,9 @@ private slots:
         for (const QJsonValue &group : groups) {
             strings << group.toObject().value("category").toString();
             for (const QJsonValue &entry : group.toObject().value("entries").toArray())
-                strings << entry.toObject().value("title").toString();
+                strings << entry.toObject().value("title").toString() << entry.toObject().value("help").toString();
         }
+        strings.remove(QString());
         QVERIFY(strings.size() > 300);
         QStringList missing;
         for (const QString &text : std::as_const(strings))
@@ -5801,7 +5802,7 @@ private slots:
         QTextStream out(&outText), err(&errText);
         QCOMPARE(runCli({"--version"}, out, err), 0);
         out.flush();
-        QCOMPARE(outText, QString("berth 0.9.0\n"));
+        QCOMPARE(outText, QString("berth 0.10.0\n"));
         QVERIFY(errText.isEmpty());
     }
 
@@ -6041,6 +6042,86 @@ private slots:
         model->setAction(1, "action", "agent:box:claude*");
         QCOMPARE(model->item(1).value("action").toString(), QString("other"));
         QCOMPARE(model->item(1).value("other").toString(), QString("agent:box:claude*"));
+    }
+
+    // --- 0.10.0: Answer agents ---
+
+    // "Answer agents" is offered on agent keys only, and only where the
+    // service has agents_answer; its help line comes with the entry.
+    void libraryOffersAnswerAgentsOnAgentKeysWithTheFeature()
+    {
+        ActionLibrary lib(nullptr);
+        auto titles = [&lib] {
+            QStringList out;
+            for (int row = 0; row < lib.rowCount(); ++row)
+                out << lib.data(lib.index(row), ActionLibrary::TitleRole).toString();
+            return out;
+        };
+        lib.setFeatures({"agents", "agents_peek"});
+        lib.setLiveKind("agent");
+        QVERIFY(lib.entryFor("action", "agents:answer").isEmpty());
+        QVERIFY(!titles().contains("Answer agents"));
+        lib.setFeatures({"agents", "agents_peek", "agents_answer"});
+        const QVariantMap entry = lib.entryFor("action", "agents:answer");
+        QCOMPARE(entry.value("title").toString(), QString("Answer agents"));
+        QCOMPARE(entry.value("help").toString(),
+                 QString("Shows Yes/No on the pad when this agent asks permission. Otherwise jumps to it."));
+        QVERIFY(titles().contains("Answer agents"));
+        // Not on a key that shows something else, or on no live screen.
+        for (const QString &kind : {QString(), QString("timer"), QString("agents")}) {
+            lib.setLiveKind(kind);
+            QVERIFY2(!titles().contains("Answer agents"), qPrintable(kind));
+            // Still known by its value, so a key holding it keeps its name.
+            QCOMPARE(lib.entryFor("action", "agents:answer").value("title").toString(), QString("Answer agents"));
+        }
+        lib.setLiveKind("agent");
+        QVERIFY(titles().contains("Answer agents"));
+        QVERIFY(titles().contains("Peek at agent"));
+    }
+
+    // agents:answer on an agent key is kept as it is read, round-trips in
+    // set.yaml, and leaves with the agent screen it belonged to.
+    void modelRoundTripsAnswerAgents()
+    {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{
+            {"settings", QJsonObject{{"name", "Answer"}}},
+            {"pages", QJsonArray{QJsonObject{
+                          {"name", "main"},
+                          {"keys", QJsonArray{QJsonObject{{"position", 1}, {"live", "agent"}, {"agent_slot", 1},
+                                                          {"action", "agents:answer"}},
+                                              QJsonObject{{"position", 2}, {"live", "agent"}, {"agent_slot", 2}},
+                                              QJsonObject{{"position", 3}, {"live", "agent"}, {"agent_slot", 3},
+                                                          {"action", "agents:answer"}}}}}}}};
+        write(dir.filePath("show/answer.json"), QJsonDocument(set).toJson());
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "folders,agents,agent-slots,agents_answer");
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("agents_answer"), 5000);
+        QVERIFY(loadInto(model, "answer"));
+        QCOMPARE(model.item(1).value("other").toString(), QString("agents:answer"));
+        ActionLibrary lib(nullptr);
+        lib.setFeatures(model.features());
+        model.applyAction(2, lib.entryFor("action", "agents:answer"));
+        QCOMPARE(model.item(2).value("other").toString(), QString("agents:answer"));
+        // Position 3 stops showing an agent: the answer goes with it.
+        model.setLive(3, "");
+        QCOMPARE(model.item(3).value("action").toString(), QString("none"));
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        const QJsonObject saved = QJsonDocument::fromJson(readAll(dir.filePath("out.json"))).object();
+        QMap<int, QJsonObject> keys;
+        for (const QJsonValue &k : saved.value("pages").toArray()[0].toObject().value("keys").toArray())
+            keys.insert(k.toObject().value("position").toInt(), k.toObject());
+        QCOMPARE(keys[1].value("action").toString(), QString("agents:answer"));
+        QCOMPARE(keys[1].value("live").toString(), QString("agent"));
+        QCOMPARE(keys[2].value("action").toString(), QString("agents:answer"));
+        QVERIFY(!keys[3].contains("action"));
     }
 
     // Fields Berth does not edit (only_if_app, toggle_dim) come back from a

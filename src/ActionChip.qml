@@ -43,8 +43,10 @@ FocusScope {
         if (info.action === "folder")
             return qsTr("Open folder")
         // A built-in service action the library knows ("pad:brighter") by name.
+        // An action of a newer pad program, on a key that already holds it.
         if (info.action === "other")
-            return match.title || qsTr("Other: %1 (kept)").arg(info.other)
+            return match.title || (info.other === "agents:answer" ? qsTr("Answer agents (needs a newer pad program)")
+                                                                   : qsTr("Other: %1 (kept)").arg(info.other))
         if (info.action === "agent")
             return match.title || qsTr("Jump to agent by title")
         if (match.title)
@@ -123,8 +125,11 @@ FocusScope {
     implicitWidth: unit * 28
     // A jump to an agent: its two fields, under the chip.
     readonly property real agentExtra: agentFields.visible ? unit / 2 + agentFields.height : 0
-    implicitHeight: compact ? face.height + agentExtra
-                            : face.height + agentExtra + unit / 2 + disclosure.height
+    // What the action does, in a line under the chip, for the ones that say.
+    readonly property string help: info.action === "other" && match.help ? match.help : ""
+    readonly property real helpExtra: helpLine.visible ? unit / 2 + helpLine.height : 0
+    implicitHeight: compact ? face.height + agentExtra + helpExtra
+                            : face.height + agentExtra + helpExtra + unit / 2 + disclosure.height
                               + (commandOpen ? unit / 2 + commandField.height : 0)
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
@@ -158,9 +163,11 @@ FocusScope {
             anchors.fill: parent
             hoverEnabled: true
             onClicked: chip.forceActiveFocus()
-            ToolTip.visible: containsMouse && chip.info.action === "none"
+            // An empty chip says what to do; a title the chip cut short is whole here.
+            ToolTip.visible: containsMouse && (chip.info.action === "none" || titleText.truncated)
             ToolTip.delay: 600
-            ToolTip.text: chip.hold ? qsTr("Drop an action here for when it is held") : qsTr("Drop an action here")
+            ToolTip.text: chip.info.action !== "none" ? chip.title
+                        : chip.hold ? qsTr("Drop an action here for when it is held") : qsTr("Drop an action here")
         }
 
         ActionRow.ActionIcon {
@@ -308,11 +315,25 @@ FocusScope {
         }
     }
 
+    Text {
+        id: helpLine
+        objectName: "actionHelp"
+        visible: chip.help !== ""
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: face.bottom
+        anchors.topMargin: chip.unit / 2
+        wrapMode: Text.Wrap
+        text: chip.help
+        color: Greys.textHint
+        font.pixelSize: 11
+    }
+
     // Not compact: "Command", a disclosure under the chip.
     AbstractButton {
         id: disclosure
         visible: !chip.compact
-        anchors.top: agentFields.visible ? agentFields.bottom : face.bottom
+        anchors.top: agentFields.visible ? agentFields.bottom : helpLine.visible ? helpLine.bottom : face.bottom
         anchors.topMargin: chip.unit / 2
         x: 0
         height: chip.unit * 2.5

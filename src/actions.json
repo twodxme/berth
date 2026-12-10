@@ -165,6 +165,16 @@
         "feature": "agents_peek"
       },
       {
+        "title": "Answer agents",
+        "icon": "bell",
+        "color": "magenta",
+        "kind": "action",
+        "value": "agents:answer",
+        "feature": "agents_answer",
+        "live": "agent",
+        "help": "Shows Yes/No on the pad when this agent asks permission. Otherwise jumps to it."
+      },
+      {
         "title": "Jump to agent by title",
         "icon": "terminal",
         "color": "magenta",
