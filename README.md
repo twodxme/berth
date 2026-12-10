@@ -41,6 +41,7 @@ The `streamdock` service is what drives the pad. Berth never talks to the hardwa
 
 ## Install
 
+- **From a release:** download `berth-<version>-x86_64.pkg.tar.zst` from [Releases](https://github.com/twodxme/berth/releases) and install it with `sudo pacman -U berth-<version>-x86_64.pkg.tar.zst`.
 - **Omarchy package:** coming; it is not published yet. Once it is, installing it will pull in nothing but Berth, and `streamdock` is listed as an optional dependency.
 - **From source:** `bin/build` builds `build/berth`, and `bin/install` builds the package with makepkg and installs it (needs sudo).
 
@@ -51,6 +52,7 @@ Either way, Berth needs the `streamdock` pad program and its user service (see R
 ```sh
 bin/build      # build/berth
 bin/test       # unit tests, offscreen, against a fake streamdock
+tests/harness/run.sh   # drives the real window offscreen through every scenario and saves screenshots
 bin/install    # builds the package with makepkg and installs it (needs sudo)
 ```
 
@@ -105,7 +107,13 @@ For trying things without the real service, `BERTH_STREAMDOCK` (the command to r
 ## Open questions about the hardware
 
 - The strip screens show a picture only for now. Whether they can take presses, and how they map to the controls, is still being worked out.
-- The knob's turn directions are reported reversed by this unit, so "Turn right" edits `knob_ccw` and "Turn left" edits `knob_cw`. This is kept in one place (`src/padlayout.h`) in case other units differ.
+- The knob's turn directions are reported reversed by this unit, so "Turn right" edits `knob_ccw` and "Turn left" edits `knob_cw`. This is kept in one place (`src/padlayout.h`) in case other units differ. If turning still feels backwards, switch on "Reverse knob turn" in the pad's settings (pad program 0.6.0 or newer); it flips every set at once.
+
+## Credits
+
+- Made by Tim Steuer.
+- The pad program is [streamdock](https://github.com/twodxme/streamdock), based on [stevemurr/streamdock](https://github.com/stevemurr/streamdock) by Steve Murr.
+- Built with Qt 6, made for [Omarchy](https://omarchy.org).
 
 ## License
 
