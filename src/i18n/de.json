@@ -347,5 +347,6 @@
 "Make a new set": "Einen neuen Satz anlegen",
 "Rename the open set": "Den geöffneten Satz umbenennen",
 "Delete the open set (asks first)": "Den geöffneten Satz löschen (fragt vorher nach)",
-"“%1” is no longer on disk. Save as a new set makes it again, with your edits.": "„%1“ ist nicht mehr auf der Festplatte. „Als neuen Satz speichern“ legt ihn mit deinen Änderungen neu an."
+"“%1” is no longer on disk. Save as a new set makes it again, with your edits.": "„%1“ ist nicht mehr auf der Festplatte. „Als neuen Satz speichern“ legt ihn mit deinen Änderungen neu an.",
+"A “Jump to agent by title” needs both a machine and a title. Fill in both, then save again.": "„Zum Agenten nach Titel springen“ braucht einen Rechner und einen Titel. Fülle beides aus und speichere dann erneut."
 }

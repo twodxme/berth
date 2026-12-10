@@ -34,8 +34,10 @@ DialogCard {
     }
 
     // The keyboard goes to the main answer (Return), or to Cancel without one.
+    // A destructive main answer (Overwrite, Delete) never takes Return: the
+    // keyboard starts on Cancel, so it takes a click to destroy anything.
     function focusAnswer() {
-        (showAccept ? mainButton : cancelButton).forceActiveFocus()
+        (showAccept && !destructive ? mainButton : cancelButton).forceActiveFocus()
     }
     onClosed: {
         if (answer === "save")
@@ -66,6 +68,8 @@ DialogCard {
             Material.roundedScale: Math.min(4, theme.radius)
             text: qsTr("Cancel")
             flat: true
+            Keys.onReturnPressed: dialog.choose("cancel")
+            Keys.onEnterPressed: dialog.choose("cancel")
             onClicked: dialog.choose("cancel")
         }
         Button {

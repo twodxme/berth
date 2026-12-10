@@ -319,6 +319,12 @@ static void writeFile(const QString &path, const QByteArray &data)
     f.write(data);
 }
 
+static QString readFile(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+}
+
 static void writeState(const QString &dir, bool connected, bool asleep, const QString &warning = {},
                        const QString &error = {}, const QJsonObject &input = {}, const QString &page = {})
 {
@@ -5061,12 +5067,16 @@ int main(int argc, char *argv[])
                 pv->forceActiveFocus();
             QTest::qWait(200);
         };
+        int elsewhere = 0;
         auto changeElsewhere = [&] {
             // Deleted as the service deletes a set: the whole folder.
+            // Changed: other bytes every time, so it is a change again
+            // after a reload.
             if (deleted)
                 QDir(setsRoot + "/sets/daily").removeRecursively();
             else
-                writeFile(setsRoot + "/sets/daily/set.yaml", "settings:\n  name: Changed by an agent\n");
+                writeFile(setsRoot + "/sets/daily/set.yaml",
+                          QByteArray("settings:\n  name: Changed by an agent ") + QByteArray::number(++elsewhere) + "\n");
         };
         edit("Mine");
         changeElsewhere();
@@ -5119,11 +5129,30 @@ int main(int argc, char *argv[])
             edit("Again");
             changeElsewhere();
         }
-        // Overwrite, or Save as a new set: Return on the main answer writes.
+        if (!deleted) {
+            // Return never overwrites: the keyboard starts on Cancel, so the
+            // dialog closes, nothing is written and the outside edit stays.
+            key(Qt::Key_S, Qt::ControlModifier);
+            QTest::qWait(400);
+            const bool asked = shown();
+            key(Qt::Key_Return);
+            QTest::qWait(800);
+            const QString onDisk = readFile(setsRoot + "/sets/daily/set.yaml");
+            const bool untouched = onDisk.contains("Changed by an agent");
+            report("%s: return asked=%d closes=%d writes=%d dirty=%d untouched=%d %s\n", qPrintable(scenario), asked,
+                   !shown(), writes(), deck.dirty(), untouched,
+                   asked && !shown() && writes() == 0 && deck.dirty() && untouched ? "OK" : "FAILED");
+        }
+        // Overwrite takes a click; Save as a new set (nothing to lose) takes
+        // Return on the main answer.
         key(Qt::Key_S, Qt::ControlModifier);
         QTest::qWait(400);
         const QString accept = dialog ? dialog->property("acceptText").toString() : QString();
-        key(Qt::Key_Return);
+        if (deleted) {
+            key(Qt::Key_Return);
+        } else if (QQuickItem *overwrite = findText(top, "Overwrite")) {
+            clickItem(overwrite);
+        }
         QTest::qWait(1200);
         const bool back = QFile::exists(setsRoot + "/sets/daily/set.yaml");
         const int creates = int(cliLog().count("sets create"));

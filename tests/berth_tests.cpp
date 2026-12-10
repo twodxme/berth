@@ -14,6 +14,8 @@
 #include <QSignalSpy>
 #include <QRegularExpression>
 #include <QSet>
+
+#include <unistd.h>
 #include <memory>
 #include <QClipboard>
 #include <QGuiApplication>
@@ -6223,6 +6225,114 @@ private slots:
         QCOMPARE(readAll(dir.filePath("root/sets/daily/images/pic.png")), QByteArray("picture"));
     }
 
+    // The write waits for the pictures to be put back; a change made
+    // elsewhere in that time is asked about, never written over.
+    void saveChecksTheFileAgainRightBeforeWriting()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadDaily(dir, env, driver, model);
+        std::unique_ptr<Driver> owner(driver);
+        QSignalSpy conflict(model, &DeckModel::saveConflict);
+        QSignalSpy saved(model, &DeckModel::saved);
+        model->setFace(0, "x", "Mine", "");
+        model->save();
+        QCOMPARE(conflict.count(), 0);   // unchanged when asked
+        // Lands while the pictures are being read, before the write.
+        write(dir.filePath("root/sets/daily/set.yaml"), "settings:\n  name: Theirs\n");
+        QTRY_COMPARE_WITH_TIMEOUT(conflict.count(), 1, 5000);
+        QCOMPARE(conflict.first().first().toString(), QString("changed"));
+        QTest::qWait(300);
+        QCOMPARE(saved.count(), 0);
+        QCOMPARE(writesLogged(dir), 0);
+        QVERIFY(readAll(dir.filePath("root/sets/daily/set.yaml")).contains("Theirs"));
+        QVERIFY(model->dirty());
+        // Overwrite still works, once chosen.
+        model->resolveConflict("overwrite");
+        QVERIFY(saved.wait(5000));
+        QCOMPARE(conflict.count(), 1);
+        QCOMPARE(writesLogged(dir), 1);
+        QVERIFY(readAll(dir.filePath("root/sets/daily/set.yaml")).contains("Mine"));
+    }
+
+    // A save queued behind another goes through the same check: a change
+    // made elsewhere after the first write is asked about.
+    void queuedSaveChecksForChangesElsewhere()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        loadDaily(dir, env, driver, model);
+        std::unique_ptr<Driver> owner(driver);
+        QSignalSpy conflict(model, &DeckModel::saveConflict);
+        QSignalSpy saved(model, &DeckModel::saved);
+        model->setFace(0, "x", "One", "");
+        model->save();
+        model->setFace(0, "x", "Two", "");
+        model->save();                   // queued behind the first
+        // Right as the first write lands, someone else rewrites the set.
+        bool once = false;
+        QObject::connect(model, &DeckModel::saved, model, [&] {
+            if (once)
+                return;
+            once = true;
+            write(dir.filePath("root/sets/daily/set.yaml"), "settings:\n  name: Theirs\n");
+        });
+        QVERIFY(saved.wait(5000));
+        QTRY_COMPARE_WITH_TIMEOUT(conflict.count(), 1, 5000);
+        QCOMPARE(conflict.first().first().toString(), QString("changed"));
+        QTest::qWait(500);
+        QCOMPARE(saved.count(), 1);
+        QCOMPARE(writesLogged(dir), 1);
+        QVERIFY(readAll(dir.filePath("root/sets/daily/set.yaml")).contains("Theirs"));
+        QVERIFY(model->dirty());
+    }
+
+    // A jump to an agent by title is never written half-filled: the save
+    // says why and writes nothing until both machine and title are there.
+    void halfFilledAgentJumpIsNeverSaved()
+    {
+        QTemporaryDir dir;
+        FakeEnv env;
+        Driver *driver;
+        DeckModel *model;
+        env.set("FAKE_FEATURES", "agents,hold,agent_jump_by_title");
+        loadDaily(dir, env, driver, model);
+        std::unique_ptr<Driver> owner(driver);
+        model->checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(!model->features().isEmpty(), 5000);
+        QSignalSpy failed(model, &DeckModel::failed);
+        QSignalSpy saved(model, &DeckModel::saved);
+        for (const QString &half : {QString(""), QString("vps:"), QString(":fix*"), QString(" : ")}) {
+            model->setAction(0, "agent", half);
+            model->save();
+            QCOMPARE(failed.count(), 1);
+            QCOMPARE(failed.first().at(0).toString(), QString("write"));
+            QVERIFY(failed.first().at(1).toString().contains("machine and a title"));
+            failed.clear();
+        }
+        // The hold too.
+        model->setAction(0, "agent", "vps:fix*");
+        model->setHoldAction(0, "agent", "vps:");
+        model->save();
+        QCOMPARE(failed.count(), 1);
+        QTest::qWait(300);
+        QCOMPARE(saved.count(), 0);
+        QCOMPARE(writesLogged(dir), 0);
+        QVERIFY(model->dirty());
+        // Both filled: saved.
+        model->setHoldAction(0, "agent", "vps:review*");
+        model->save();
+        QVERIFY(saved.wait(5000));
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(writesLogged(dir), 1);
+        const QByteArray yaml = readAll(dir.filePath("root/sets/daily/set.yaml"));
+        QVERIFY2(yaml.contains("agent:vps:fix*") && yaml.contains("agent:vps:review*"), yaml.constData());
+    }
+
     // Nothing is put back into a set folder that is gone: an images/ left
     // there would block the folder's name.
     void restoreNeverMakesAMissingSetFolder()
@@ -6372,6 +6482,34 @@ private slots:
         alone.start(QCoreApplication::applicationFilePath(), {"second"});
         QVERIFY(alone.waitForFinished(10000));
         QCOMPARE(alone.exitCode(), 1);
+    }
+
+    // The socket lives in the runtime dir; a window pointed at another
+    // streamdock or sets root (a dev build) has its own, so it never hands
+    // off to the installed window.
+    void instanceSocketIsInTheRuntimeDirAndKeyedByOverrides()
+    {
+        QTemporaryDir runtime;
+        const QString uid = QString::number(getuid());
+        const QString installed = SingleInstance::nameFor(runtime.path(), {}, {});
+        QCOMPARE(installed, runtime.path() + "/berth-" + uid);
+        // No runtime dir: the name as before, in Qt's own place.
+        QCOMPARE(SingleInstance::nameFor({}, {}, {}), "berth-" + uid);
+        QCOMPARE(SingleInstance::nameFor("relative/dir", {}, {}), "berth-" + uid);
+        const QString devTool = SingleInstance::nameFor(runtime.path(), "/dev/streamdock", {});
+        const QString devRoot = SingleInstance::nameFor(runtime.path(), {}, "/dev/sets");
+        const QString both = SingleInstance::nameFor(runtime.path(), "/dev/streamdock", "/dev/sets");
+        QVERIFY(devTool.startsWith(runtime.path() + "/berth-" + uid + "-"));
+        QCOMPARE(QSet<QString>({installed, devTool, devRoot, both}).size(), 4);
+        QCOMPARE(SingleInstance::nameFor(runtime.path(), "/dev/streamdock", {}), devTool);   // stable
+        // The installed window listens at its path; the dev one finds nobody there.
+        SingleInstance first(installed);
+        QVERIFY(first.listen());
+        QVERIFY(QFileInfo::exists(installed));
+        SingleInstance dev(devTool);
+        QVERIFY(!dev.handOff());
+        QVERIFY(dev.listen());
+        QVERIFY(QFileInfo::exists(devTool));
     }
 
     // --- Theme ---

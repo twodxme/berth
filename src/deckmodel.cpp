@@ -1230,6 +1230,44 @@ void DeckModel::load(const QString &folder)
     m_driver->showSet(folder);
 }
 
+// True when some key or control, on any page, holds a jump to an agent by
+// title still missing its machine or its title ("agent:", "agent:vps:"):
+// the service could not use it, so it is never written.
+static bool hasHalfAgentJump(const QJsonValue &value)
+{
+    if (value.isArray()) {
+        for (const QJsonValue &each : value.toArray())
+            if (hasHalfAgentJump(each))
+                return true;
+        return false;
+    }
+    if (!value.isObject())
+        return false;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+        if ((it.key() == QLatin1String("action") || it.key() == QLatin1String("hold_action")) && it->isString()) {
+            const QString action = it->toString();
+            if (!action.startsWith(AgentPrefix))
+                continue;
+            const QString rest = action.mid(AgentPrefix.size());
+            if (rest.section(':', 0, 0).trimmed().isEmpty() || rest.section(':', 1).trimmed().isEmpty())
+                return true;
+        } else if (hasHalfAgentJump(it.value())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DeckModel::blockedByHalfAgentJump()
+{
+    if (!hasHalfAgentJump(m_set))
+        return false;
+    emit failed(QStringLiteral("write"),
+                tr("A “Jump to agent by title” needs both a machine and a title. Fill in both, then save again."));
+    return true;
+}
+
 void DeckModel::save()
 {
     if (m_folder.isEmpty())
@@ -1240,6 +1278,9 @@ void DeckModel::save()
         m_saveQueued = true;
         return;
     }
+    // Never written half-filled: the edits stay and the window says why.
+    if (blockedByHalfAgentJump())
+        return;
     // Changed or deleted elsewhere since Berth read or wrote it: ask.
     const QString change = m_fileStamp.changeTo(SetFileStamp::of(setFilePath()));
     if (!change.isEmpty()) {
@@ -1263,9 +1304,12 @@ void DeckModel::resolveConflict(const QString &choice)
             emit saveConflict(QStringLiteral("deleted"));
             return;
         }
+        // The file as it is now is what the user chose to write over; an
+        // edit landing after this is asked about again.
+        m_fileStamp = SetFileStamp::of(setFilePath());
         if (m_saving)
             m_saveQueued = true;
-        else
+        else if (!blockedByHalfAgentJump())
             startSave();
     }
 }
@@ -1293,6 +1337,15 @@ void DeckModel::startSave()
         // A load (another set, or this one read again) came in between.
         if (!m_saving || token != m_saveToken || folder != m_folder)
             return;
+        // Checked again right before writing: the set may have been changed
+        // elsewhere while the pictures were being put back.
+        const QString change = m_fileStamp.changeTo(SetFileStamp::of(setFilePath()));
+        if (!change.isEmpty()) {
+            m_saving = false;
+            m_saveQueued = false;
+            emit saveConflict(change);
+            return;
+        }
         m_driver->writeSet(folder, m_savingSnapshot);
     });
 }
@@ -1365,17 +1418,18 @@ void DeckModel::onFinished(const QString &op, const QJsonValue &result)
         m_saved = m_savingSnapshot;
         // Berth's own write: the file as it is now is the new base.
         m_fileStamp = SetFileStamp::of(setFilePath());
-        if (m_saveQueued) {
-            m_saveQueued = false;
-            if (dirty())
-                startSave();
-        }
+        const bool queued = m_saveQueued;
+        m_saveQueued = false;
         for (int index = 0; index < ScreenCount; ++index)
             emit itemChanged(index);
         for (int index = ControlBase; index < ControlBase + ControlCount; ++index)
             emit itemChanged(index);
         emit changed();
         emit saved();
+        // A save asked for meanwhile goes through the same check as any
+        // other: a change made elsewhere since this write is asked about.
+        if (queued && !m_saving && dirty())
+            save();
     } else if (op == "renderKey") {
         if (m_rendersRunning > 0)
             --m_rendersRunning;

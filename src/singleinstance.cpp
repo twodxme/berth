@@ -2,6 +2,8 @@
 
 #include <unistd.h>
 
+#include <QCryptographicHash>
+#include <QDir>
 #include <QLocalSocket>
 
 namespace {
@@ -29,7 +31,24 @@ SingleInstance::SingleInstance(QString name, QObject *parent) : QObject(parent),
     });
 }
 
-QString SingleInstance::defaultName() { return QStringLiteral("berth-%1").arg(getuid()); }
+QString SingleInstance::defaultName()
+{
+    return nameFor(qEnvironmentVariable("XDG_RUNTIME_DIR"), qEnvironmentVariable("BERTH_STREAMDOCK"),
+                   qEnvironmentVariable("BERTH_SETS_ROOT"));
+}
+
+QString SingleInstance::nameFor(const QString &runtimeDir, const QString &streamdock, const QString &setsRoot)
+{
+    QString name = QStringLiteral("berth-%1").arg(getuid());
+    if (!streamdock.isEmpty() || !setsRoot.isEmpty()) {
+        const QByteArray which = (streamdock + QLatin1Char('\n') + setsRoot).toUtf8();
+        name += QLatin1Char('-')
+                + QString::fromLatin1(QCryptographicHash::hash(which, QCryptographicHash::Sha256).toHex().left(12));
+    }
+    if (runtimeDir.isEmpty() || !QDir::isAbsolutePath(runtimeDir))
+        return name;
+    return QDir(runtimeDir).filePath(name);
+}
 
 bool SingleInstance::handOff(const QString &activationToken)
 {

@@ -316,6 +316,9 @@ private:
     void renderPreview(int index);
     void startRenders();
     void startSave();
+    // A jump to an agent missing its machine or title: says so (failed
+    // "write") and returns true; nothing may be written then.
+    bool blockedByHalfAgentJump();
     // The entry plays an animation (it names one, and the service plays them).
     bool plays(const QJsonObject &json) const;
     // A picture or a played animation hides the face and any live screen.
