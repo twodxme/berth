@@ -188,7 +188,8 @@ void ActionLibrary::rebuild()
             e.category = translated(e.category);
         m_all.append(e);
         // Offered on the selected key only if it shows that kind of screen.
-        if (!e.live.isEmpty() && e.live != m_liveKind)
+        // Never as a hold: the pad program takes those on the press only.
+        if (!e.live.isEmpty() && (e.live != m_liveKind || m_forHold))
             continue;
         if (q.isEmpty() || e.title.contains(q, Qt::CaseInsensitive) || e.category.contains(q, Qt::CaseInsensitive))
             m_items.append(e);

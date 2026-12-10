@@ -6077,6 +6077,56 @@ private slots:
         lib.setLiveKind("agent");
         QVERIFY(titles().contains("Answer agents"));
         QVERIFY(titles().contains("Peek at agent"));
+        // Not as a hold: the pad program takes it on the press only.
+        lib.setForHold(true);
+        QVERIFY(!titles().contains("Answer agents"));
+        QVERIFY(titles().contains("Peek at agent"));
+        lib.setForHold(false);
+        QVERIFY(titles().contains("Answer agents"));
+    }
+
+    // Answer agents is never set as a hold; one already in a set stays in
+    // the file untouched, shown as the kept action it is.
+    void modelRefusesAnswerAgentsAsAHoldAndKeepsOne()
+    {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{
+            {"settings", QJsonObject{{"name", "Held"}}},
+            {"pages", QJsonArray{QJsonObject{
+                          {"name", "main"},
+                          {"keys", QJsonArray{QJsonObject{{"position", 1}, {"live", "agent"}, {"agent_slot", 1},
+                                                          {"hold_action", "agents:answer"}},
+                                              QJsonObject{{"position", 2}, {"live", "agent"}, {"agent_slot", 2}}}}}}}};
+        write(dir.filePath("show/held.json"), QJsonDocument(set).toJson());
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "folders,agents,agent-slots,hold,agents_answer");
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        env.set("FAKE_OUT", dir.filePath("out.json").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("agents_answer"), 5000);
+        QVERIFY(loadInto(model, "held"));
+        QCOMPARE(model.holdItem(1).value("action").toString(), QString("other"));
+        QCOMPARE(model.holdItem(1).value("other").toString(), QString("agents:answer"));
+        model.setHoldAction(2, "action", "agents:answer");
+        QCOMPARE(model.holdItem(2).value("action").toString(), QString("none"));
+        ActionLibrary lib(nullptr);
+        lib.setFeatures(model.features());
+        model.applyHoldAction(2, lib.entryFor("action", "agents:answer"));
+        QCOMPARE(model.holdItem(2).value("action").toString(), QString("none"));
+        // An edit elsewhere on that key leaves the old hold in the file.
+        model.setFace(1, "star", "Edited", "red");
+        model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.dirty(), 5000);
+        const QJsonObject saved = QJsonDocument::fromJson(readAll(dir.filePath("out.json"))).object();
+        QJsonObject first;
+        for (const QJsonValue &k : saved.value("pages").toArray()[0].toObject().value("keys").toArray())
+            if (k.toObject().value("position").toInt() == 1)
+                first = k.toObject();
+        QCOMPARE(first.value("hold_action").toString(), QString("agents:answer"));
+        QCOMPARE(first.value("label").toString(), QString("Edited"));
     }
 
     // agents:answer on an agent key is kept as it is read, round-trips in

@@ -2294,11 +2294,10 @@ int main(int argc, char *argv[])
         // nor by a service from before it: a key holding it says so.
         // de-answer-agents-action-small: German at the smallest window.
         const bool de = scenario.startsWith("de-"), old = scenario == "answer-agents-old-service";
-        const QString answer = de ? "Agenten beantworten" : "Answer agents",
+        const QString answer = de ? "Agenten-Antwort" : "Answer agents",
                       help = de ? "Zeigt Ja/Nein auf dem Pad, wenn dieser Agent um Erlaubnis fragt. Sonst springt es zu ihm."
                                 : "Shows Yes/No on the pad when this agent asks permission. Otherwise jumps to it.",
-                      newer = de ? "Agenten beantworten (braucht ein neueres Pad-Programm)"
-                                 : "Answer agents (needs a newer pad program)";
+                      newer = de ? "Braucht ein neueres Pad-Programm" : "Needs a newer pad program";
         if (scenario.endsWith("-small")) {
             window->resize(900, 640);
             QTest::qWait(300);
@@ -2334,7 +2333,7 @@ int main(int argc, char *argv[])
         const QString chipTitle = chip ? chip->property("title").toString() : QString();
         const QString helpText = helpLine && helpLine->isVisible() ? helpLine->property("text").toString() : QString();
         report("%s: chip='%s' help='%s' %s\n", qPrintable(scenario), qPrintable(chipTitle), qPrintable(helpText),
-               old ? (chipTitle == newer && helpText.isEmpty() ? "OK" : "FAILED")
+               old ? (chipTitle == answer && helpText == newer ? "OK" : "FAILED")
                    : (chipTitle == answer && helpText == help ? "OK" : "FAILED"));
         // Inside the window, not clipped by it.
         if (helpLine && helpLine->isVisible()) {

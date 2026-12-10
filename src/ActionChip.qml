@@ -45,7 +45,7 @@ FocusScope {
         // A built-in service action the library knows ("pad:brighter") by name.
         // An action of a newer pad program, on a key that already holds it.
         if (info.action === "other")
-            return match.title || (info.other === "agents:answer" ? qsTr("Answer agents (needs a newer pad program)")
+            return match.title || (info.other === "agents:answer" ? qsTr("Answer agents")
                                                                    : qsTr("Other: %1 (kept)").arg(info.other))
         if (info.action === "agent")
             return match.title || qsTr("Jump to agent by title")
@@ -126,7 +126,11 @@ FocusScope {
     // A jump to an agent: its two fields, under the chip.
     readonly property real agentExtra: agentFields.visible ? unit / 2 + agentFields.height : 0
     // What the action does, in a line under the chip, for the ones that say.
-    readonly property string help: info.action === "other" && match.help ? match.help : ""
+    // Answer agents says why it does nothing: held, or the pad program too old.
+    readonly property string help: info.action !== "other" ? ""
+        : info.other === "agents:answer" ? (hold ? qsTr("Not available when held")
+                                                 : match.help || qsTr("Needs a newer pad program"))
+        : match.help || ""
     readonly property real helpExtra: helpLine.visible ? unit / 2 + helpLine.height : 0
     implicitHeight: compact ? face.height + agentExtra + helpExtra
                             : face.height + agentExtra + helpExtra + unit / 2 + disclosure.height
@@ -149,7 +153,8 @@ FocusScope {
         id: face
         anchors.left: parent.left
         anchors.right: parent.right
-        height: chip.compact ? chip.unit * 3.5 : chip.unit * 4
+        // A compact chip whose title does not fit gives it a second line.
+        height: chip.compact ? (titleBox.twoLines ? chip.unit * 5.5 : chip.unit * 3.5) : chip.unit * 4
         radius: Math.min(4, theme.radius)
         color: drop.containsDrag ? Qt.alpha(theme.accent, 0.16) : Qt.rgba(1, 1, 1, mouse.containsMouse ? 0.08 : 0.06)
         border.width: 1
@@ -181,6 +186,13 @@ FocusScope {
 
         // The title; a command no library entry knows shows itself too.
         Item {
+            id: titleBox
+            readonly property bool twoLines: chip.compact && titleMetrics.advanceWidth > width
+            TextMetrics {
+                id: titleMetrics
+                font: titleText.font
+                text: chip.title
+            }
             anchors.left: icon.visible ? icon.right : parent.left
             anchors.leftMargin: chip.unit
             anchors.right: compactToggle.left
@@ -192,7 +204,9 @@ FocusScope {
             Text {
                 id: titleText
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, parent.width)
+                width: titleBox.twoLines ? parent.width : Math.min(titleMetrics.advanceWidth, parent.width)
+                wrapMode: titleBox.twoLines ? Text.Wrap : Text.NoWrap
+                maximumLineCount: 2
                 text: chip.title
                 color: chip.info.action === "none" ? Greys.textHint : Greys.textSoft
                 font.pixelSize: 13

@@ -18,7 +18,7 @@ class SetList;
 // naming a `feature` (kind "action": a built-in service action such as
 // "pad:brighter") is listed only while the pad service has that feature. One
 // naming a `live` screen kind is listed only while `liveKind` is that kind
-// (the selected key shows it); `help` is a line saying what it does.
+// (the selected key shows it) and never for a hold; `help` is a line saying what it does.
 class ActionLibrary : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)

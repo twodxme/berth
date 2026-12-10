@@ -789,7 +789,9 @@ bool DeckModel::holds(int index) const
 void DeckModel::setHoldAction(int index, const QString &kind, const QString &value)
 {
     // Never a folder: "Open folder" would make one behind the key.
-    if (!holds(index) || kind == "folder" || (kind == "agent" && !hasFeature("agent_jump_by_title")))
+    // Nor Answer agents: the pad program takes it on an agent key's press only.
+    if (!holds(index) || kind == "folder" || (kind == "agent" && !hasFeature("agent_jump_by_title"))
+        || (kind == "action" && value == AgentsAnswer))
         return;
     edit(index, [&](QJsonObject &json) { putAction(json, kind, value, true); });
 }
