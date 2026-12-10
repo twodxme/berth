@@ -1107,6 +1107,9 @@ void DeckModel::setAction(int index, const QString &kind, const QString &value)
         return;
     if (kind == "agent" && !hasFeature("agent_jump_by_title"))
         return;
+    // Answer agents works on an agent key's press only: elsewhere a dead key.
+    if (kind == "action" && value == AgentsAnswer && !isAgentKey(index))
+        return;
     edit(index, [&](QJsonObject &json) { putAction(json, kind, value); });
 }
 
@@ -1119,6 +1122,9 @@ void DeckModel::applyAction(int index, const QVariantMap &entry)
     if (isTimerKey(index))
         return;
     if (kind == "agent" && !hasFeature("agent_jump_by_title"))
+        return;
+    // Answer agents works on an agent key's press only: elsewhere a dead key.
+    if (kind == "action" && value == AgentsAnswer && !isAgentKey(index))
         return;
     // "Open folder": a new folder behind the key (keys only).
     if (kind == "folder") {

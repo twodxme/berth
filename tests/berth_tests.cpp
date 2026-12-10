@@ -6174,6 +6174,50 @@ private slots:
         QVERIFY(!keys[3].contains("action"));
     }
 
+    // Answer agents dropped on a key that shows no agent, a round button or
+    // the knob is refused (it would make a dead key); an agent key takes it.
+    void modelRefusesAnswerAgentsOffAnAgentKey()
+    {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("show"));
+        const QJsonObject set{
+            {"settings", QJsonObject{{"name", "Drop"}}},
+            {"pages", QJsonArray{QJsonObject{
+                          {"name", "main"},
+                          {"keys", QJsonArray{QJsonObject{{"position", 1}, {"live", "agent"}, {"agent_slot", 1}},
+                                              QJsonObject{{"position", 2}, {"label", "Plain"}},
+                                              QJsonObject{{"position", 3}, {"live", "clock"}}}}}}}};
+        write(dir.filePath("show/drop.json"), QJsonDocument(set).toJson());
+        FakeEnv env;
+        env.set("FAKE_FEATURES", "folders,agents,agent-slots,agents_answer");
+        env.set("FAKE_SHOW_DIR", dir.filePath("show").toUtf8());
+        Driver driver(fake());
+        DeckModel model(&driver);
+        model.checkService();
+        QTRY_VERIFY_WITH_TIMEOUT(model.hasFeature("agents_answer"), 5000);
+        QVERIFY(loadInto(model, "drop"));
+        ActionLibrary lib(nullptr);
+        lib.setFeatures(model.features());
+        const QVariantMap entry = lib.entryFor("action", "agents:answer");
+        QVERIFY(!entry.isEmpty());
+        for (const int at : {2, 3, 5}) {
+            model.applyAction(at, entry);
+            model.setAction(at, "action", "agents:answer");
+            QVERIFY2(model.item(at).value("other").toString() != "agents:answer", qPrintable(QString::number(at)));
+        }
+        for (int c = PadLayout::ControlBase; c <= PadLayout::ControlBase + 4; ++c) {
+            model.applyAction(c, entry);
+            model.setAction(c, "action", "agents:answer");
+            QVERIFY2(model.item(c).value("other").toString() != "agents:answer", qPrintable(QString::number(c)));
+        }
+        // The knob's strip screen stands for the knob: refused there too.
+        model.applyAction(PadLayout::GridCount + 2, entry);
+        QVERIFY(model.item(PadLayout::ControlBase + 2).value("other").toString() != "agents:answer");
+        QVERIFY(!model.dirty());
+        model.setAction(1, "action", "agents:answer");
+        QCOMPARE(model.item(1).value("other").toString(), QString("agents:answer"));
+    }
+
     // Fields Berth does not edit (only_if_app, toggle_dim) come back from a
     // save exactly as they were read.
     void modelRoundTripsOnlyIfAppAndToggleDim()
