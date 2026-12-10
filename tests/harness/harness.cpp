@@ -4846,6 +4846,9 @@ int main(int argc, char *argv[])
             QQuickItem *it = item(name);
             return it && it->isVisible() ? it->property("text").toString() : QString("<hidden>");
         };
+        // Links never start a browser here: the dialog only says which it opened.
+        QObject *aboutBerthObject = root->findChild<QObject *>("aboutBerthDialog");
+        aboutBerthObject->setProperty("dryRun", true);
         key(Qt::Key_F1, Qt::ShiftModifier);
         QTest::qWait(700);
         const bool openByKey = isOpen();
@@ -4902,11 +4905,40 @@ int main(int argc, char *argv[])
         QQuickItem *closeButton = item("aboutBerthClose");
         if (!closeButton || !closeButton->hasActiveFocus())
             bad << "Close has no focus";
+        else if (!closeButton->property("visualFocus").toBool())
+            bad << "Close shows no focus ring";
         // An open dialog counts: the window's own keys are off (Q does not quit).
         const bool counted = root->property("dialogOpen").toBool();
         report("%s: Shift+F1 open=%d dialogOpen=%d problems=[%s] %s\n", qPrintable(scenario), openByKey, counted,
                qPrintable(bad.join(", ")), openByKey && counted && bad.isEmpty() ? "OK" : "FAILED");
         grab(scenario);
+        // Keyboard: Close has focus; Shift+Tab reaches the links (website,
+        // then GitHub); Enter opens one, Space the other; Tab comes back to Close.
+        QStringList kb;
+        key(Qt::Key_Backtab);
+        QTest::qWait(150);
+        if (!item("aboutBerthWebsite") || !item("aboutBerthWebsite")->hasActiveFocus())
+            kb << "website not reached";
+        key(Qt::Key_Return);
+        QTest::qWait(150);
+        if (aboutBerthObject->property("lastLink").toString() != "https://twodxme.com/berth")
+            kb << "Enter on website";
+        key(Qt::Key_Backtab);
+        QTest::qWait(150);
+        if (!item("aboutBerthGithub") || !item("aboutBerthGithub")->hasActiveFocus())
+            kb << "github not reached";
+        grab(scenario + "-link-focus");
+        key(Qt::Key_Space);
+        QTest::qWait(150);
+        if (aboutBerthObject->property("lastLink").toString() != "https://github.com/twodxme/berth")
+            kb << "Space on github";
+        key(Qt::Key_Tab);
+        key(Qt::Key_Tab);
+        QTest::qWait(150);
+        if (!closeButton || !closeButton->hasActiveFocus())
+            kb << "Tab back to Close";
+        report("%s: keyboard links problems=[%s] %s\n", qPrintable(scenario), qPrintable(kb.join(", ")),
+               kb.isEmpty() ? "OK" : "FAILED");
         // Esc closes it.
         key(Qt::Key_Escape);
         QTest::qWait(500);

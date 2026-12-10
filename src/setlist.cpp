@@ -9,7 +9,8 @@ SetList::SetList(Driver *driver, QObject *parent) : QAbstractListModel(parent), 
     connect(driver, &Driver::finished, this, &SetList::onFinished);
     connect(driver, &Driver::failed, this, &SetList::onFailed);
     connect(driver, &Driver::versionProbed, this, [this](const QString &version) {
-        if (version == m_serviceVersion)
+        // A probe that failed says nothing: a version known stays.
+        if (version == m_serviceVersion || (version.isEmpty() && !m_serviceVersion.isEmpty()))
             return;
         m_serviceVersion = version;
         emit serviceVersionChanged();

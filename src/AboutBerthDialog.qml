@@ -30,7 +30,18 @@ DialogCard {
 
     onOpened: {
         sets.refreshServiceVersion()
-        closeButton.forceActiveFocus()
+        closeButton.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    // The links are keyboard-reachable: Tab to one, Enter or Space opens it.
+    // `lastLink` is what the tests listen to instead of a browser.
+    property string lastLink: ""
+    // True in tests: the signal fires but no browser starts.
+    property bool dryRun: false
+    function openLink(url) {
+        lastLink = url
+        if (!dryRun)
+            Qt.openUrlExternally(url)
     }
 
     component Link: Text {
@@ -44,10 +55,27 @@ DialogCard {
         color: Greys.text
         font.pixelSize: 13
         text: "<a href=\"https://" + address + "\">" + (shown || address) + "</a>"
+        activeFocusOnTab: true
         Accessible.role: Accessible.Link
         Accessible.name: shown || address
-        onLinkActivated: link => Qt.openUrlExternally(link)
+        Accessible.focusable: true
+        Accessible.onPressAction: open()
+        function open() { dialog.openLink("https://" + address) }
+        onLinkActivated: open()
+        Keys.onReturnPressed: open()
+        Keys.onEnterPressed: open()
+        Keys.onSpacePressed: open()
         HoverHandler { cursorShape: Qt.PointingHandCursor }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -3
+            z: -1
+            visible: link.activeFocus
+            color: "transparent"
+            radius: Math.min(4, theme.radius)
+            border.width: 1
+            border.color: theme.accent
+        }
     }
 
     contentItem: Flickable {
@@ -181,8 +209,16 @@ DialogCard {
             Material.roundedScale: Math.min(4, theme.radius)
             text: qsTr("Close")
             flat: true
-            focus: true
             onClicked: dialog.close()
+            // Material's own mark for a flat button is too faint on this card.
+            Rectangle {
+                anchors.fill: parent
+                color: "transparent"
+                radius: Math.min(4, theme.radius)
+                border.width: 1
+                border.color: theme.accent
+                visible: closeButton.visualFocus
+            }
         }
         Item { implicitWidth: dialog.unit }
     }

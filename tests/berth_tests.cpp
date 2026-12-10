@@ -5842,6 +5842,22 @@ private slots:
         QCOMPARE(versioned.count(), 1);
     }
 
+    // A probe that fails (the program went away) never blanks a known version.
+    void setListKeepsAKnownVersionWhenAProbeFails()
+    {
+        FakeEnv env;
+        env.set("FAKE_VERSION", "0.6.0");
+        Driver driver(fake());
+        SetList sets(&driver);
+        sets.refreshServiceVersion();
+        QTRY_COMPARE_WITH_TIMEOUT(sets.serviceVersion(), QString("0.6.0"), 5000);
+        qunsetenv("FAKE_VERSION");
+        env.set("FAKE_OLD", "1");
+        sets.refreshServiceVersion();
+        QTest::qWait(700);
+        QCOMPARE(sets.serviceVersion(), QString("0.6.0"));
+    }
+
     void setListTooOldWithoutVersion()
     {
         FakeEnv env;
