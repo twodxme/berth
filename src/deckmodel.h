@@ -118,8 +118,10 @@ public:
     // last read or wrote it, nothing is written: saveConflict asks first.
     Q_INVOKABLE void save();
     // The answer to saveConflict: "reload" drops the edits and reads the
-    // set again, "overwrite" writes them anyway (also over a deleted
-    // file), anything else ("cancel") leaves everything as it is.
+    // set again, "overwrite" writes them over a changed set, anything else
+    // ("cancel") leaves everything as it is. A deleted set is not written
+    // ("overwrite" asks again): the window saves the edits as a new set
+    // (create, then saveTo) instead.
     Q_INVOKABLE void resolveConflict(const QString &choice);
     // Pictures and animations are still being read in the background.
     bool readingImages() const;

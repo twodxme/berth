@@ -250,7 +250,12 @@ ApplicationWindow {
         target: sets
         function onModelReset() { win.listRevision++ }
         function onError(message) {
-            // A failed create ends a pending Save as or New set.
+            // A failed create ends a pending Save as or New set, and
+            // whatever waited on that save.
+            if (setMenu.saveAsName) {
+                win.pendingAction = null
+                win.continueAfterSave = false
+            }
             setMenu.saveAsName = ""
             setMenu.newSetName = ""
             win.report(message)
@@ -818,6 +823,14 @@ ApplicationWindow {
         unit: win.unit
         setName: deck.name || deck.folder
         onOverwriteChosen: deck.resolveConflict("overwrite")
+        // The service makes the set again under its name (Save as, from
+        // nothing), and the edits are saved into it; whatever waited on
+        // the save goes on once that lands.
+        onSaveAsNewChosen: {
+            const name = deck.name || deck.folder
+            win.setMenu.saveAsName = name
+            sets.saveAs(name, "")
+        }
         onReloadChosen: {
             win.pendingAction = null
             win.continueAfterSave = false

@@ -30,6 +30,7 @@
 #include "driver.h"
 #include "iconcatalog.h"
 #include "imageimport.h"
+#include "imagekeeper.h"
 #include "keyclipboard.h"
 #include "liveview.h"
 #include "padlayout.h"
@@ -6178,6 +6179,10 @@ private slots:
         QCOMPARE(conflict.count(), 1);
     }
 
+    // Deleted elsewhere (the service removes the whole folder): a write
+    // would fail ("no such set") and nothing may be made in its place, so
+    // the edits go into a set made again under the same name, pictures
+    // included.
     void saveAsksWhenTheSetWasDeletedElsewhere()
     {
         QTemporaryDir dir;
@@ -6186,22 +6191,49 @@ private slots:
         DeckModel *model;
         loadDaily(dir, env, driver, model);
         std::unique_ptr<Driver> owner(driver);
-        model->setFace(0, "x", "Edit", "");
-        QVERIFY(QFile::remove(dir.filePath("root/sets/daily/set.yaml")));
+        QDir().mkpath(dir.filePath("root/sets/daily/images"));
+        write(dir.filePath("root/sets/daily/images/pic.png"), "picture");
+        model->setImage(1, "images/pic.png");
+        QTRY_VERIFY_WITH_TIMEOUT(!model->readingImages(), 5000);
+        QVERIFY(QDir(dir.filePath("root/sets/daily")).removeRecursively());
         QSignalSpy conflict(model, &DeckModel::saveConflict);
         QSignalSpy saved(model, &DeckModel::saved);
         model->save();
         QCOMPARE(conflict.count(), 1);
         QCOMPARE(conflict.first().first().toString(), QString("deleted"));
         model->resolveConflict("cancel");
-        QTest::qWait(300);
-        QCOMPARE(writesLogged(dir), 0);
-        // Save anyway writes it back.
+        // Writing over it is refused: asked again, nothing written or made.
         model->save();
         QCOMPARE(conflict.count(), 2);
         model->resolveConflict("overwrite");
+        QTest::qWait(500);
+        QCOMPARE(conflict.count(), 3);
+        QCOMPARE(writesLogged(dir), 0);
+        QVERIFY(!QFileInfo::exists(dir.filePath("root/sets/daily")));
+        // Save as a new set: made by the service, then the edits go in.
+        Driver setsDriver(fake(), dir.filePath("root"));
+        QSignalSpy created(&setsDriver, &Driver::finished);
+        setsDriver.create("Daily", "");
+        QVERIFY(created.wait(5000));
+        QVERIFY(model->saveTo("daily", "Daily"));
         QVERIFY(saved.wait(5000));
-        QVERIFY(QFile::exists(dir.filePath("root/sets/daily/set.yaml")));
+        QCOMPARE(conflict.count(), 3);
+        QVERIFY(!model->dirty());
+        QVERIFY(readAll(dir.filePath("root/sets/daily/set.yaml")).contains("images/pic.png"));
+        QCOMPARE(readAll(dir.filePath("root/sets/daily/images/pic.png")), QByteArray("picture"));
+    }
+
+    // Nothing is put back into a set folder that is gone: an images/ left
+    // there would block the folder's name.
+    void restoreNeverMakesAMissingSetFolder()
+    {
+        QTemporaryDir dir;
+        ImageKeeper keeper;
+        keeper.insert("images/pic.png", "picture");
+        bool done = false;
+        keeper.restoreThen({"images/pic.png"}, dir.filePath("gone"), [&] { done = true; });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 5000);
+        QVERIFY(!QFileInfo::exists(dir.filePath("gone")));
     }
 
     // Berth's own save changes the file too: that is never "elsewhere".

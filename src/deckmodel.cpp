@@ -1256,6 +1256,13 @@ void DeckModel::resolveConflict(const QString &choice)
     if (choice == QLatin1String("reload")) {
         load(m_folder);
     } else if (choice == QLatin1String("overwrite")) {
+        // A deleted set cannot be written over: the service refuses a set
+        // without its set.yaml, and nothing may be made in its folder
+        // before it exists again. Asked again: the answer is Save as.
+        if (!SetFileStamp::of(setFilePath()).exists()) {
+            emit saveConflict(QStringLiteral("deleted"));
+            return;
+        }
         if (m_saving)
             m_saveQueued = true;
         else

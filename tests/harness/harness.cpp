@@ -5042,7 +5042,8 @@ int main(int argc, char *argv[])
         // The set's file changes (or goes) behind the window's back: Ctrl+S
         // asks instead of writing. save-conflict: Cancel writes nothing,
         // Reload drops the edits, Overwrite writes them. -deleted: Save
-        // anyway writes it back. de-save-conflict-small: the German
+        // as a new set makes it again (create) and writes the edits into
+        // it. de-save-conflict-small: the German
         // question fits the smallest window.
         const bool deleted = scenario.endsWith("deleted");
         if (scenario.endsWith("small")) {
@@ -5061,8 +5062,9 @@ int main(int argc, char *argv[])
             QTest::qWait(200);
         };
         auto changeElsewhere = [&] {
+            // Deleted as the service deletes a set: the whole folder.
             if (deleted)
-                QFile::remove(setsRoot + "/sets/daily/set.yaml");
+                QDir(setsRoot + "/sets/daily").removeRecursively();
             else
                 writeFile(setsRoot + "/sets/daily/set.yaml", "settings:\n  name: Changed by an agent\n");
         };
@@ -5117,17 +5119,18 @@ int main(int argc, char *argv[])
             edit("Again");
             changeElsewhere();
         }
-        // Overwrite, or Save anyway: Return on the main answer writes.
+        // Overwrite, or Save as a new set: Return on the main answer writes.
         key(Qt::Key_S, Qt::ControlModifier);
         QTest::qWait(400);
         const QString accept = dialog ? dialog->property("acceptText").toString() : QString();
         key(Qt::Key_Return);
         QTest::qWait(1200);
         const bool back = QFile::exists(setsRoot + "/sets/daily/set.yaml");
-        report("%s: '%s' writes=%d dirty=%d file=%d %s\n", qPrintable(scenario), qPrintable(accept), writes(),
-               deck.dirty(), back,
-               accept == (deleted ? "Save anyway" : "Overwrite") && writes() == 1 && !deck.dirty() && back ? "OK"
-                                                                                                          : "FAILED");
+        const int creates = int(cliLog().count("sets create"));
+        report("%s: '%s' creates=%d writes=%d dirty=%d file=%d folder=%s %s\n", qPrintable(scenario),
+               qPrintable(accept), creates, writes(), deck.dirty(), back, qPrintable(deck.folder()),
+               accept == (deleted ? "Save as a new set" : "Overwrite") && creates == (deleted ? 1 : 0)
+                       && writes() == 1 && !deck.dirty() && back && deck.folder() == "daily" ? "OK" : "FAILED");
         // Berth's own save is no change elsewhere: the next one just saves.
         edit("Third");
         key(Qt::Key_S, Qt::ControlModifier);

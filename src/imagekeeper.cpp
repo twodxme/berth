@@ -130,7 +130,9 @@ void ImageKeeper::restoreThen(const QStringList &paths, const QString &dir, std:
 void ImageKeeper::restoreOne(const QString &path, const QString &dir, const QString &source)
 {
     const QString target = QDir(dir).filePath(path);
-    if (QFileInfo::exists(target))
+    // Only into a set folder that exists: a folder made here, without its
+    // set.yaml, would block that set name in the service.
+    if (QFileInfo::exists(target) || !QFileInfo(dir).isDir())
         return;
     QByteArray bytes;
     bool held;

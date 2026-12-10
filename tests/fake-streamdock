@@ -114,10 +114,16 @@ JSON
 "sets write")
     # FAKE_WRITE_YAML=1 also writes the set to <root>/sets/<folder>/set.yaml,
     # as the real service does, so a test can see Berth's own save there.
+    # Like the real service it refuses a set whose set.yaml is gone, and
+    # creates nothing then.
     if [ "${FAKE_WRITE_YAML:-}" = 1 ] && [ -n "$root" ]; then
+        if [ ! -f "$root/sets/$3/set.yaml" ]; then
+            cat > /dev/null
+            echo "{\"error\":\"no such set: $3\"}"
+            exit 1
+        fi
         tmp=$(mktemp)
         cat > "$tmp"
-        mkdir -p "$root/sets/$3"
         cp "$tmp" "$root/sets/$3/set.yaml"
         cp "$tmp" "${FAKE_OUT:-/dev/null}"
         rm -f "$tmp"
@@ -149,6 +155,12 @@ JSON
     fi
     echo '{"ok": true}' ;;
 "sets create" | "sets rename" | "sets duplicate")
+    # FAKE_WRITE_YAML=1: a plain create makes the folder and its set.yaml,
+    # as the real service does.
+    if [ "${FAKE_WRITE_YAML:-}" = 1 ] && [ "$2" = create ] && [ "$4" != --from ] && [ -n "$root" ]; then
+        mkdir -p "$root/sets/${FAKE_FOLDER:-daily}"
+        printf 'settings:\n  name: %s\n' "$3" > "$root/sets/${FAKE_FOLDER:-daily}/set.yaml"
+    fi
     # create --from copies the source folder, then rewrites the copy from the
     # source's saved set (FAKE_SHOW_DIR/<from>.json), pruning its images.
     if [ "${FAKE_PRUNE:-}" = 1 ] && [ "$2" = create ] && [ "$4" = --from ] && [ -n "$root" ]; then

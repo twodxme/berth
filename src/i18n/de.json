@@ -211,7 +211,6 @@
 "Screen brightness": "Bildschirmhelligkeit",
 "Pad brightness": "Pad-Helligkeit",
 "Custom": "Eigene",
-"Pad": "Pad",
 "Pad brighter": "Pad heller",
 "Pad dimmer": "Pad dunkler",
 "Open folder": "Ordner öffnen",
@@ -334,11 +333,9 @@
 "Title, * for any text": "Titel, * für beliebigen Text",
 "Reload": "Neu laden",
 "Overwrite": "Überschreiben",
-"Save anyway": "Trotzdem speichern",
 "This set was changed somewhere else": "Dieser Satz wurde anderswo geändert",
 "This set was deleted somewhere else": "Dieser Satz wurde anderswo gelöscht",
 "“%1” on disk is no longer what you opened. Reload opens it as it is now and drops your edits; Overwrite saves your edits over it.": "„%1“ auf der Festplatte ist nicht mehr, was du geöffnet hast. „Neu laden“ öffnet ihn, wie er jetzt ist, und verwirft deine Änderungen; „Überschreiben“ speichert deine Änderungen darüber.",
-"“%1” is no longer on disk. Save anyway writes it back with your edits.": "„%1“ ist nicht mehr auf der Festplatte. „Trotzdem speichern“ schreibt ihn mit deinen Änderungen zurück.",
 "Revert to the saved set?": "Zum gespeicherten Satz zurücksetzen?",
 "Your edits to “%1” go. Ctrl+Z brings them back.": "Deine Änderungen an „%1“ gehen verloren. Strg+Z holt sie zurück.",
 "Ctrl+R": "Strg+R",
@@ -349,5 +346,6 @@
 "Open the set menu, to switch sets": "Das Satzmenü öffnen, um den Satz zu wechseln",
 "Make a new set": "Einen neuen Satz anlegen",
 "Rename the open set": "Den geöffneten Satz umbenennen",
-"Delete the open set (asks first)": "Den geöffneten Satz löschen (fragt vorher nach)"
+"Delete the open set (asks first)": "Den geöffneten Satz löschen (fragt vorher nach)",
+"“%1” is no longer on disk. Save as a new set makes it again, with your edits.": "„%1“ ist nicht mehr auf der Festplatte. „Als neuen Satz speichern“ legt ihn mit deinen Änderungen neu an."
 }
