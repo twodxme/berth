@@ -13,8 +13,7 @@ optdepends=('ffmpeg: video and animated key pictures'
             'herdr: agent tiles and agent slots'
             'berth: edit sets in a window')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/pad-v$pkgver.tar.gz")
-# Fill in at release time: updpkgsums, or sha256sum of the GitHub tarball.
-sha256sums=('SKIP')
+sha256sums=('20e1ed6946c387f006b4db1eaf2273ab18663e31b267118e4f04e238f523ced3')
 
 build() {
   cd "$srcdir/berth-pad-v$pkgver/pad"
