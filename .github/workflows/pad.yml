@@ -11,18 +11,20 @@ permissions:
 
 jobs:
   test:
+    # The pad program targets Arch / Omarchy: test where /bin/sh is bash,
+    # coreutils is current and the sans font is Omarchy's Liberation Sans,
+    # since key text layout and the shell snippets depend on all three.
     runs-on: ubuntu-latest
+    container: archlinux:latest
     defaults:
       run:
         working-directory: pad
     steps:
+      - name: Install dependencies
+        working-directory: /
+        run: pacman -Syu --noconfirm --needed git python uv hidapi fontconfig ttf-liberation
+
       - uses: actions/checkout@v4
-
-      - name: Install hidapi (native lib)
-        run: sudo apt-get update && sudo apt-get install -y libhidapi-hidraw0 libhidapi-libusb0
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
 
       - name: Sync
         run: uv sync --group dev
