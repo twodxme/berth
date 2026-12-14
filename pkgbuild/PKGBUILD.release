@@ -16,9 +16,7 @@ optdepends=('xdg-desktop-portal: choose a picture or an animation'
             'streamdock: the pad program Berth drives')
 makedepends=('gcc' 'make')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
-# Placeholder: fill in at release time with updpkgsums (or sha256sum of the
-# GitHub tarball). A package repository rejects 'SKIP'.
-sha256sums=('SKIP')
+sha256sums=('67bafffe3d29c1a90824a5ba34f0ac55be7a04d959865468ebbfc3c60db3bdf2')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
