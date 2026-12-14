@@ -1,8 +1,10 @@
-name: ci
+name: pad
 
 on:
   push:
+    paths: ['pad/**', '.github/workflows/pad.yml']
   pull_request:
+    paths: ['pad/**', '.github/workflows/pad.yml']
 
 permissions:
   contents: read
@@ -10,6 +12,9 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pad
     steps:
       - uses: actions/checkout@v4
 
@@ -27,20 +32,3 @@ jobs:
 
       - name: Test
         run: uv run pytest -q
-
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build native macOS app
-        working-directory: macos
-        run: swift build --target StreamDockApp
-
-      - name: Test native core
-        working-directory: macos
-        run: swift test
-
-      - name: Run native integration checks
-        working-directory: macos
-        run: swift run StreamDockCoreChecks

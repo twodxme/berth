@@ -34,7 +34,7 @@ The `streamdock` service is what drives the pad. Berth never talks to the hardwa
 ## Requirements
 
 - Arch Linux with Wayland, Qt 6 (`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-wayland`).
-- The `streamdock` pad program (0.2.0 or newer; 0.6.0 for the knob's direction, peek and the jump by title; 0.7.0 for Answer agents) and its user service. It is not part of this package (it will live at https://github.com/twodxme/streamdock). Until it is installed, the window says so in place of the pad and nothing can be edited. With no sets yet, the window offers "New set".
+- The `streamdock` pad program (0.2.0 or newer; 0.6.0 for the knob's direction, peek and the jump by title; 0.7.0 for Answer agents) and its user service. It lives in this repository under [`pad/`](pad/) and is packaged separately (see its README). Until it is installed, the window says so in place of the pad and nothing can be edited. With no sets yet, the window offers "New set".
 - Live screens and app icons need a pad service whose `render-key` has `--live` and `--icon-image`. With an older one Berth turns both off and says so.
 - `xdg-desktop-portal`: needed for the picture and animation chooser; Omarchy normally ships it.
 - `qt6-multimedia` (optional): plays video animations in the inspector; without it the inspector shows their first frame.
@@ -45,7 +45,7 @@ The `streamdock` service is what drives the pad. Berth never talks to the hardwa
 - **Omarchy package:** coming; it is not published yet. Once it is, installing it will pull in nothing but Berth, and `streamdock` is listed as an optional dependency.
 - **From source:** `bin/build` builds `build/berth`, and `bin/install` builds the package with makepkg and installs it (needs sudo).
 
-Either way, Berth needs the `streamdock` pad program and its user service (see Requirements) to have anything to edit.
+Either way, Berth needs the `streamdock` pad program and its user service (see Requirements) to have anything to edit. Its install steps are in [`pad/README.md`](pad/README.md).
 
 ## Build, test, install
 
@@ -112,9 +112,9 @@ For trying things without the real service, `BERTH_STREAMDOCK` (the command to r
 ## Credits
 
 - Made by Tim Steuer.
-- The pad program is [streamdock](https://github.com/twodxme/streamdock), based on [stevemurr/streamdock](https://github.com/stevemurr/streamdock) by Steve Murr.
+- The pad program in [`pad/`](pad/) is based on [stevemurr/streamdock](https://github.com/stevemurr/streamdock) by Steve Murr.
 - Built with Qt 6, made for [Omarchy](https://omarchy.org).
 
 ## License
 
-MIT, see `LICENSE`.
+MIT, see `LICENSE`. The pad program in `pad/` keeps its own MIT license, `pad/LICENSE`.

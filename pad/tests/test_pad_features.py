@@ -50,42 +50,42 @@ from streamdock.toggles import file_kind
 
 # ---- agent_ignore ---------------------------------------------------------------
 MERGED = json.dumps({"result": {"snapshot": {"focused_pane_id": None, "agents": [
-    {"agent_status": "blocked", "pane_id": "vps/w1:p1", "machine": "vps",
-     "terminal_title_stripped": "alice", "agent": "claude"},
-    {"agent_status": "done", "pane_id": "vps/w1:p2", "machine": "vps",
+    {"agent_status": "blocked", "pane_id": "box-b/w1:p1", "machine": "box-b",
+     "terminal_title_stripped": "helper", "agent": "claude"},
+    {"agent_status": "done", "pane_id": "box-b/w1:p2", "machine": "box-b",
      "terminal_title_stripped": "fix-tests", "agent": "claude"},
     {"agent_status": "blocked", "pane_id": "w3:p1", "machine": "",
-     "terminal_title_stripped": "alice", "agent": "claude"},
+     "terminal_title_stripped": "helper", "agent": "claude"},
 ]}}})
 
 
-def test_ignore_drops_vps_alice_from_slots_count_and_next_but_keeps_fix_tests():
-    text = drop_ignored(MERGED, ["vps:alice"])
+def test_ignore_drops_box_b_alice_from_slots_count_and_next_but_keeps_fix_tests():
+    text = drop_ignored(MERGED, ["box-b:helper"])
     slots = parse_agent_slots(text)
-    assert [(a.machine, a.title) for a in slots] == [("", "alice"), ("vps", "fix-tests")]
+    assert [(a.machine, a.title) for a in slots] == [("", "helper"), ("box-b", "fix-tests")]
     counts = parse_herdr(text)
-    assert counts.waiting == 2 and "vps/w1:p1" not in counts.ready
+    assert counts.waiting == 2 and "box-b/w1:p1" not in counts.ready
     assert next_agent(text, None) == "w3:p1"
-    assert next_agent(text, "w3:p1") == "vps/w1:p2"
+    assert next_agent(text, "w3:p1") == "box-b/w1:p2"
 
 
 def test_ignore_globs_and_local():
-    assert [a.pane for a in parse_agent_slots(drop_ignored(MERGED, ["*:ali*"]))] == ["vps/w1:p2"]
-    assert [a.pane for a in parse_agent_slots(drop_ignored(MERGED, ["local:alice"]))] \
-        == ["vps/w1:p1", "vps/w1:p2"]
+    assert [a.pane for a in parse_agent_slots(drop_ignored(MERGED, ["*:hel*"]))] == ["box-b/w1:p2"]
+    assert [a.pane for a in parse_agent_slots(drop_ignored(MERGED, ["local:helper"]))] \
+        == ["box-b/w1:p1", "box-b/w1:p2"]
     assert drop_ignored(MERGED, []) == MERGED
-    assert drop_ignored(None, ["vps:x"]) is None
-    assert drop_ignored("not json", ["vps:x"]) == "not json"
+    assert drop_ignored(None, ["box-b:x"]) is None
+    assert drop_ignored("not json", ["box-b:x"]) == "not json"
 
 
-HERMES = json.dumps({"result": {"snapshot": {"agents": [
-    {"agent_status": "idle", "pane_id": "box-a/w1:p1", "machine": "box-a", "agent": "hermes",
-     "name": "alice", "terminal_title_stripped": "\u2713 alice"},
-    {"agent_status": "idle", "pane_id": "box-a/w1:p2", "machine": "box-a", "agent": "hermes",
+BUTLER = json.dumps({"result": {"snapshot": {"agents": [
+    {"agent_status": "idle", "pane_id": "box-a/w1:p1", "machine": "box-a", "agent": "butler",
+     "name": "helper", "terminal_title_stripped": "\u2713 helper"},
+    {"agent_status": "idle", "pane_id": "box-a/w1:p2", "machine": "box-a", "agent": "butler",
      "terminal_title_stripped": "user@host: ~"},
     {"agent_status": "done", "pane_id": "box-a/w1:p3", "machine": "box-a", "agent": "claude",
      "terminal_title_stripped": "fix-tests"},
-    {"agent_status": "idle", "pane_id": "w9:p1", "machine": "", "agent": "hermes",
+    {"agent_status": "idle", "pane_id": "w9:p1", "machine": "", "agent": "butler",
      "name": "bob", "terminal_title_stripped": "bob"},
 ]}}})
 
@@ -95,53 +95,53 @@ def _panes(text):
 
 
 def test_agent_info_carries_herdrs_name():
-    assert [a.name for a in parse_agent_slots(HERMES)] == ["", "alice", "", "bob"]
+    assert [a.name for a in parse_agent_slots(BUTLER)] == ["", "helper", "", "bob"]
 
 
 def test_ignore_matches_name_title_or_kind():
-    # by name: the title carries a status prefix ("\u2713 alice")
-    assert _panes(drop_ignored(HERMES, ["box-a:alice"])) \
+    # by name: the title carries a status prefix ("\u2713 helper")
+    assert _panes(drop_ignored(BUTLER, ["box-a:helper"])) \
         == ["box-a/w1:p3", "box-a/w1:p2", "w9:p1"]
-    # by kind: every hermes pane on box-a, the shell-prompt one included
-    assert _panes(drop_ignored(HERMES, ["box-a:hermes"])) == ["box-a/w1:p3", "w9:p1"]
+    # by kind: every butler pane on box-a, the shell-prompt one included
+    assert _panes(drop_ignored(BUTLER, ["box-a:butler"])) == ["box-a/w1:p3", "w9:p1"]
     # by title, as before
-    assert _panes(drop_ignored(HERMES, ["box-a:fix-*"])) \
+    assert _panes(drop_ignored(BUTLER, ["box-a:fix-*"])) \
         == ["box-a/w1:p1", "box-a/w1:p2", "w9:p1"]
-    assert _panes(drop_ignored(HERMES, ["box-a:user@host*"])) \
+    assert _panes(drop_ignored(BUTLER, ["box-a:user@host*"])) \
         == ["box-a/w1:p3", "box-a/w1:p1", "w9:p1"]
-    assert _panes(drop_ignored(HERMES, ["local:hermes"])) \
+    assert _panes(drop_ignored(BUTLER, ["local:butler"])) \
         == ["box-a/w1:p3", "box-a/w1:p1", "box-a/w1:p2"]
 
 
 def test_find_agent_prefers_name_then_title_then_kind():
     from streamdock.live import find_agent
-    assert find_agent(HERMES, "box-a", "alice") == "box-a/w1:p1"          # by name
-    assert find_agent(HERMES, "box-a", "user@*") == "box-a/w1:p2"         # by title
-    assert find_agent(HERMES, "box-a", "claude") == "box-a/w1:p3"         # by kind
+    assert find_agent(BUTLER, "box-a", "helper") == "box-a/w1:p1"          # by name
+    assert find_agent(BUTLER, "box-a", "user@*") == "box-a/w1:p2"         # by title
+    assert find_agent(BUTLER, "box-a", "claude") == "box-a/w1:p3"         # by kind
     named = json.dumps({"result": {"snapshot": {"agents": [
-        {"pane_id": "box-a/w1:p1", "agent": "x", "terminal_title_stripped": "alice"},
-        {"pane_id": "box-a/w1:p2", "agent": "x", "name": "alice",
+        {"pane_id": "box-a/w1:p1", "agent": "x", "terminal_title_stripped": "helper"},
+        {"pane_id": "box-a/w1:p2", "agent": "x", "name": "helper",
          "terminal_title_stripped": "other"}]}}})
-    assert find_agent(named, "box-a", "alice") == "box-a/w1:p2"           # name wins
-    assert find_agent(HERMES, "box-b", "alice") is None
+    assert find_agent(named, "box-a", "helper") == "box-a/w1:p2"           # name wins
+    assert find_agent(BUTLER, "box-b", "helper") is None
 
 
 def test_agent_by_name_jumps(tmp_path, monkeypatch):
-    live = TitleLive(text=HERMES)
+    live = TitleLive(text=BUTLER)
     r = _live_runner(tmp_path, monkeypatch, [], live=live)[0]
     launched = []
     monkeypatch.setattr(control_mod, "_launch_detached", lambda argv: launched.append(argv))
-    r._agent_by_title("agent:box-a:alice").join(2)
+    r._agent_by_title("agent:box-a:helper").join(2)
     assert launched == [agent_jump_argv("box-a/w1:p1")]
 
 
 def test_live_sources_leave_ignored_agents_out_unless_asked():
     local = json.dumps({"result": {"snapshot": {"agents": [
-        {"agent_status": "blocked", "pane_id": "w1:p1", "terminal_title_stripped": "alice"},
+        {"agent_status": "blocked", "pane_id": "w1:p1", "terminal_title_stripped": "helper"},
         {"agent_status": "done", "pane_id": "w1:p2", "terminal_title_stripped": "fix-tests"},
     ]}}})
     src = LiveSources(run=lambda argv, timeout=1.0: local)
-    src.set_ignore(["local:alice"])
+    src.set_ignore(["local:helper"])
     assert [a.pane for a in parse_agent_slots(src.read_agents())] == ["w1:p2"]
     assert [a.pane for a in parse_agent_slots(src.read_agents(include_ignored=True))] \
         == ["w1:p1", "w1:p2"]
@@ -153,28 +153,28 @@ def test_live_sources_leave_ignored_agents_out_unless_asked():
 
 
 def test_pad_yaml_round_trip_keeps_agent_ignore_and_knob_reverse(tmp_path):
-    save_pad(tmp_path, PadSettings(agent_ignore=["vps:alice*", "local:notes"],
+    save_pad(tmp_path, PadSettings(agent_ignore=["box-b:helper*", "local:notes"],
                                    knob_reverse=True))
     pad = load_pad(tmp_path)
-    assert pad.agent_ignore == ["vps:alice*", "local:notes"] and pad.knob_reverse is True
+    assert pad.agent_ignore == ["box-b:helper*", "local:notes"] and pad.knob_reverse is True
     save_pad(tmp_path, PadSettings())
     text = (tmp_path / "pad.yaml").read_text()
     assert "agent_ignore" not in text and "knob_reverse" not in text
     assert load_pad(tmp_path).agent_ignore == [] and load_pad(tmp_path).knob_reverse is False
     (tmp_path / "pad.yaml").write_text(
-        "agent_ignore: [nocolon, 3, ':x', 'vps:', ' vps : fix* ']\nknob_reverse: yes-ish\n")
+        "agent_ignore: [nocolon, 3, ':x', 'box-b:', ' box-b : fix* ']\nknob_reverse: yes-ish\n")
     pad = load_pad(tmp_path)
-    assert pad.agent_ignore == ["vps:fix*"] and pad.knob_reverse is False
+    assert pad.agent_ignore == ["box-b:fix*"] and pad.knob_reverse is False
 
 
 def test_runner_passes_agent_ignore_to_the_live_sources(tmp_path, monkeypatch):
     _write_set(tmp_path, "default", [{"position": 0, "label": "A"}])
     write_current(tmp_path, "default")
-    save_pad(tmp_path, PadSettings(agent_ignore=["vps:alice"]))
+    save_pad(tmp_path, PadSettings(agent_ignore=["box-b:helper"]))
     live = FakeLive()
     control_mod.Runner(control_mod.Config(), sets_root=tmp_path, live=live,
                        watcher=_NoWatcher(), toggles=FakeToggles(), verbose=False)
-    assert live.ignore == ["vps:alice"]
+    assert live.ignore == ["box-b:helper"]
 
 
 class _NoWatcher:
@@ -207,7 +207,7 @@ def _peek_runner(tmp_path, monkeypatch, agents, run):
     return r, sent
 
 
-FIX = AgentInfo(pane="vps/w1:p2", kind="claude", title="fix-tests", status="done", machine="vps")
+FIX = AgentInfo(pane="box-b/w1:p2", kind="claude", title="fix-tests", status="done", machine="box-b")
 
 
 def _notify(*args):
@@ -225,9 +225,9 @@ def test_peek_reads_the_slots_agent_and_notifies_its_last_lines(tmp_path, monkey
     run = PaneRun()
     r, sent = _peek_runner(tmp_path, monkeypatch, [FIX], run)
     r._agent_peek(0, r.by_pos[0]).join(2)
-    assert run.calls == [(["herdr", "--machine", "vps", "agent", "read", "w1:p2",
+    assert run.calls == [(["herdr", "--machine", "box-b", "agent", "read", "w1:p2",
                            "--source", "recent", "--lines", "8", "--format", "text"], 6.0)]
-    assert sent == [_notify("vps · fix-tests", "one\ntwo\nthree")]
+    assert sent == [_notify("box-b · fix-tests", "one\ntwo\nthree")]
 
 
 def test_peek_on_a_local_agent_names_it_local(tmp_path, monkeypatch):
@@ -249,7 +249,7 @@ def test_peek_on_an_empty_slot_or_a_silent_machine(tmp_path, monkeypatch):
     sent.clear()
     r._live_values = LiveValues(agent_list=[FIX])
     r._agent_peek(0, r.by_pos[0]).join(2)
-    assert sent == [_notify("vps not answering")]
+    assert sent == [_notify("box-b not answering")]
 
 
 def test_holding_an_agent_key_peeks_and_a_tap_still_jumps(tmp_path, monkeypatch):
@@ -270,11 +270,11 @@ def test_holding_an_agent_key_peeks_and_a_tap_still_jumps(tmp_path, monkeypatch)
 # ---- agent:<label>:<glob> ------------------------------------------------------------
 BOXES = json.dumps({"result": {"snapshot": {"agents": [
     {"agent_status": "working", "pane_id": "w1:p1", "machine": "",
-     "terminal_title_stripped": "alice"},
+     "terminal_title_stripped": "helper"},
     {"agent_status": "idle", "pane_id": "box-a/w1:p3", "machine": "box-",
-     "terminal_title_stripped": "alice-main"},
+     "terminal_title_stripped": "helper-main"},
     {"agent_status": "idle", "pane_id": "box-b/w1:p4", "machine": "box-",
-     "terminal_title_stripped": "alice"},
+     "terminal_title_stripped": "helper"},
 ]}}})
 
 
@@ -293,16 +293,16 @@ class TitleLive(AgentsLive):
 
 
 def test_plan_event_agent_by_title():
-    k = KeyConfig(position=0, action="agent:box-a:ali*")
+    k = KeyConfig(position=0, action="agent:box-a:hel*")
     assert plan_event(False, k, True, True) == (False, ["flash", "agent_title"])
-    k = KeyConfig(position=0, action="agent:box-a:ali*", command="x")
+    k = KeyConfig(position=0, action="agent:box-a:hel*", command="x")
     assert plan_event(False, k, True, True) == (False, ["flash", "dispatch", "agent_title"])
 
 
 def test_agent_by_title_jumps_like_a_slot_press(tmp_path, monkeypatch):
     live = TitleLive()
     r, _, ran, clock = _live_runner(tmp_path, monkeypatch, [
-        {"position": 0, "label": "Alice", "action": "agent:box-a:ali*"}], live=live)
+        {"position": 0, "label": "Helper", "action": "agent:box-a:hel*"}], live=live)
     launched = []
     monkeypatch.setattr(control_mod, "_launch_detached", lambda argv: launched.append(argv))
     _play_pictures(r, monkeypatch, PictureDock([], clock), [
@@ -317,7 +317,7 @@ def test_agent_by_title_on_the_local_machine_and_none_found(tmp_path, monkeypatc
     launched, sent = [], []
     monkeypatch.setattr(control_mod, "_launch_detached", lambda argv: launched.append(argv))
     monkeypatch.setattr(launch, "spawn", lambda cmd, **kw: sent.append(cmd))
-    r._agent_by_title("agent:local:alice").join(2)
+    r._agent_by_title("agent:local:helper").join(2)
     assert launched == [agent_jump_argv("w1:p1")]
     r._agent_by_title("agent:box-b:nobody*").join(2)
     assert sent == [_notify("No pane matching nobody* on box-b")]
@@ -329,7 +329,7 @@ def test_control_with_agent_by_title_jumps(tmp_path, monkeypatch):
     r = _live_runner(tmp_path, monkeypatch, [], live=live)[0]
     launched = []
     monkeypatch.setattr(control_mod, "_launch_detached", lambda argv: launched.append(argv))
-    r._handle_control(KeyConfig(position=-1, action="agent:box-b:alice"))
+    r._handle_control(KeyConfig(position=-1, action="agent:box-b:helper"))
     r._agent_thread.join(2)
     assert launched == [agent_jump_argv("box-b/w1:p4")]
 
@@ -610,9 +610,9 @@ def test_peek_body_starting_with_a_dash_is_not_an_option(tmp_path, monkeypatch):
     run = PaneRun("- [ ] a bullet\n-x diff line\n")
     r, sent = _peek_runner(tmp_path, monkeypatch, [FIX], run)
     r._agent_peek(0, r.by_pos[0]).join(2)
-    assert sent == [_notify("vps · fix-tests", "- [ ] a bullet\n-x diff line")]
+    assert sent == [_notify("box-b · fix-tests", "- [ ] a bullet\n-x diff line")]
     argv = shlex.split(sent[0])
-    assert argv[argv.index("--") + 1:] == ["vps · fix-tests", "- [ ] a bullet\n-x diff line"]
+    assert argv[argv.index("--") + 1:] == ["box-b · fix-tests", "- [ ] a bullet\n-x diff line"]
 
 
 def test_peek_body_escapes_markup(tmp_path, monkeypatch):
@@ -621,7 +621,7 @@ def test_peek_body_escapes_markup(tmp_path, monkeypatch):
     r, sent = _peek_runner(tmp_path, monkeypatch, [FIX], run)
     r._agent_peek(0, r.by_pos[0]).join(2)
     body = "if a &lt; b &amp;&amp; c &gt; d:\n&lt;b&gt;not bold&lt;/b&gt; &amp;amp;"
-    assert sent == [_notify("vps · fix-tests", body)]
+    assert sent == [_notify("box-b · fix-tests", body)]
 
 
 def test_peek_text_escapes_markup_characters():

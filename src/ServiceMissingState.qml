@@ -13,7 +13,7 @@ Item {
     property string kind: "missing"
 
     // Where the pad program comes from, as the README says.
-    readonly property string source: "https://github.com/twodxme/streamdock"
+    readonly property string source: "https://github.com/twodxme/berth/tree/main/pad"
 
     objectName: "serviceState"
 

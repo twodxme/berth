@@ -1,16 +1,16 @@
-# streamdock
+# streamdock: Berth's pad program
 
 A Linux pad program for the **Stream Dock N1** (USB `5548:1002`) and the older
 M18 (`5548:1000`). It talks to the pad directly over USB, draws the key
 pictures, and runs what each key does. It keeps your keys in **sets** (folders
 of YAML under `~/.config/streamdock`) and shows live tiles such as volume, the
 song playing, a clock, CPU and memory, and the state of your coding agents.
-[Berth](https://github.com/twodxme/berth) is the editor for those sets.
+[Berth](../README.md), the rest of this repository, is the editor for those sets.
 
-This is a fork of [stevemurr/streamdock](https://github.com/stevemurr/streamdock)
-by Steve Murr (MIT), which began as a macOS app. The Linux driver and the sets
-mode are added here; the original macOS text is kept further down, under
-"Upstream: the native macOS app".
+It began as a fork of [stevemurr/streamdock](https://github.com/stevemurr/streamdock)
+by Steve Murr (MIT). His project is a native macOS app and stays in his
+repository; this folder keeps his Python driver, CLI and protocol notes, and
+adds the Linux driver and the sets mode.
 
 > **A set can run shell commands.** Every key may carry a raw command, so a set
 > from someone else can do anything you can. Read a shared set before you make
@@ -27,7 +27,7 @@ sudo pacman -S --needed python python-hidapi python-pillow python-typer python-y
 # optional
 sudo pacman -S --needed ffmpeg
 
-git clone https://github.com/twodxme/streamdock && cd streamdock
+git clone https://github.com/twodxme/berth && cd berth/pad
 uv tool install .            # puts `streamdock` in ~/.local/bin
 ```
 
@@ -49,111 +49,13 @@ writes a starter set called "Default". Edit the keys with
 
 ---
 
-## Upstream: the native macOS app
+## From the original project
 
-What follows is the original README of
-[stevemurr/streamdock](https://github.com/stevemurr/streamdock), kept for the
-macOS app and the shared protocol notes. The Linux sections further on
-("Linux quick start", "Linux, sets mode") describe this fork.
-
-<div align="center">
-
-# StreamDock
-
-**A native macOS editor and runtime for MiraBox / Ajazz / HOTSPOTEK
-"Stream Dock" macropads — no vendor software required.**
-
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
-![SwiftUI](https://img.shields.io/badge/SwiftUI-native-orange?logo=swift)
-![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776ab?logo=python&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-green)
-
-<img src="docs/streamdock-app.png" alt="The StreamDock editor: deck grid, page list, and key inspector" width="880">
-
-</div>
-
-StreamDock talks directly to the Elgato-Stream-Deck-style macropad that
-enumerates over USB as **`HOTSPOTEKUSB HID DEMO`** (`0x5548:0x1000`, sold as
-VSD Inside M18 and relatives), using a community-reverse-engineered wire
-protocol. A SwiftUI app is the primary editor and runtime; a userspace
-**Python driver + CLI** covers diagnostics and headless use. Built and
-verified on macOS (Apple Silicon).
-
-## Highlights
-
-- **Native editor** — 3×5 deck grid with drag-and-drop, named pages, and a
-  key inspector: icons, colors, images, meter levels, live device preview.
-- **Typed actions** — open apps, run shell commands, inline
-  Python/Bash/Zsh/AppleScript with syntax highlighting and language
-  detection, script files, page switches, deck sleep. Test-run any action
-  and capture its output without touching the device.
-- **Hardware paging** — the three buttons under the screen page
-  previous / home / next out of the box.
-- **Macros (key references)** — any key's script can press other keys and
-  switch pages through a local control socket, `streamdock` helper CLI, and
-  Python bridge, with loop protection.
-- **Secrets** — AES-GCM-encrypted environment store backed by the login
-  Keychain; commands reference `$TOKEN`, configs stay clean.
-- **Runtime** — menu-bar app, launch-at-login, keep-alive, auto reconnect,
-  idle screen-off, config hot-reload.
-- **Phone controls** — optional local-network web server with a responsive button
-  grid and page switching; no editor, configuration, or secrets are exposed.
-
-## Quick start: build the native macOS app
-
-The SwiftUI app is the primary way to use StreamDock. It requires macOS 14 or
-newer and the full Xcode application; the Python environment and `hidapi` are
-not required for the native app.
-
-From a clone of this repository, open the project:
-
-```bash
-open macos/StreamDock.xcodeproj
-```
-
-In Xcode, select the **StreamDock** scheme and **My Mac**, then press **Run**
-(`Cmd-R`). The app provides the deck editor, typed actions, app and script
-pickers, captured command output, menu-bar runtime, launch-at-login, and a
-native IOHID driver.
-
-To build a Release app and install it in `/Applications` from the command line:
-
-```bash
-xcodebuild \
-  -project macos/StreamDock.xcodeproj \
-  -scheme StreamDock \
-  -configuration Release \
-  -derivedDataPath .build/xcode \
-  build
-
-ditto .build/xcode/Build/Products/Release/StreamDock.app \
-  /Applications/StreamDock.app
-open /Applications/StreamDock.app
-```
-
-On first launch, StreamDock imports the first existing YAML or legacy TOML
-configuration it finds under `~/.config/streamdock/`. It then stores the native
-configuration at `~/Library/Application Support/StreamDock/config.yaml`.
-
-See [`macos/README.md`](macos/README.md) for native architecture and
-verification details.
-
-## Web access (phone controls)
-
-StreamDock can serve your live deck as a responsive web interface for a phone,
-tablet, or browser on the same local network. In the macOS app, open
-**Settings → Phone Controls**, enable **Serve button interface on local
-network**, choose a port, and save the configuration. Then open the displayed
-**Phone URL** on the other device.
-
-<div align="center">
-<img src="docs/streamdock-web-access.png" alt="StreamDock Settings showing the local-network Phone Controls web server" width="720">
-</div>
-
-The page mirrors the 15 deck buttons and page tabs, but does not expose the
-editor, configuration, or secrets. Web presses can run the same actions as the
-physical deck, so the server is disabled by default and should only be enabled
-on a network you trust.
+The sections below come from Steve Murr's
+[stevemurr/streamdock](https://github.com/stevemurr/streamdock) and describe the
+Python driver and CLI it shares with this program; his native macOS app lives
+there. "Linux quick start" and "Linux, sets mode" further on describe this
+program.
 
 ## Python CLI (optional)
 
@@ -170,57 +72,6 @@ uv run streamdock watch                  # stream button presses
 
 The Python CLI requires the separate `hidapi` setup described below. The old
 browser-based editor has been removed.
-
-## Key references (macros)
-
-While the macOS app is running, any key's script can **press other keys and
-switch pages** — so one key can compose a macro out of existing keys. The app
-hosts a local control socket; every action it launches gets a small
-`streamdock` helper CLI on `PATH` and a `streamdock` Python module on
-`PYTHONPATH`, both of which talk to that socket.
-
-From a shell command or inline Bash/Zsh:
-
-```bash
-streamdock press 4                    # press position 4 on the active page
-streamdock press "Amber" --page main  # press by label, on a specific page
-streamdock page media                 # switch page (also: next / prev / first)
-streamdock list                       # every key: page, position, label
-streamdock status                     # the app's device status line
-```
-
-From inline Python:
-
-```python
-import streamdock
-
-streamdock.key(4).press()
-streamdock.press("Amber", page="main")
-streamdock.switch_page("next")
-print(streamdock.list_keys())
-```
-
-From AppleScript, shell out (native AppleScript actions are landing
-separately):
-
-```applescript
-do shell script "streamdock press 4"
-```
-
-Key references resolve by position digits (`4`) or case-insensitive label
-(`amber`); without `--page` the currently active page is used. The app injects
-these variables into every action's environment:
-
-| Variable | Meaning |
-|---|---|
-| `STREAMDOCK_SOCKET` | path of the app's control socket |
-| `STREAMDOCK_KEY` | position of the key that launched the action |
-| `STREAMDOCK_PAGE` | page that key lives on |
-| `STREAMDOCK_PRESS_DEPTH` | how many chained presses deep the action is |
-
-Chained presses carry that depth counter, and the app refuses presses at depth
-**8** with `press depth limit reached (possible macro loop)` — so an accidental
-A→B→A cycle fizzles out instead of forking forever.
 
 ## Python CLI installation
 
@@ -455,7 +306,7 @@ whole pad is cleared only on first start and when waking from sleep or away.
 | `night_brightness` | brightness used while dimmed, 0-100 |
 | `app_rules` | list of `{app: <window class glob>, set: <set folder>}`; the set switches to the matching one while that app has focus. `app` is an `fnmatch` glob (`herdr-*`), compared lowercased; the first rule that matches wins. A set picked by hand (a `set:` key, `streamdock sets activate`, Berth) while a rule shows another set wins until the focused window class changes; then the rules apply again |
 | `animation_fps` | most frames per second an `animation` key gets, 1-15 (default 8) |
-| `agent_ignore` | list of `<machine tag>:<glob>` (default none; saved only when set). An agent is left out of the agent slots, the Needs-you count, `agents:next` and the warnings when its machine *tag* (as shown on the keys; `local` for this machine) matches the first part and the glob matches **any** of its herdr name, its stripped terminal title or its agent kind (both parts `fnmatch` globs). So `box-a:alice` catches an agent named "alice" whose title reads "✓ alice", and `box-a:hermes` every hermes pane on box-a, even one whose title is a shell prompt. `agent:` jumps still reach them. Example: `[local:alice, box-a:hermes]` |
+| `agent_ignore` | list of `<machine tag>:<glob>` (default none; saved only when set). An agent is left out of the agent slots, the Needs-you count, `agents:next` and the warnings when its machine *tag* (as shown on the keys; `local` for this machine) matches the first part and the glob matches **any** of its herdr name, its stripped terminal title or its agent kind (both parts `fnmatch` globs). So `box-a:helper` catches an agent named "helper" whose title reads "✓ helper", and `box-a:butler` every butler pane on box-a, even one whose title is a shell prompt. `agent:` jumps still reach them. Example: `[local:helper, box-a:butler]` |
 | `knob_reverse` | `true` swaps the knob's turn directions for every set: a clockwise turn runs the set's `knob_ccw` entry and the other way round (default `false`, saved only when `true`) |
 
 Under Hyprland a desktop watcher follows the focused window (for `app_rules`),

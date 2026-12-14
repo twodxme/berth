@@ -1,6 +1,6 @@
 [Unit]
 Description=Stream Dock pad control
-Documentation=https://github.com/twodxme/streamdock
+Documentation=https://github.com/twodxme/berth/tree/main/pad
 # The session environment (WAYLAND_DISPLAY, HYPRLAND_INSTANCE_SIGNATURE) must be
 # there before keys start GUI commands.
 After=graphical-session.target
