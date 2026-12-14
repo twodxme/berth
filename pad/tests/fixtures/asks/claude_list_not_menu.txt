@@ -1,0 +1,12 @@
+⏺ The setup wizard will ask you this first:
+
+  Enable usage reports?
+  ❯ 1. Yes
+    2. No
+
+  I'd pick No there. Shall I go ahead and run the wizard?
+
+╭──────────────────────────────────────────────────────────────╮
+│ ❯                                                            │
+╰──────────────────────────────────────────────────────────────╯
+  ? for shortcuts

@@ -1,0 +1,12 @@
+╭──────────────────────────────────────────────────────────────╮
+│ Do you trust the files in this folder?                       │
+│                                                              │
+│ /home/someone/project                                        │
+│                                                              │
+│ Is this a project you created or one you trust?              │
+│                                                              │
+│ ❯ 1. Yes, I trust this folder                                │
+│   2. No, exit                                                │
+│                                                              │
+│ Enter to confirm · Esc to exit                               │
+╰──────────────────────────────────────────────────────────────╯

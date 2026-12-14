@@ -1,0 +1,182 @@
+# Stream Dock N1 control loop.
+#
+# The panel has 18 screens but only 15 pressable keys. The top strip of three
+# screens sits under the two circular buttons and the knob and acts as their
+# indicators -- it is not part of the grid.
+#
+#   indicators:   16  17  18     (circle, circle, knob)
+#
+#   grid:          1   2   3
+#                  4   5   6
+#                  7   8   9
+#                 10  11  12
+#                 13  14  15
+#
+# LOOK: `style = "slate"` renders a near-black keycap in the current Omarchy
+# theme's colors, with the key's `color` as an accent bar beneath the glyph.
+# Colors are palette NAMES, not hex, so the dock re-themes itself whenever the
+# desktop theme changes. Each row shares one accent so the grid reads at a
+# glance. Switch to "neon" to tint the glyph instead of drawing the bar, or
+# "vivid" for the original saturated tiles.
+#
+# Keys carry an icon rather than a word wherever a glyph is unambiguous -- at
+# 64px a four-letter label is the least legible thing on the panel.
+#
+# Icons: brightness bulb camera contrast crop cycle dot droplet folder gear
+#        globe lock menu meter minus monitor moon mute next pause play plus
+#        power prev refresh sun terminal volume
+
+[settings]
+brightness = 100
+style = "slate"
+# The dock drops back to its factory images and keyboard mode the moment
+# nothing is talking to it, so this ping is what keeps a custom layout up.
+keepalive_seconds = 2.0
+clear_on_exit = true
+
+# ---- knob + circular buttons ----
+# These are NOT grid keys and have no screen of their own. They report on the
+# same vendor interface as the grid but with key ids outside 1..18 (see
+# device.CONTROL_IDS), which is why they appeared dead until the driver learned
+# to read raw ids. Each rotation detent fires once, so `raise`/`lower` step the
+# volume exactly one notch per click.
+# The driver's cw/ccw ids come out reversed on this unit, so the commands are
+# swapped here: physically turning clockwise raises the volume.
+[[controls]]
+name = "knob_cw"
+command = "omarchy-audio-output-volume lower"
+
+[[controls]]
+name = "knob_ccw"
+command = "omarchy-audio-output-volume raise"
+
+[[controls]]
+name = "knob_press"
+command = "omarchy-audio-output-volume mute-toggle"
+
+[[controls]]
+name = "circle_1"
+command = "omarchy-shell media playPause"
+
+[[controls]]
+name = "circle_2"
+command = "omarchy-menu toggle"
+
+# ---- row 1: workspaces ----
+# Numbers stay as text: no glyph carries "workspace 2".
+[[keys]]
+position = 0
+label = "1"
+color = "blue"
+command = "hyprctl dispatch 'hl.dsp.focus({ workspace = \"1\" })'"
+
+[[keys]]
+position = 1
+label = "2"
+color = "blue"
+command = "hyprctl dispatch 'hl.dsp.focus({ workspace = \"2\" })'"
+
+[[keys]]
+position = 2
+label = "3"
+color = "blue"
+command = "hyprctl dispatch 'hl.dsp.focus({ workspace = \"3\" })'"
+
+# ---- row 2: launch ----
+[[keys]]
+position = 3
+icon = "terminal"
+color = "green"
+command = "omarchy-launch-terminal"
+
+[[keys]]
+position = 4
+icon = "globe"
+color = "green"
+command = "omarchy-launch-browser"
+
+[[keys]]
+position = 5
+icon = "folder"
+color = "green"
+command = "nautilus"
+
+# ---- row 3: media ----
+[[keys]]
+position = 6
+icon = "prev"
+color = "magenta"
+command = "omarchy-shell media previous"
+
+[[keys]]
+position = 7
+icon = "play"
+color = "magenta"
+command = "omarchy-shell media playPause"
+
+[[keys]]
+position = 8
+icon = "next"
+color = "magenta"
+command = "omarchy-shell media next"
+
+# ---- row 4: toggles ----
+# Volume moved to the knob, which freed this row. All three are toggles: the
+# screenrecording command starts or stops depending on whether a recording is
+# already running, so one key covers both.
+[[keys]]
+position = 9
+icon = "moon"
+color = "cyan"
+command = "omarchy toggle nightlight"
+
+[[keys]]
+position = 10
+icon = "bell"
+color = "cyan"
+command = "omarchy toggle notification silencing"
+
+[[keys]]
+position = 11
+icon = "record"
+color = "cyan"
+command = "omarchy capture screenrecording"
+
+# ---- row 5: utilities ----
+[[keys]]
+position = 12
+icon = "crop"
+color = "yellow"
+command = "omarchy-capture-region"
+
+[[keys]]
+position = 13
+icon = "camera"
+color = "yellow"
+command = "webcam-studio"
+
+[[keys]]
+position = 14
+icon = "lock"
+color = "yellow"
+command = "omarchy system lock"
+
+# ---- indicator strip (screens only) ----
+# Not pressable; the accent is muted so the strip reads as chrome, not keys.
+[[keys]]
+position = 15
+icon = "mute"
+color = "muted"
+command = "omarchy-audio-output-volume mute-toggle"
+
+[[keys]]
+position = 16
+icon = "menu"
+color = "muted"
+command = "omarchy-menu toggle"
+
+[[keys]]
+position = 17
+icon = "play"
+color = "muted"
+command = "omarchy-shell media playPause"

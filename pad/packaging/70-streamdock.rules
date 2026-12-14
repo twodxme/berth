@@ -1,0 +1,14 @@
+# Let the logged-in user open the Stream Dock pads without root.
+# "uaccess" gives the active session an ACL on the device node; no group needed.
+#
+# The Python hidapi build can reach the pad through either backend, so both
+# nodes are covered: /dev/hidraw* (hidraw backend) and the USB device node
+# (libusb backend). One line pair per known id (see streamdock.profile).
+
+# 5548:1000  VSD Inside M18 / HOTSPOTEK
+KERNEL=="hidraw*", ATTRS{idVendor}=="5548", ATTRS{idProduct}=="1000", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="5548", ATTR{idProduct}=="1000", TAG+="uaccess"
+
+# 5548:1002  VSD Inside Stream Dock N1
+KERNEL=="hidraw*", ATTRS{idVendor}=="5548", ATTRS{idProduct}=="1002", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="5548", ATTR{idProduct}=="1002", TAG+="uaccess"

@@ -1,0 +1,30 @@
+# Maintainer: Tim Steuer <268243679+twodxme@users.noreply.github.com>
+# Contributor: Steve Murr (original streamdock driver)
+pkgname=streamdock
+pkgver=0.6.0
+pkgrel=1
+pkgdesc='Pad program for the Stream Dock N1 and M18: keys, knobs, sets and live tiles'
+arch=('any')
+url='https://github.com/twodxme/streamdock'
+license=('MIT')
+depends=('python' 'python-hidapi' 'python-pillow' 'python-typer' 'python-yaml')
+makedepends=('python-build' 'python-installer' 'python-hatchling')
+optdepends=('ffmpeg: video and animated key pictures'
+            'herdr: agent tiles and agent slots'
+            'berth: edit sets in a window')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+# Fill in at release time: updpkgsums, or sha256sum of the GitHub tarball.
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 packaging/streamdock.service "$pkgdir/usr/lib/systemd/user/streamdock.service"
+  install -Dm644 packaging/70-streamdock.rules "$pkgdir/usr/lib/udev/rules.d/70-streamdock.rules"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

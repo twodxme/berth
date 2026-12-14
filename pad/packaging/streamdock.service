@@ -1,0 +1,22 @@
+[Unit]
+Description=Stream Dock pad control
+Documentation=https://github.com/twodxme/streamdock
+# The session environment (WAYLAND_DISPLAY, HYPRLAND_INSTANCE_SIGNATURE) must be
+# there before keys start GUI commands.
+After=graphical-session.target
+PartOf=graphical-session.target
+# Restart=always: never give up after a burst of quick restarts.
+StartLimitBurst=0
+
+[Service]
+Type=simple
+# The program itself, not `uv run`: one process gets one SIGTERM on stop.
+ExecStart=/usr/bin/streamdock run --sets
+Restart=always
+RestartSec=3
+# A stop is SIGTERM; 130/143 are how a stop can be reported, never a failure.
+SuccessExitStatus=130 143
+KillMode=mixed
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,7 @@
+⏺ I found two ways to fix the flaky test: pin the clock, or retry the
+  request. Which do you prefer?
+
+╭──────────────────────────────────────────────────────────────╮
+│ ❯                                                            │
+╰──────────────────────────────────────────────────────────────╯
+  ? for shortcuts                             ctx ▒▒ 12% (88% left)

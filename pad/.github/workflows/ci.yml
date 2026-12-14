@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install hidapi (native lib)
+        run: sudo apt-get update && sudo apt-get install -y libhidapi-hidraw0 libhidapi-libusb0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Sync
+        run: uv sync --group dev
+
+      - name: Lint
+        run: uv run ruff check
+
+      - name: Test
+        run: uv run pytest -q
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build native macOS app
+        working-directory: macos
+        run: swift build --target StreamDockApp
+
+      - name: Test native core
+        working-directory: macos
+        run: swift test
+
+      - name: Run native integration checks
+        working-directory: macos
+        run: swift run StreamDockCoreChecks
